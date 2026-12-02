@@ -14,6 +14,7 @@
     "verify:quick": "node scripts/project-gates.mjs quick",
     "verify:ui": "node scripts/project-gates.mjs ui",
     "verify:full": "node scripts/project-gates.mjs full",
+    "work:watch": "node scripts/watch-work.mjs",
     "typecheck": "pnpm --filter @yiyu/desktop typecheck",
     "lint": "pnpm --filter @yiyu/desktop lint",
     "build": "pnpm --filter @yiyu/desktop build",

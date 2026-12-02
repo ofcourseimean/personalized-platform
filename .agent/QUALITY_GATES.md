@@ -15,6 +15,12 @@
 | 正式纯 UI 补丁 | `pnpm release:patch:ui -- <version> <summary>` | typecheck、lint、Tauri/NSIS、状态和哈希；不跑前端/Rust测试 |
 | 文档检查 | `pnpm docs:test` / `pnpm docs:check` | 文档自动化测试与一致性检查 |
 
+## 长命令进度
+
+用 `pnpm work:watch -- -- bash scripts/windows-project.sh release-build` 监测 Windows 候选构建，或用 `pnpm work:watch -- -- pnpm verify:ui` 监测前端检查。默认每 30 秒报告日志静默时间与可见子进程的 CPU 活动，连续 120 秒无进展会提示。可在第二个 `--` 前加 `--interval 15` 或 `--quiet 180`。任务输出单独留在临时日志，可用 `--log` 指定一个尚不存在的文件。
+
+脚本沿用命令的退出码。提示是观察结果，命令可能在等待 I/O、锁或外部输入。WSL 无法直接读取跨边界 Windows 子进程的 CPU；需观察 Windows 原生 CPU 时，在 Windows 终端使用 `node scripts/watch-work.mjs -- cmd.exe /d /c pnpm verify:ui`。工具启动前的权限确认需要在会话里查看。
+
 ## 默认工作流
 
 1. 普通开发默认先完成代码，不自动运行测试；允许明确交付为“代码已完成，未自动验证，等待用户体验”。
