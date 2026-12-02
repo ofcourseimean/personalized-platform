@@ -10,7 +10,7 @@ import { takeoverNative } from './service'
 import { decideTakeover } from './model'
 import { TakeoverRunner } from './runner'
 import { createTakeoverAudit } from './audit'
-import type { TakeoverProgress } from './types'
+import type { TakeoverProgress, TakeoverWindowScope } from './types'
 import type { OperationSelection } from '../../domain/operations/types'
 import { resolveOperation, methodInstruction } from '../../domain/operations/method'
 import { assertOperationAccess } from '../operation-memory/services'
@@ -41,7 +41,7 @@ export function useTakeover() {
     if (!module.enabled || !module.available || !data.companion.computer.enabled || !data.settings.trust.externalAiProcessing || data.companion.provider.providerId !== 'deepseek') void stop()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.settings.modules, data.companion.computer.enabled, data.settings.trust.externalAiProcessing, data.companion.provider.providerId, data.companion.provider.endpoint, data.companion.provider.model])
-  const start = async (windowId: string, goal: string, control: boolean, consent: boolean, operation?: OperationSelection) => {
+  const start = async (windowId: string, goal: string, control: boolean, consent: boolean, operation?: OperationSelection, scope?: TakeoverWindowScope) => {
     if (!consent || !windowId || !goal.trim()) throw new Error('请选定窗口、填写目标，并确认本次界面文字外发')
     if (launch.current) throw new Error('正在准备本次接管，请不要重复点击开始。')
     const token = Symbol('takeover-launch'); launch.current = token
@@ -82,19 +82,21 @@ export function useTakeover() {
       const safeContext = () => { const live = useLibraryStore.getState().data; const context = buildAgentContext(live, buildAgentAccess(live, [])); return { page: 'computer-takeover', companion: context.companion, localTime: context.localTime } }
       const policy = () => useLibraryStore.getState().data.companion.computer
       const audit = createTakeoverAudit()
-      const active = new TakeoverRunner({ windowId, control, assertAllowed, progress: setProgress,
+      const active = new TakeoverRunner({ windowId, scope, control, assertAllowed, progress: setProgress,
         native: {
-          begin: (windowId, mode) => audit('begin', true, async () => (await takeoverNative<{ sessionId: string }>({ action: 'begin', windowId, mode }, policy(), true)).sessionId),
+          begin: (windowId, mode, scope) => audit('begin', true, async () => (await takeoverNative<{ sessionId: string }>({ action: 'begin', windowId, mode, ...scope }, policy(), true)).sessionId),
           observe: sessionId => audit('observe', false, () => takeoverNative({ action: 'observe', sessionId }, policy())),
           visual: (sessionId, revision) => takeoverNative({ action: 'visual', sessionId, revision }, policy()),
           act: (sessionId, revision, action, confirmed) => audit(action.operation, confirmed, () => takeoverNative({ action: 'act', sessionId, revision, ...action }, policy(), confirmed)),
+          switchWindow: (sessionId, revision, windowIndex) => audit('switch', false, () => takeoverNative({ action: 'switch', sessionId, revision, windowIndex }, policy())),
+          suspend: async sessionId => { await takeoverNative({ action: 'suspend', sessionId }, policy()) },
           end: sessionId => audit('end', false, async () => { await takeoverNative({ action: 'end', sessionId }, policy()) }),
         },
         decide: (observation, result, signal) => decideTakeover(provider, safeContext(), method?.goal ?? goal.trim().slice(0, 2000), observation, control, result, signal, method ? methodInstruction(method) : undefined),
         result: (status, count) => { if (operation) { const id = useLibraryStore.getState().recordOperationRun(operation.id, operation.revision, status, count); if (id) setOperationRun({ selection: operation, id, status, count }) } },
       })
       runner.current = active
-      setProgress({ phase: 'observing', actions: 0, message: '正在申请选定窗口的本次接管，不操作其他窗口。' })
+      setProgress({ phase: 'observing', actions: 0, message: '正在确认本次选定的窗口范围。' })
       launch.current = undefined
       await finish(active, active.start())
     } finally { if (launch.current === token) launch.current = undefined }

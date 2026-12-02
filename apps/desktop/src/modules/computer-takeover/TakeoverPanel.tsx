@@ -3,19 +3,21 @@ import { Monitor, Pause, Play, Square, X } from 'lucide-react'
 import { createComputerService } from '../../infrastructure/computerService'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { PrivacyReviewCard } from '../companion/PrivacyReviewCard'
-import { takeoverActionLimit, takeoverRequestEvent, type TakeoverWindow } from './types'
+import { takeoverActionLimit, takeoverRequestEvent, takeoverWindowLimit, type TakeoverWindow } from './types'
 import { useTakeover } from './useTakeover'
 import { describeTakeoverError } from './errors'
 import type { OperationSelection } from '../../domain/operations/types'
 import { resolveOperation } from '../../domain/operations/method'
 import { openOperationMemory } from '../operation-memory/events'
-import { suggestedWindow } from './windowSuggestion'
+import { suggestedWindows } from './windowSuggestion'
 import './takeover.css'
 
 export function TakeoverPanel() {
   const [open, setOpen] = useState(false)
   const [windows, setWindows] = useState<TakeoverWindow[]>([])
   const [target, setTarget] = useState('')
+  const [additional, setAdditional] = useState<string[]>([])
+  const [foreground, setForeground] = useState(false)
   const [goal, setGoal] = useState('')
   const [control, setControl] = useState(false)
   const [consent, setConsent] = useState(false)
@@ -25,13 +27,17 @@ export function TakeoverPanel() {
   const settings = useLibraryStore(state => state.data.companion.computer)
   const active = ['observing', 'thinking', 'acting', 'checking', 'waiting', 'paused'].includes(session.progress.phase)
   const lookup = useRef(0)
-  const refresh = useCallback(async (task?: string) => {
+  const refresh = useCallback(async (task?: string, multiple = false) => {
     const id = ++lookup.current
     try {
       const rows = await createComputerService(useLibraryStore.getState().data.companion.computer).execute({ action: 'window_list' }, true) as TakeoverWindow[]
       if (lookup.current !== id) return
       setWindows(rows)
-      if (task) setTarget(current => current || suggestedWindow(task, rows))
+      const suggested = task ? suggestedWindows(task, rows) : []
+      setTarget(current => rows.some(window => window.windowId === current) ? current : suggested[0] ?? '')
+      setAdditional(current => multiple && suggested.length <= takeoverWindowLimit
+        ? suggested.slice(1) : current.filter(id => rows.some(window => window.windowId === id)))
+      setConsent(false)
       setError('')
     } catch (reason) { if (lookup.current === id) setError(String(reason)) }
   }, [])
@@ -40,7 +46,7 @@ export function TakeoverPanel() {
       if (active) { setOpen(true); return }
       const detail = (event as CustomEvent<{ goal?: unknown; operation?: OperationSelection }>).detail
       ++lookup.current
-      setTarget(''); setWindows([]); setOperation(undefined)
+      setTarget(''); setAdditional([]); setForeground(false); setWindows([]); setOperation(undefined)
       let task = ''
       if (detail?.operation) {
         try {
@@ -53,23 +59,47 @@ export function TakeoverPanel() {
       } else if (typeof detail?.goal === 'string') task = detail.goal.slice(0, 2000)
       setGoal(task)
       setOpen(true); setConsent(false); setControl(false); setError('')
-      if (useLibraryStore.getState().data.companion.computer.enabled) void refresh(task)
+      if (useLibraryStore.getState().data.companion.computer.enabled) void refresh(task, !detail?.operation)
     }
     window.addEventListener(takeoverRequestEvent, prepare)
     return () => window.removeEventListener(takeoverRequestEvent, prepare)
   }, [active, refresh])
-  const start = async () => { try { setError(''); if (operation) await session.start(target, goal, control, consent, operation); else await session.start(target, goal, control, consent) } catch (reason) { setError(describeTakeoverError(reason)) } }
-  const close = async () => { ++lookup.current; await session.stop(); setOpen(false); setGoal(''); setTarget(''); setWindows([]); setConsent(false); setControl(false) }
+  const otherWindows = additional.filter(id => id !== target)
+  const start = async () => {
+    try {
+      setError('')
+      if (operation) await session.start(target, goal, control, consent, operation)
+      else if (otherWindows.length) await session.start(target, goal, control, consent, undefined, {
+        additionalWindowIds: otherWindows, foreground: control && foreground,
+      })
+      else await session.start(target, goal, control, consent)
+    } catch (reason) { setError(describeTakeoverError(reason)) }
+  }
+  const close = async () => { ++lookup.current; await session.stop(); setOpen(false); setGoal(''); setTarget(''); setAdditional([]); setForeground(false); setWindows([]); setConsent(false); setControl(false) }
   if (!open) return null
   return <aside className="takeover-panel" aria-label="受控电脑接管">
     <header><div><Monitor size={16} /><span><small>本次任务</small><h2>让小鱼帮忙操作</h2></span></div><button type="button" aria-label="停止并关闭接管" onClick={() => void close()}><X size={17} /></button></header>
     {!active && <form onSubmit={event => { event.preventDefault(); void start() }}>
-      <label>操作哪个窗口<div className="takeover-target"><select required aria-label="接管窗口" value={target} onChange={event => { setTarget(event.target.value); setConsent(false) }}><option value="">选择目标窗口</option>{windows.map(item => <option key={item.windowId} value={item.windowId}>{item.title}</option>)}</select><button type="button" onClick={() => void refresh(goal)}>刷新</button></div></label>
+      <label>从哪个窗口开始<div className="takeover-target"><select required aria-label="接管窗口" value={target} onChange={event => { const selected = event.target.value; setTarget(selected); setAdditional(current => current.filter(id => id !== selected)); setConsent(false) }}><option value="">选择目标窗口</option>{windows.map(item => <option key={item.windowId} value={item.windowId}>{item.title}</option>)}</select><button type="button" onClick={() => void refresh(goal)}>刷新</button></div></label>
+      {!operation && windows.some(item => item.windowId !== target) && <details className="takeover-windows">
+        <summary>{otherWindows.length ? `同一任务的其他窗口（${otherWindows.length}）` : '加入其他应用窗口'}</summary>
+        {otherWindows.length === takeoverWindowLimit - 1 && <p className="takeover-hint">本次已选满 {takeoverWindowLimit} 个窗口。</p>}
+        {windows.filter(item => item.windowId !== target).map(item => <label key={item.windowId} className="takeover-choice">
+          <input type="checkbox" checked={otherWindows.includes(item.windowId)}
+            disabled={!otherWindows.includes(item.windowId) && otherWindows.length >= takeoverWindowLimit - 1}
+            onChange={event => {
+              setAdditional(current => event.target.checked ? [...current, item.windowId] : current.filter(id => id !== item.windowId))
+              setConsent(false)
+            }} />{item.title}
+        </label>)}
+      </details>}
+      {!!otherWindows.length && <p className="takeover-hint">同一任务可用：{otherWindows.map(id => windows.find(item => item.windowId === id)?.title).filter(Boolean).join('、')}</p>}
       <label>希望她做什么<textarea readOnly={Boolean(operation)} required maxLength={2000} rows={2} value={goal} onChange={event => { setGoal(event.target.value); setConsent(false) }} placeholder="例如：在这个窗口搜索‘阅读报告’，不要发送或提交。" /></label>
       {operation && <p className="takeover-hint">按选定方法重新观察。方法不能授权账号或扩大本次窗口范围；要改目标请返回方法库修改。</p>}
       <label className="takeover-choice"><input type="checkbox" checked={control} onChange={event => { setControl(event.target.checked); setConsent(false) }} />允许填写、搜索和操作普通控件</label>
-      <label className="takeover-choice"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />同意本任务的控件文字发送给已配置的 DeepSeek；不发送截图，已标记的密码框会排除</label>
-      <p className="takeover-hint">时限 3 分钟，最多 {takeoverActionLimit} 次操作。可接着处理该程序本次打开的对话框。提交、发送或覆盖文件时会交还你。</p>
+      {!!otherWindows.length && control && <label className="takeover-choice"><input type="checkbox" checked={foreground} onChange={event => { setForeground(event.target.checked); setConsent(false) }} />切换时在前台显示目标窗口</label>}
+      <label className="takeover-choice"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />同意本任务将选定窗口的控件文字发给 DeepSeek。截图留在本机。</label>
+      <p className="takeover-hint">时限 3 分钟，最多 {takeoverActionLimit} 次操作。可在选定窗口间继续，也能处理任务打开的对话框。</p>
       <button className="primary-button" type="submit" disabled={!settings.enabled || !target || !goal.trim() || !consent}><Play size={13} />开始本次任务</button>
     </form>}
     {session.progress.phase !== 'idle' && <div className="takeover-progress" role="status"><span>{session.progress.actions} / {takeoverActionLimit} 次操作</span><p>{session.progress.message}</p>{session.progress.target && <small>目标控件：{session.progress.target}</small>}</div>}

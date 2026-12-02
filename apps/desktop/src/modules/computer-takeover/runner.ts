@@ -1,5 +1,5 @@
 import type { TakeoverNative } from './service'
-import type { TakeoverAction, TakeoverObservation, TakeoverProgress } from './types'
+import type { TakeoverAction, TakeoverObservation, TakeoverProgress, TakeoverWindowScope } from './types'
 import { supportsTakeoverAction, takeoverActionLimit, takeoverOperations } from './types'
 import type { TakeoverDecision } from './model'
 import { describeTakeoverError } from './errors'
@@ -8,6 +8,7 @@ import { ExecutionSession } from '../task-kernel/session'
 export interface TakeoverRunnerOptions {
   native: TakeoverNative
   windowId: string
+  scope?: TakeoverWindowScope
   control: boolean
   decide(observation: TakeoverObservation, result: string, signal: AbortSignal): Promise<TakeoverDecision>
   progress(progress: TakeoverProgress): void
@@ -33,6 +34,9 @@ export class TakeoverRunner {
   private resuming = false
   private reported = false
   private reobservations = 0
+  private suspended = false
+  private expectedWindow = 0
+  private readonly windowEvidence = new Map<number, string>()
   constructor(options: TakeoverRunnerOptions) { this.options = options }
   private report(status: 'awaiting_review' | 'handoff' | 'error' | 'cancelled') { if (!this.reported) { this.reported = true; this.options.result?.(status, this.actions) } }
   get resumable() { return !this.stopped && (this.running || this.resuming || Boolean(this.pending) || this.abort.signal.aborted) }
@@ -69,8 +73,25 @@ export class TakeoverRunner {
   async pause() {
     this.interruption += 1
     this.abort.abort(); this.pending = undefined
-    const id = this.session; this.session = undefined
-    if (id) await this.options.native.end(id).catch(() => undefined)
+    const id = this.session
+    const suspend = this.options.native.suspend
+    if (id && !this.stopped && this.options.scope?.additionalWindowIds.length && suspend) {
+      this.suspended = true
+      try { await suspend(id) }
+      catch {
+        this.session = undefined
+        this.suspended = false
+        this.stopped = true
+        await this.options.native.end(id).catch(() => undefined)
+        this.update('error', '窗口会话已失效，请重新选择窗口后开始。')
+        return
+      }
+    } else {
+      this.session = undefined
+      this.suspended = false
+      if (id) await this.options.native.end(id).catch(() => undefined)
+    }
+    if (this.stopped) return
     this.update('paused', '已暂停。继续时重新观察，不重放上一项操作。')
   }
   async stop() { this.stopped = true; clearTimeout(this.expiryTimer); await this.pause(); this.report('cancelled'); this.update('stopped', '接管已停止；已发出的当前动作无法撤回，不会继续下一步。') }
@@ -79,7 +100,12 @@ export class TakeoverRunner {
     this.running = true
     try {
       this.guard()
-      if (!this.session) this.session = await this.options.native.begin(this.options.windowId, this.options.control ? 'control' : 'read')
+      if (!this.session) {
+        const mode = this.options.control ? 'control' : 'read'
+        this.session = this.options.scope
+          ? await this.options.native.begin(this.options.windowId, mode, this.options.scope)
+          : await this.options.native.begin(this.options.windowId, mode)
+      }
       if (confirm && this.pending) {
         const pending = this.pending; this.pending = undefined; this.guard(); this.update('acting', '正在执行你确认的控件操作')
         this.actions += 1
@@ -95,16 +121,19 @@ export class TakeoverRunner {
         this.guard(); this.update('observing', '正在观察选定窗口')
         const observation = await this.options.native.observe(this.session)
         this.guard()
+        if ((observation.windowIndex ?? 0) !== this.expectedWindow) throw new Error('当前观察与本次切换目标不一致。')
+        this.suspended = false
         if (this.rounds >= takeoverActionLimit + 2) { this.report('handoff'); this.update('finished', '已达到观察上限，请核对当前结果。'); break }
         this.update('thinking', observation.windowKind === 'owned_dialog' ? '正在处理这次操作弹出的窗口' : '小鱼正在决定下一步')
         this.rounds += 1
-        const decision = await this.options.decide(observation, this.lastResult, this.abort.signal)
+        const context = this.windowEvidence.size ? `${this.lastResult}\n各窗口已核对的资料：${JSON.stringify([...this.windowEvidence])}` : this.lastResult
+        const decision = await this.options.decide(observation, context, this.abort.signal)
         // Recheck live authority after every asynchronous model response.
         if (this.abort.signal.aborted) break
         this.options.assertAllowed()
         if (decision.type === 'result') {
           let localPreview: string | undefined
-          if (decision.status !== 'verified' && this.options.native.visual
+          if (decision.status !== 'verified' && this.options.native.visual && !observation.windowUnavailable
             && (decision.status === 'handoff' || !observation.controls.some(item => takeoverOperations.some(operation => supportsTakeoverAction(item, operation))))) {
             const visual = await this.options.native.visual(this.session, observation.revision).catch(() => undefined)
             this.guard()
@@ -117,6 +146,25 @@ export class TakeoverRunner {
         this.guard()
         if (this.actions >= takeoverActionLimit) {
           this.report('handoff'); this.update('finished', '已达到操作上限，当前结果待核对。'); break
+        }
+        if (decision.type === 'switch') {
+          const target = observation.windows?.find(window => window.index === decision.windowIndex && window.index !== observation.windowIndex)
+          const switchWindow = this.options.native.switchWindow
+          if (!target || !switchWindow) throw new Error('切换目标超出了本次窗口范围')
+          this.executionState.transition('acting')
+          this.update('acting', `正在切换到「${target.title}」`)
+          this.actions += 1
+          try {
+            const receipt = await switchWindow(this.session, observation.revision, target.index)
+            if (receipt.windowIndex !== target.index) throw new Error('窗口切换回执无法核验')
+            this.expectedWindow = target.index
+            this.guard()
+            if (decision.evidence && observation.windowIndex !== undefined) this.windowEvidence.set(observation.windowIndex, decision.evidence)
+            this.lastResult = `任务已从窗口 ${observation.windowIndex} 切到窗口 ${target.index}，接下来重新观察。`
+          } catch (error) {
+            if (!this.reobserve(error)) throw error
+          }
+          continue
         }
         const control = observation.controls.find(control => control.id === decision.action.elementId)
         this.executionState.transition('acting')
@@ -141,7 +189,7 @@ export class TakeoverRunner {
       if (!this.abort.signal.aborted) { this.report('error'); this.update('error', describeTakeoverError(error)) }
     } finally {
       this.running = false
-      if (!this.pending) { const id = this.session; this.session = undefined; if (id) await this.options.native.end(id).catch(() => undefined); if (!this.abort.signal.aborted) clearTimeout(this.expiryTimer) }
+      if (!this.pending && !this.suspended) { const id = this.session; this.session = undefined; if (id) await this.options.native.end(id).catch(() => undefined); if (!this.abort.signal.aborted) clearTimeout(this.expiryTimer) }
     }
   }
 }

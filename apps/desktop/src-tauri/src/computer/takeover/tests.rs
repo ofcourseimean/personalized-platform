@@ -2,7 +2,12 @@ use super::*;
 fn policy() -> ComputerPolicy { ComputerPolicy { enabled: true, profile: "ask".into(), ffmpeg_path: String::new(), recording_directory: String::new(), grants: Vec::new() } }
 fn fixture(mode: &str) -> ComputerRuntime {
     let runtime = ComputerRuntime::default();
-    *runtime.takeover.lock().unwrap() = Some(Session { id: "s1".into(), window_id: "fake".into(), mode: mode.into(), expires: Instant::now() + Duration::from_secs(180), generation: 0, revision: 1, actions: 0, controls: Vec::new(), policy: policy(), owner_created: 1, owned_at_start: vec![], owned_at_dispatch: None, observed_window: None, dialogs: vec![] });
+    *runtime.takeover.lock().unwrap() = Some(Session {
+        id: "s1".into(), mode: mode.into(), foreground: false, active: 0,
+        windows: vec![WindowLease { id: "fake".into(), title:"fake".into(), owner_created: 1, owned_at_start: vec![], owned_at_dispatch: None, dialogs: vec![] }],
+        expires: Instant::now() + Duration::from_secs(180), generation: 0, revision: 1, actions: 0,
+        controls: Vec::new(), policy: policy(), observed_window: Some("fake".into()),
+    });
     runtime
 }
 fn act(revision: u32) -> Request { Request::Act { session_id: "s1".into(), revision, element_id: "e1".into(), operation: "fill".into(), text: "报告".into() } }
@@ -13,8 +18,8 @@ fn act(revision: u32) -> Request { Request::Act { session_id: "s1".into(), revis
 }
 #[test] fn begin_needs_user_start_and_valid_mode_before_window_lookup() {
     let runtime = ComputerRuntime::default();
-    assert!(execute(&runtime, &policy(), Request::Begin { window_id: "fake".into(), mode: "control".into() }, false).unwrap_err().contains("CONFIRMATION_REQUIRED"));
-    assert!(execute(&runtime, &policy(), Request::Begin { window_id: "fake".into(), mode: "shell".into() }, true).unwrap_err().contains("MODE_INVALID"));
+    assert!(execute(&runtime, &policy(), Request::Begin { window_id: "fake".into(), mode: "control".into(), additional_window_ids: vec![], foreground: false }, false).unwrap_err().contains("CONFIRMATION_REQUIRED"));
+    assert!(execute(&runtime, &policy(), Request::Begin { window_id: "fake".into(), mode: "shell".into(), additional_window_ids: vec![], foreground: false }, true).unwrap_err().contains("MODE_INVALID"));
 }
 #[test] fn readonly_old_observation_and_step_limit_fail_before_uia() {
     assert!(execute(&fixture("read"), &policy(), act(1), true).unwrap_err().contains("READ_ONLY_SESSION"));
@@ -58,4 +63,23 @@ fn follows_new_owned_dialogs_and_returns_to_the_previous_window() {
     assert_eq!(next_window("main", &ids(&["child", "nested"]), &start, None, &ids(&["child"])).unwrap(), "child");
     assert_eq!(next_window("main", &ids(&["child"]), &start, None, &[]).unwrap(), "main");
     assert!(next_window("main", &[], &start, Some(&ids(&["old"])), &ids(&["old", "child", "other"])).is_err());
+}
+
+#[test]
+fn switch_rejects_unapproved_targets_and_old_observations() {
+    let runtime = fixture("control");
+    let switch = |revision, window_index| Request::Switch { session_id: "s1".into(), revision, window_index };
+    assert!(execute(&runtime, &policy(), switch(1, 3), false).unwrap_err().contains("WINDOW_OUT_OF_SCOPE"));
+    assert!(execute(&runtime, &policy(), switch(0, 0), false).unwrap_err().contains("STALE_OBSERVATION"));
+    execute(&runtime, &policy(), Request::Suspend { session_id: "s1".into() }, false).unwrap();
+    assert!(execute(&runtime, &policy(), switch(2, 0), false).unwrap_err().contains("STALE_OBSERVATION"));
+}
+
+#[test]
+fn rejects_duplicate_start_selection_before_resolving_any_window() {
+    let runtime = ComputerRuntime::default();
+    let request = Request::Begin {
+        window_id: "fake".into(), mode: "control".into(), additional_window_ids: vec!["fake".into()], foreground: false,
+    };
+    assert!(execute(&runtime, &policy(), request, true).unwrap_err().contains("WINDOW_DUPLICATE"));
 }

@@ -10,7 +10,7 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 function fixture(decisions: TakeoverDecision[] = [action, done]) {
   const progress: TakeoverProgress[] = []
   const native = { begin: vi.fn(async () => 's1'), observe: vi.fn(async () => observation), act: vi.fn(async (_session: string, _revision: number, _action: TakeoverAction, _confirmed: boolean) => ({ verified: true })), end: vi.fn(async () => undefined) }
-  const decide = vi.fn(async () => decisions.shift() ?? done)
+  const decide = vi.fn(async (_observation: TakeoverObservation, _context: string, _signal: AbortSignal) => decisions.shift() ?? done)
   const assertAllowed = vi.fn()
   const runner = new TakeoverRunner({ windowId: 'w1', control: true, native, decide, assertAllowed, progress: value => progress.push(value) })
   return { runner, native, decide, assertAllowed, progress }
@@ -122,4 +122,49 @@ describe('bounded takeover loop', () => {
     response.resolve(action); await Promise.all([work, a, b])
     expect(f.native.begin).toHaveBeenCalledTimes(2); expect(f.native.act).not.toHaveBeenCalled()
   })
+})
+
+it('uses fresh controls across two windows and carries only the selected result', async () => {
+  const windows = [{ index: 0, title: '资料' }, { index: 1, title: '搜索' }]
+  const first = { ...observation, windows, windowIndex: 0 }
+  const second = { ...observation, windows, windowIndex: 1, revision: 3, controls: [{ ...observation.controls[0], id: 'e7' }] }
+  const f = fixture([
+    { type: 'switch', windowIndex: 1, evidence: '报告编号 42' },
+    { type: 'action', action: { operation: 'fill', elementId: 'e7', text: '42' } },
+    done,
+  ])
+  f.native.observe.mockResolvedValueOnce(first).mockResolvedValue(second)
+  const switchWindow = vi.fn(async () => ({ windowIndex: 1, foreground: false }))
+  const visual = vi.fn()
+  const runner = new TakeoverRunner({
+    windowId:'w1', scope: { additionalWindowIds: ['w2'], foreground: false }, control: true,
+    native: { ...f.native, switchWindow, visual }, progress: () => {}, assertAllowed: f.assertAllowed, decide: f.decide,
+  })
+  await runner.start()
+  expect(switchWindow).toHaveBeenCalledExactlyOnceWith('s1', 1, 1)
+  expect(f.native.act).toHaveBeenCalledExactlyOnceWith('s1', 3, { elementId: 'e7', operation: 'fill', text: '42' }, false)
+  expect(f.decide).toHaveBeenNthCalledWith(2, second, expect.stringContaining('报告编号 42'), expect.any(AbortSignal))
+  expect(visual).not.toHaveBeenCalled()
+})
+
+it('pauses a multi-window task without rebinding its window selection', async () => {
+  const f = fixture()
+  const waiting = deferred<TakeoverDecision>()
+  f.decide.mockReturnValueOnce(waiting.promise).mockResolvedValue(done)
+  const suspend = vi.fn(async () => {})
+  const runner = new TakeoverRunner({
+    windowId:'w1', scope: { additionalWindowIds: ['w2'], foreground: false }, control: true,
+    native: { ...f.native, suspend }, progress: () => {}, assertAllowed: f.assertAllowed, decide: f.decide,
+  })
+  const first = runner.start()
+  await vi.waitFor(() => expect(f.decide).toHaveBeenCalledOnce())
+  await runner.pause()
+  const resuming = runner.resume()
+  waiting.resolve(action)
+  await Promise.all([first, resuming])
+  expect(suspend).toHaveBeenCalledExactlyOnceWith('s1')
+  expect(f.native.begin).toHaveBeenCalledOnce()
+  expect(f.native.observe).toHaveBeenCalledTimes(2)
+  expect(f.native.act).not.toHaveBeenCalled()
+  expect(f.native.end).toHaveBeenCalledExactlyOnceWith('s1')
 })

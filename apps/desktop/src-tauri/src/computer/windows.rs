@@ -103,7 +103,11 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
 }
 
 pub fn focus_window(title: &str) -> Result<(), String> {
-    if unsafe { SetForegroundWindow(find_window(title)?) }.as_bool() {
+    focus_exact(find_window(title)?)
+}
+
+pub(super) fn focus_exact(hwnd: HWND) -> Result<(), String> {
+    if unsafe { SetForegroundWindow(hwnd) }.as_bool() {
         Ok(())
     } else {
         Err("WINDOW_FOCUS_FAILED:Windows 拒绝切换到目标窗口".into())

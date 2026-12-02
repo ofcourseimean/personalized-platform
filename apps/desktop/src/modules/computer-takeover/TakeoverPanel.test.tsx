@@ -49,3 +49,27 @@ describe('explicit takeover start', () => {
     expect(calls.stop).toHaveBeenCalledTimes(1)
   })
 })
+
+it('suggests two named apps and clears consent when the window scope changes', async () => {
+  calls.execute.mockResolvedValueOnce([
+    { windowId: 'f2', title: '另一个程序', processId: 2 },
+    { windowId: 'f1', title: '虚构搜索窗口', processId: 1 },
+    { windowId: 'f3', title: '无关窗口', processId: 3 },
+  ])
+  render(<TakeoverPanel />)
+  const goal = '先在虚构搜索窗口找报告，再切到另一个程序筛选'
+  prepare(goal)
+  await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('f1'))
+  expect(screen.getByText('同一任务可用：另一个程序')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox', { name: /允许填写/ }))
+  const consent = screen.getByRole('checkbox', { name: /同意本任务/ })
+  fireEvent.click(consent)
+  fireEvent.click(screen.getByText('同一任务的其他窗口（1）'))
+  fireEvent.click(screen.getByRole('checkbox', { name: '无关窗口' }))
+  expect(consent).not.toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox', { name: '无关窗口' }))
+  fireEvent.click(consent)
+  fireEvent.click(screen.getByRole('button', { name: '开始本次任务' }))
+  await waitFor(() => expect(calls.start).toHaveBeenCalledExactlyOnceWith('f1', goal, true, true, undefined,
+    { additionalWindowIds: ['f2'], foreground: false }))
+})

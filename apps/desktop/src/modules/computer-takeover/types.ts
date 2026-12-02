@@ -1,6 +1,9 @@
 export interface TakeoverWindow { windowId: string; title: string; processId: number }
 export interface TakeoverControl { id: string; name: string; automationId: string; controlType: number; canFill: boolean; canInvoke: boolean; selected?: boolean; expanded?: boolean; canScroll?: boolean }
-export interface TakeoverObservation { revision: number; windowTitle: string; windowKind?: 'primary' | 'owned_dialog'; controls: TakeoverControl[]; truncated: boolean }
+export interface TakeoverTaskWindow { index: number; title: string }
+export interface TakeoverObservation { revision: number; windowTitle: string; windowKind?: 'primary' | 'owned_dialog'; windowIndex?: number; windowUnavailable?: boolean; windows?: TakeoverTaskWindow[]; controls: TakeoverControl[]; truncated: boolean }
+export interface TakeoverWindowScope { additionalWindowIds: string[]; foreground: boolean }
+export const takeoverWindowLimit = 5
 export const takeoverActionLimit = 12
 export const takeoverOperations = ['fill', 'invoke', 'select', 'expand', 'collapse', 'scroll_down', 'scroll_up'] as const
 export interface TakeoverAction { elementId: string; operation: typeof takeoverOperations[number]; text?: string }

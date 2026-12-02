@@ -18,6 +18,10 @@
 
 ## 当前操作：Windows 本机任务，待真实站点和应用验收
 
+- 2026-12-02 DEC119 按用户要求加入独立应用接续。最多五个本次选定的窗口可往返，默认后台，选定前台时由 Windows 应用窗口切换机制处理。各窗口的对话框和当前控件独立核验，当前窗口关闭后可续用其他已选窗口。截图权限独立。
+- 分段验证。259 个前端测试文件、1535 项通过，末尾 47 项窗口定向用例通过。Windows 原生批次 187 项通过、18 项默认忽略，唯一设备同步本机回环用例报套接字暂不可用，单项原断言复测通过。两个独立 Windows 测试进程在显式拒绝截图的条件下往返、重新观察和各自填写控件成功，其中一窗关闭后续接另一窗，并验证旧观察失效。用户日常应用及主动前台切换仍待体验。
+- Windows Release 与 NSIS 已生成。桌面运行状态双检通过，已替换桌面直接运行版，项目、Windows 镜像与桌面 EXE 校验一致。
+
 - 2026-12-02 DEC118 用户批准扩展 Windows 电脑代办。在一个浏览任务中按原生回执把附件交给已授权的目标目录，再按用户要求打开该副本。桌面接管可建议同名窗口、跟进本轮由它打开的同程序对话框、用新控件观察接续。画面仅作本机预览。自动视觉操作和无关联窗口间的接续仍待扩展。
 - 分段验证。一次 Windows 完整检查中 257 个前端测试文件通过，1524 项通过，5 项旧 App 用例还在使用上次改版前的设置入口。保留功能断言并修正入口后，App 13 项、本批 60 项定向、类型、lint 和生产前端构建通过。原生最终 186 项通过、16 项默认忽略，另跑 3 个隔离真实窗口探针均通过。目标目录的文件内容、防覆盖、撤权停止和来源标记已通过 Windows 原生测试。真实网络学堂、日常软件及文档打开界面待用户验收。
 - Windows Release 和 NSIS 候选已生成。Windows 镜像核对本批 34 个源码文件一致，桌面运行状态双检通过并替换，项目候选与桌面哈希一致。
@@ -171,11 +175,11 @@
 
 | 产物 | 位置/核对结果 |
 |---|---|
-| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 Windows 电脑代办） |
-| 候选EXE SHA-256 | `9d32c9d0c9a384ff2b646b59300ee1e5ed6c5c03e60d3401618b395ab23bff61` |
-| 桌面EXE SHA-256 | `9d32c9d0c9a384ff2b646b59300ee1e5ed6c5c03e60d3401618b395ab23bff61`，桌面替换已通过双检 |
+| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 独立应用接续） |
+| 候选EXE SHA-256 | `db1c414b175c487cf359c543a7cd32c15f313d9377eac656c54c3e9f7853a12d` |
+| 桌面EXE SHA-256 | `db1c414b175c487cf359c543a7cd32c15f313d9377eac656c54c3e9f7853a12d`，桌面替换已通过双检 |
 | NSIS | `apps/desktop/src-tauri/target/release/bundle/nsis/一隅_2.0.0_x64-setup.exe`，只在target，不放桌面 |
-| NSIS SHA-256 | `5ce250409fb8ffe819d9ee32e12bcf28a51cec269392c54e705bc97140cf3915` |
+| NSIS SHA-256 | `a1d58fd0c2f39d0002682ffd98917c8b6374370320b7b6945e9bd923cf32e763` |
 | Android 调试预览 | `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`，0.7.0-preview，3,951,645字节（约3.8MiB），下载目录同份，不进Git |
 | APK SHA-256 | `19293d6dd56965553beb798a2284b8b8e5297c901cf7afeb62273072116ea410` |
 

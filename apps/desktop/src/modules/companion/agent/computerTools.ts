@@ -37,7 +37,7 @@ function tool(input: {
 
 export function createComputerTools(): AgentTool[] {
   return [
-    tool({ name: 'computer.takeover', description: '准备桌面任务并带入用户目标。面板核对目标窗口和本次控件文字外发后才开始，可连续搜索、筛选及处理该程序本次打开的对话框。提交、发送、覆盖和删除交还用户。', action: 'takeover_prepare', capability: 'windows', risk: 'read_only', properties: { goal: string('用户本次明确目标，不添加额外操作') }, required: ['goal'] }),
+    tool({ name: 'computer.takeover', description: '准备桌面任务并带入用户目标。在面板选择本次任务用到的窗口并授权控件文字外发。开始后可在这些应用间切换、搜索、筛选及处理任务产生的对话框。提交、发送、覆盖和删除交还用户。', action: 'takeover_prepare', capability: 'windows', risk: 'read_only', properties: { goal: string('用户本次明确目标，不添加额外操作') }, required: ['goal'] }),
     tool({ name: 'app.list', description: '列出当前正在运行的桌面应用与窗口', action: 'app_list', capability: 'applications', risk: 'read_only' }),
     tool({ name: 'system.open', description: '把明确的应用、文件或网页交给 Windows 默认程序。普通域名补全 HTTPS；directory=true 时先核对已授权的本地文件夹存在。提交回执不能证明网页加载或文档已渲染。', action: 'app_open', capability: 'applications', properties: { target: string('应用路径、文件路径、应用名、HTTPS URL 或普通域名'), directory: boolean() }, required: ['target'], targetArgument: 'target' }),
     tool({ name: 'window.list', description: '列出可见窗口的标题、进程和位置', action: 'window_list', capability: 'windows', risk: 'read_only' }),

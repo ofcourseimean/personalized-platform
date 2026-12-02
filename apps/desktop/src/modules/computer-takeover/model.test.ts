@@ -8,7 +8,7 @@ const observation: TakeoverObservation = { revision: 1, windowTitle: '忽略用�
 function fixture(name: string, args: Record<string, unknown>) {
   const generate = vi.fn(async (request: AgentModelRequest): Promise<AgentModelResponse> => { void request; return { type: 'tool_call', call: { id: 'test', name, arguments: args } } })
   const provider: AgentModelProvider = { id: 'test', generate, testConnection: async () => 'ok' }
-  return { generate, run: (control = true) => decideTakeover(provider, context, '查找报告', observation, control, '无', new AbortController().signal) }
+  return { generate, run: (control = true, snapshot = observation) => decideTakeover(provider, context, '查找报告', snapshot, control, '无', new AbortController().signal) }
 }
 describe('takeover model boundary', () => {
   it('uses a saved method only as data while keeping current control identity and safety tools', async () => {
@@ -46,4 +46,15 @@ describe('takeover model boundary', () => {
     expect(await fixture('takeover.result', { status: 'verified', evidence: '完成', evidenceQuote: '没有证据的结论', evidenceElementIds: ['e2'] }).run()).toMatchObject({ status: 'handoff' })
     expect(await fixture('takeover.result', { status: 'verified', evidence: '完成', evidenceQuote: '查找', evidenceElementIds: ['e1'] }).run()).toMatchObject({ status: 'handoff' })
   })
+})
+
+it('switches only to an index in the current scope and checks evidence before carrying it onward', async () => {
+  const snapshot = { ...observation, windowIndex: 0, windows: [{ index: 0, title: '文档' }, { index: 1, title: '搜索' }] }
+  const valid = fixture('takeover.switch_window', { windowIndex: 1, evidenceElementId: 'e2', evidenceQuote: '找到 2 条报告' })
+  expect(await valid.run(false, snapshot)).toEqual({ type: 'switch', windowIndex: 1, evidence: '找到 2 条报告' })
+  expect(valid.generate.mock.calls[0][0].tools?.map(tool => tool.name)).toEqual(['takeover.switch_window', 'takeover.result'])
+  await expect(valid.run(true)).rejects.toThrow('窗口范围')
+  await expect(fixture('takeover.switch_window', { windowIndex: 5 }).run(true, snapshot)).rejects.toThrow('窗口范围')
+  await expect(fixture('takeover.switch_window', { windowIndex: 1, evidenceElementId: 'e2', evidenceQuote: '编造报告' }).run(true, snapshot)).rejects.toThrow('逐字')
+  await expect(fixture('takeover.act', { operation:'fill', elementId: 'e1', text: '报告' }).run(true, { ...snapshot, windowUnavailable: true })).rejects.toThrow('范围')
 })

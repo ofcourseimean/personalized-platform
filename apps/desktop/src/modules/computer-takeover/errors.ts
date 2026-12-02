@@ -4,6 +4,8 @@ const explanations: Record<string, string> = {
   TAKEOVER_ELEVATED_APP_DENIED: '这个窗口以管理员权限运行，需要由你手动操作。',
   TAKEOVER_PROCESS_DENIED: '无法安全核实目标程序，本次没有继续接管。',
   TAKEOVER_TARGET_LOST: '选定窗口已关闭或更换，请重新选择并确认。',
+  TAKEOVER_WINDOW_OUT_OF_SCOPE: '请选择本次任务里已加入的另一个窗口。',
+  WINDOW_FOCUS_FAILED: 'Windows 没有让目标窗口出现在前台。可手动切回，或用后台模式重新开始。',
   TAKEOVER_STALE_OBSERVATION: '界面观察已经失效，没有重放这次操作。请重新开始并观察。',
   TAKEOVER_ELEMENT_CHANGED: '目标控件已经变化，没有继续操作。请重新开始并观察。',
   TAKEOVER_FILL_UNSUPPORTED: '这个控件不支持安全的普通填写，已交还你处理。',
