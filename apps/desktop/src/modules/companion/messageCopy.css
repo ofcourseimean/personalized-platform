@@ -1,0 +1,91 @@
+.chat-message-copy {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  color: var(--chat-accent, var(--ink-faint));
+  user-select: none;
+}
+.chat-message-copy button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+}
+.chat-message-copy button:is(:hover, :focus-visible), .chat-message-copy:has(.chat-copy-feedback:not(:empty)) button {
+  color: var(--chat-accent, var(--accent-strong));
+  background: var(--chat-soft, var(--accent-soft));
+}
+.chat-message-copy button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.chat-copy-feedback[data-copied] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.chat-copy-feedback:not(:empty, [data-copied]) {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  padding: 4px 7px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 3px 10px #0001;
+  font: 11px/1.5 var(--sans);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.chat-message-body, .chat-message-body .companion-rich-text {
+  min-width: 0;
+  user-select: text;
+  -webkit-app-region: no-drag;
+}
+.chat-message-body .companion-rich-text pre {
+  max-width: 100%;
+  overflow: auto;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.companion-messages > div:has(.chat-message-body) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.companion-message-meta {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: -4px -3px 3px 0;
+}
+.companion-message-meta > small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-message-meta .remember-message {
+  margin-top: 0;
+  font-size: 9px;
+}
+.companion-messages .chat-message-body :is(p, .companion-result) {
+  font: 12px/1.7 var(--sans);
+}
+.chat-clipboard-field {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}

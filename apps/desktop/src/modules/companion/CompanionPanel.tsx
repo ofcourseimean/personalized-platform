@@ -5,6 +5,7 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { buildAgentAccess, buildAgentContext, type AgentRuntimeStatus } from './agent'
 import { sendCompanionTurn } from './companionConversation'
 import { CompanionRichText } from './CompanionRichText'
+import { MessageCopyButton } from './MessageCopyButton'
 import type { AgentPermissionRequest } from './agent/types'
 import { AgentPermissionCard } from './AgentPermissionCard'
 import type { CompanionMessage } from '../../domain/models'
@@ -109,11 +110,22 @@ export function CompanionPanel() {
     {encryptedNeedsGrant && <button className="temporary-grant" onClick={() => grantTemporaryCompanionWork(work!.id, true)}><LockKeyhole size={13} />仅本次解锁会话允许读取《{work!.title}》</button>}
     {hasTemporaryGrant && work?.encrypted && <button className="temporary-grant" onClick={() => grantTemporaryCompanionWork(work.id, false)}><LockKeyhole size={13} />撤销本次会话的文稿读取权限</button>}
     {task && <AgentTaskCard task={task} onPause={() => pauseAgentTask(task.id)} onResume={() => resumeAgentTask(task.id)} onConfirm={() => confirmAgentTaskStep(task.id)} onCancel={() => cancelAgentTask(task.id)} />}
-    <div className="companion-messages">{conversationMessages(savedMessages.slice(-8), transientMessages).map((message) => <div className={message.role} key={message.id}><small>{message.role === 'user' ? '你' : data.companion.name}</small><CompanionRichText text={message.content} />{message.role === 'companion' && !transientMessages.some(item => item.id === message.id) && <button className="remember-message" disabled={Boolean(work?.encrypted)} title={work?.encrypted ? '加密作品对话不能保存为普通长期记忆' : '保存为可治理记忆'} onClick={() => addCompanionMemory(message.content, 'conversation', '伙伴对话', work?.id)}><BookmarkPlus size={12} />记住</button>}</div>)}{streamedReply && <div className="companion streaming"><small>{data.companion.name}</small><CompanionRichText text={`${streamedReply}▋`} /></div>}{!savedMessages.length && !transientMessages.length && !streamedReply && <div className="companion-empty"><Sparkles size={18} /><p>我不会主动读取内容。你可以在权限中心决定这次谈话带上什么。</p></div>}</div>
+    <div className="companion-messages">
+      {conversationMessages(savedMessages.slice(-8), transientMessages).map(message => <div className={message.role} key={message.id}>
+        <div className="companion-message-meta">
+          <small>{message.role === 'user' ? '你' : data.companion.name}</small>
+          {message.role === 'companion' && !transientMessages.some(item => item.id === message.id) && <button className="remember-message" disabled={Boolean(work?.encrypted)} title={work?.encrypted ? '加密作品对话不能保存为普通长期记忆' : '保存为可治理记忆'} onClick={() => addCompanionMemory(message.content, 'conversation', '伙伴对话', work?.id)}><BookmarkPlus size={12} />记住</button>}
+          <MessageCopyButton text={message.content} />
+        </div>
+        <div className="chat-message-body"><CompanionRichText text={message.content} /></div>
+      </div>)}
+      {streamedReply && <div className="companion streaming"><small>{data.companion.name}</small><div className="chat-message-body"><CompanionRichText text={`${streamedReply}▋`} /></div></div>}
+      {!savedMessages.length && !transientMessages.length && !streamedReply && <div className="companion-empty"><Sparkles size={18} /><p>我不会主动读取内容。你可以在权限中心决定这次谈话带上什么。</p></div>}
+    </div>
     {permissionRequest && <AgentPermissionCard request={permissionRequest.request} onDecision={(allowed) => { permissionRequest.resolve(allowed); setPermissionRequest(undefined) }} />}
     {privacyReview && <PrivacyReviewCard request={privacyReview.request} onDecision={(allowed) => { privacyReview.resolve(allowed); setPrivacyReview(undefined) }} />}
     {agentStatus && <p className="companion-agent-status">{phaseLabel(agentStatus)}</p>}
     {error && <p className="companion-error">{error}</p>}
-    <div className="companion-compose"><textarea aria-label="给伙伴留言" rows={2} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (!busy) void send() } }} placeholder={busy ? '可以先写下下一句话，或中止当前回答' : '说点什么…'} />{busy ? <button className="companion-stop" aria-label="中止当前回答" title="中止当前回答" onClick={stopTurn}><CircleStop size={15} /></button> : <button aria-label="发送给伙伴" disabled={!draft.trim()} onClick={() => void send()}><Send size={14} /></button>}</div>
+    <div className="companion-compose"><textarea aria-label="给伙伴留言" rows={2} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy) void send() } }} placeholder={busy ? '可以先写下下一句话，或中止当前回答' : '说点什么…'} />{busy ? <button className="companion-stop" aria-label="中止当前回答" title="中止当前回答" onClick={stopTurn}><CircleStop size={15} /></button> : <button aria-label="发送给伙伴" disabled={!draft.trim()} onClick={() => void send()}><Send size={14} /></button>}</div>
   </section>
 }

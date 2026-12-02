@@ -18,6 +18,8 @@
 
 ## 当前操作：Windows 本机任务，待真实站点和应用验收
 
+- 2026-12-02 同版聊天优化：桌宠完整聊天和主窗口写作伙伴侧栏支持逐条复制和正文选字。桌宠整理气泡与输入区。16 项定向、类型、lint、生产 Web 构建与文档检查通过。隔离 Chromium 核对两处复制、剪贴板回退、鼠标选择与 Ctrl+C，以及两种桌宠外观在四个宽度的排版。Windows Release 与 NSIS 已生成，桌面运行状态双检后替换，项目、Windows 镜像与桌面 EXE 校验一致。原生 WebView2 的复制体验待使用确认。
+
 - 2026-12-02 DEC119 按用户要求加入独立应用接续。最多五个本次选定的窗口可往返，默认后台，选定前台时由 Windows 应用窗口切换机制处理。各窗口的对话框和当前控件独立核验，当前窗口关闭后可续用其他已选窗口。截图权限独立。
 - 分段验证。259 个前端测试文件、1535 项通过，末尾 47 项窗口定向用例通过。Windows 原生批次 187 项通过、18 项默认忽略，唯一设备同步本机回环用例报套接字暂不可用，单项原断言复测通过。两个独立 Windows 测试进程在显式拒绝截图的条件下往返、重新观察和各自填写控件成功，其中一窗关闭后续接另一窗，并验证旧观察失效。用户日常应用及主动前台切换仍待体验。
 - Windows Release 与 NSIS 已生成。桌面运行状态双检通过，已替换桌面直接运行版，项目、Windows 镜像与桌面 EXE 校验一致。
@@ -175,11 +177,11 @@
 
 | 产物 | 位置/核对结果 |
 |---|---|
-| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 独立应用接续） |
-| 候选EXE SHA-256 | `db1c414b175c487cf359c543a7cd32c15f313d9377eac656c54c3e9f7853a12d` |
-| 桌面EXE SHA-256 | `db1c414b175c487cf359c543a7cd32c15f313d9377eac656c54c3e9f7853a12d`，桌面替换已通过双检 |
+| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 聊天优化与复制） |
+| 候选EXE SHA-256 | `3e14ff6b49afa55791aaacf5587b4ae18724390567f3772c70dde978f066386b` |
+| 桌面EXE SHA-256 | `3e14ff6b49afa55791aaacf5587b4ae18724390567f3772c70dde978f066386b`，桌面替换已通过双检 |
 | NSIS | `apps/desktop/src-tauri/target/release/bundle/nsis/一隅_2.0.0_x64-setup.exe`，只在target，不放桌面 |
-| NSIS SHA-256 | `a1d58fd0c2f39d0002682ffd98917c8b6374370320b7b6945e9bd923cf32e763` |
+| NSIS SHA-256 | `cae3ecc2b463237030b9d7d9cd716e1282b2f6a24214faf43f65e05551600a46` |
 | Android 调试预览 | `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`，0.7.0-preview，3,951,645字节（约3.8MiB），下载目录同份，不进Git |
 | APK SHA-256 | `19293d6dd56965553beb798a2284b8b8e5297c901cf7afeb62273072116ea410` |
 

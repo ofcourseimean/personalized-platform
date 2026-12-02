@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CompanionMessage } from '../../domain/models'
 import { CompanionRichText } from './CompanionRichText'
+import { MessageCopyButton } from './MessageCopyButton'
 
 /** Follow new replies only while the reader is already at the bottom. */
 export function ConversationHistory({ messages, stream, note, children }: {
@@ -18,7 +19,9 @@ export function ConversationHistory({ messages, stream, note, children }: {
   useEffect(() => {
     const node = viewport.current
     if (!node) return
-    if (following.current) node.scrollTop = node.scrollHeight
+    const selection = window.getSelection()
+    const selecting = selection && !selection.isCollapsed && (node.contains(selection.anchorNode) || node.contains(selection.focusNode))
+    if (following.current && !selecting) node.scrollTop = node.scrollHeight
     else setUnread(true)
   }, [latestId, latestText, stream, note])
   return <div className="desktop-chat-history">
@@ -29,8 +32,13 @@ export function ConversationHistory({ messages, stream, note, children }: {
       if (following.current) setUnread(false)
     }}>
       {children}
-      {messages.map(message => <div className={`desktop-chat-message ${message.role}`} key={message.id}><CompanionRichText text={message.content} /></div>)}
-      {stream && <div className="desktop-chat-message companion streaming"><CompanionRichText text={`${stream}▋`} /></div>}
+      {messages.map(message => <div className={`desktop-chat-turn ${message.role}`} key={message.id}>
+        <div className={`desktop-chat-message chat-message-body ${message.role}`}><CompanionRichText text={message.content} /></div>
+        <MessageCopyButton text={message.content} />
+      </div>)}
+      {stream && <div className="desktop-chat-turn companion">
+        <div className="desktop-chat-message chat-message-body companion streaming"><CompanionRichText text={`${stream}▋`} /></div>
+      </div>}
       {!messages.length && !stream && !children && <p className="empty">想说什么都可以。</p>}
       {note && <small className="desktop-speech-note" role="status">{note}</small>}
     </div>
