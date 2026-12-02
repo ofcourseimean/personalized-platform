@@ -1,3 +1,4 @@
+import { tryDeviceLinkTurn } from '../../../desktop/src/modules/device-link/runtime'
 import type { Records } from '@yiyu/sync'
 import { changeRecords, getSnapshot } from '../repository'
 import { requestModel } from '../model'
@@ -108,6 +109,10 @@ export async function sendConversation(input: string, voice = false): Promise<st
   controller = abort
   emit({ busy: true, error: '' })
   try {
+    if (!local && voice) {
+      const receipt = await tryDeviceLinkTurn(content)
+      if (receipt !== undefined) return receipt
+    }
     if (!local) new PrivacySession([]).sanitize(content)
     const history = conversationMessages(getSnapshot().records, local).slice(-8)
     // Keep bounded *whole* messages, never mix private and shared lanes.

@@ -1,5 +1,6 @@
 mod commands;
 mod device_sync;
+mod device_link;
 mod config_handoff;
 mod config_handoff_grants;
 mod heart_rate;
@@ -126,6 +127,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_sync::device_sync_request,
+            device_link::device_link_open_app,
             config_handoff::device_config_native,
             managed_browser::managed_browser_configure,
             managed_browser::managed_browser_status,

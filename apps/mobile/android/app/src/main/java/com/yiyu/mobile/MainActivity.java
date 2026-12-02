@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private FrameLayout surface;
     private MobileBridge bridge;
+    DeviceLinkActions deviceLink;
     private boolean awaitingOverlay = false;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -75,6 +76,7 @@ public class MainActivity extends Activity {
                 return !"https".equals(request.getUrl().getScheme()) || !"appassets.androidplatform.net".equals(request.getUrl().getHost()) || !"/assets/web/index.html".equals(request.getUrl().getPath());
             }
         });
+        deviceLink = new DeviceLinkActions(this, web);
         bridge = new MobileBridge(this, web);
         web.addJavascriptInterface(bridge, "YiyuMobile");
         setContentView(surface);
@@ -174,9 +176,13 @@ public class MainActivity extends Activity {
         awaitingOverlay = false;
         if (request == 100 && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED && Settings.canDrawOverlays(this)) startForegroundService(new Intent(this, PetService.class));
     }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (deviceLink == null || !deviceLink.result(request, result, data)) super.onActivityResult(request, result, data);
+    }
     @Override protected void onDestroy() {
         stopService(new Intent(this, VoiceService.class));
         if (bridge != null) bridge.dispose();
+        if (deviceLink != null) deviceLink.close();
         if (web != null) { web.removeJavascriptInterface("YiyuMobile"); web.destroy(); }
         super.onDestroy();
     }

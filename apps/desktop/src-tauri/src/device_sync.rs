@@ -5,7 +5,7 @@ use tauri::WebviewWindow;
 const MAX_JSON_BYTES: usize = 2_900_000;
 
 fn endpoint(url: &str, path: &str) -> Result<reqwest::Url, String> {
-    if !["/v1/enroll", "/v1/recover", "/v1/invites", "/v1/devices", "/v1/revoke", "/v1/exchange", "/v1/config"].contains(&path) {
+    if !["/v1/enroll", "/v1/recover", "/v1/invites", "/v1/devices", "/v1/revoke", "/v1/exchange", "/v1/config", "/v1/link"].contains(&path) {
         return Err("不支持的同步操作".into());
     }
     let base = reqwest::Url::parse(url).map_err(|_| "中枢地址无效")?;

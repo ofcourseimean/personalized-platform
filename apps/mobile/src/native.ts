@@ -1,4 +1,9 @@
 export interface MobileNative {
+  linkCapabilities?(): string
+  linkRun?(id: string, action: string, value: string): void
+  linkStage?(id: string, name: string, bytes: string): boolean
+  linkSave?(id: string): void
+  linkDiscard?(id: string): void
   showPet(): void
   hidePet(): void
   saveApiKey(value: string): boolean

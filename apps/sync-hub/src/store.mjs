@@ -1,10 +1,15 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { dirname, join, resolve } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
 const token = () => randomBytes(32).toString('hex')
 export class HubStore {
   constructor(path) {
+    this.temporaryLinks = path === ':memory:'
+    this.linkDirectory = this.temporaryLinks ? mkdtempSync(join(tmpdir(), 'yiyu-link-')) : join(dirname(resolve(path)), 'link-files')
     this.db = new DatabaseSync(path)
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -91,5 +96,5 @@ export class HubStore {
     const entries = rows.slice(0, 4).map(row => ({ seq: row.seq, envelope: JSON.parse(row.payload) }))
     return { space: this.space, entries, cursor: entries.at(-1)?.seq ?? after, more: rows.length > 4 }
   }
-  close() { this.db.close() }
+  close() { this.db.close(); if (this.temporaryLinks) rmSync(this.linkDirectory, { recursive: true, force: true }) }
 }

@@ -12,6 +12,7 @@ import {
 import { VoiceControl } from './companion/voice'
 import { useVoice, voiceActive } from './companion/voiceState'
 import { PhoneTaskControl } from './companion/PhoneTaskControl'
+import { openDeviceLinkDesk, tryDeviceLinkTurn } from '../../desktop/src/modules/device-link/runtime'
 import { phoneTaskGoal } from './companion/phoneTaskIntent'
 import './companion/chat.css'
 export function Chat() {
@@ -21,6 +22,7 @@ export function Chat() {
   const [input, setInput] = useState(''),
     [error, setError] = useState(''),
     [writing, setWriting] = useState(false)
+  const [linkReceipt, setLinkReceipt] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const messages = conversationMessages(library.records)
   useEffect(() => {
@@ -30,7 +32,12 @@ export function Chat() {
     const value = input.trim()
     if (!value || conversation.busy || voiceActive(voice.phase)) return
     setError('')
+    setLinkReceipt('')
     setInput('')
+    if (!conversation.private) {
+      const result = await tryDeviceLinkTurn(value)
+      if (result !== undefined) { setLinkReceipt(result); return }
+    }
     const task = phoneTaskGoal(value)
     if (task !== undefined && window.YiyuMobile?.openPhoneTask) { window.YiyuMobile.openPhoneTask(task); return }
     try {
@@ -87,6 +94,7 @@ export function Chat() {
         )}
         <div ref={end} />
       </div>
+      {linkReceipt && <p className="notice" role="status">{linkReceipt} <button className="text-button" onClick={openDeviceLinkDesk}>查看联动</button></p>}
       {(error || conversation.error) && (
         <p className="notice" role="alert">
           {error || conversation.error}

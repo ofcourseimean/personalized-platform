@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { navigationItems } from './moduleManifest'
 import { resolveContentBackground } from './backgrounds'
 import { useLibraryStore } from '../state/useLibraryStore'
+import { DesktopDeviceLink } from '../modules/device-link/desktop'
 import { GlobalSearch } from '../modules/search/GlobalSearch'
 import { BackgroundArt } from '../modules/backgrounds/BackgroundArt'
 import { backgroundPresentation } from '../modules/backgrounds/backgroundPresentation'
@@ -122,6 +123,7 @@ export function AppShell() {
         <header className="window-toolbar">
           {saveStatus === 'error' ? <div className="offline-chip save-error" role="alert">保存失败，请重试后再关闭应用</div> : null}
           <div className="toolbar-spacer" />
+          <DesktopDeviceLink />
           <div className="offline-chip"><CloudOff size={14} /> 本地优先</div>
           <button className={data.settings.showRightPanel ? 'icon-button active' : 'icon-button'} aria-label="切换右侧栏" onClick={toggleRightPanel}><PanelRight size={18} /></button>
         </header>

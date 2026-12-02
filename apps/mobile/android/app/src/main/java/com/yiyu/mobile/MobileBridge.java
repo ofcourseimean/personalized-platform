@@ -27,6 +27,11 @@ public class MobileBridge extends ModelBridge {
     private void publishPhoneTask(org.json.JSONObject status) {
         web.post(() -> { if (!closed) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-phone-task',{detail:" + status.toString() + "}))", null); });
     }
+    @JavascriptInterface public String linkCapabilities() { return activity.deviceLink.capabilities(); }
+    @JavascriptInterface public void linkRun(String id, String action, String value) { activity.deviceLink.run(id, action, value); }
+    @JavascriptInterface public boolean linkStage(String id, String name, String bytes) { return activity.deviceLink.stage(id, name, bytes); }
+    @JavascriptInterface public void linkDiscard(String id) { activity.deviceLink.discard(id); }
+    @JavascriptInterface public void linkSave(String id) { activity.deviceLink.save(id); }
     @JavascriptInterface public String phoneTaskStatus() { return PhoneTaskStatus.snapshot().toString(); }
     @JavascriptInterface public void openPhoneTask(String goal) { activity.runOnUiThread(() -> activity.openPhoneTask(goal)); }
     @JavascriptInterface public void stopPhoneTask() { activity.runOnUiThread(() -> { PhoneTaskService service = PhoneTaskService.get(); if (service != null) service.stop("手机代办已停止。", true); }); }

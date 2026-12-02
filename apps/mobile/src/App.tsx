@@ -15,6 +15,7 @@ import { PlannerPage } from './pages/PlannerPage'
 import { DiaryPage } from './pages/DiaryPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { Chat } from './Chat'
+import { MobileDeviceLink } from './deviceLink'
 import { mobilePage, pageLabels, parentPage } from './navigation'
 import { PageIndex } from './components/PageIndex'
 import { FolioLinks } from './components/FolioLinks'
@@ -54,7 +55,7 @@ export default function App() {
   }, [page])
   useEffect(() => {
     const back = (event: Event) => {
-      if (document.querySelector('[aria-modal="true"]')) return
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"],dialog[open]')) return
       if (searching) {
         event.preventDefault()
         setSearching(false)
@@ -133,6 +134,7 @@ export default function App() {
           </div>
         </div>
         <div className="toolbar">
+          <MobileDeviceLink config={snapshot.state?.config} onConnect={() => go('settings')}/>
           <button
             className="icon-button"
             aria-label="搜索手机记录"

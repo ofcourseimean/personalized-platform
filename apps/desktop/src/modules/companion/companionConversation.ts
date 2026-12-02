@@ -16,6 +16,7 @@ import { prepareBrowserTurn, rememberBrowserTurn, forgetBrowserTurn } from '../b
 import { routeBrowserTurn } from '../browser-connection/semanticSiteRouting'
 import { createLiveCompanionApplicationServices } from './liveApplicationServices'
 import { armBrowserHandoff,cancelBrowserHandoff } from '../browser-connection/managed/handoff'
+import { tryDeviceLinkTurn } from '../device-link/runtime'
 import { privateConversation } from './conversationPrivacy'
 import { inConversationLane } from './conversationLane'
 import { clearLiveStatusTarget, continueLiveStatusTurn, rememberLiveStatusTarget } from './liveStatusSession'
@@ -47,6 +48,15 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const store = useLibraryStore.getState()
   const { data, temporaryCompanionWorkIds } = store
   const privateSession = privateConversation()
+  if (!privateSession && !operation && !options.resumeBrowserTask && !options.signal?.aborted) {
+    const receipt = await tryDeviceLinkTurn(userText)
+    if (receipt !== undefined) {
+      for (const [role, content] of [['user', userText], ['companion', receipt]] as const) {
+        options.onTransientMessage?.({ id: `link-${crypto.randomUUID()}`, role, content, createdAt: new Date().toISOString(), localOnly: true })
+      }
+      return receipt
+    }
+  }
   const channel=options.conversationChannel??'main'
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
   if (operation) clearLiveStatusTarget(taskChannel)
