@@ -34,7 +34,7 @@ describe('whole authorized tasks across website roles',()=>{
   it.each(['portal','mail'] as const)('prepares a missing page, observes, navigates, re-observes and verifies %s',async role=>{
     setup(role)
     const reply=await sendCompanionTurn(role==='mail'?'查看我的邮箱有未读邮件吗':'查看我的学校通知')
-    expect(reply).toContain(role==='mail'?'2封未读邮件':'2条学校通知');expect(reply).toContain('已核对本次页面证据')
+    expect(reply).toBe(role==='mail'?'当前页面显示2封未读邮件。':'当前页面显示2条学校通知。')
     expect(calls.native.mock.calls.map(([,args])=>args.request.kind)).toEqual(['tabs','ensure','page','act','observe','observe'])
     expect(calls.generate).toHaveBeenCalledTimes(2)
     const companion=useLibraryStore.getState().data.companion

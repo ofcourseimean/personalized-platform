@@ -20,6 +20,22 @@ const task = (status: AgentTask['status']): AgentTask => ({ id: 'recording', tit
 describe('lightweight conversation', () => {
   beforeEach(() => { events.handlers.clear(); events.emit.mockClear(); Element.prototype.scrollIntoView = vi.fn(); Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true }) })
   afterEach(() => { Reflect.deleteProperty(window, '__TAURI_INTERNALS__') })
+  it('controls the chat text size from the header, remembers the choice and supports shortcuts', async () => {
+    localStorage.removeItem('yiyu.companion.chat-text-size.v1')
+    render(<DesktopCompanionChatWindow />)
+    await waitFor(() => expect(events.handlers.has('companion:chat-presentation')).toBe(true))
+    send('companion:chat-presentation', { mode: 'full' })
+    const selector = screen.getByRole('combobox', { name: '聊天字号' })
+    const windowRoot = selector.closest('main')!
+    expect(selector).toHaveValue('13')
+    fireEvent.change(selector, { target: { value: '19' } })
+    expect(windowRoot.style.getPropertyValue('--chat-text-size')).toBe('19px')
+    expect(localStorage.getItem('yiyu.companion.chat-text-size.v1')).toBe('19')
+    fireEvent.keyDown(window, { key: '+', ctrlKey: true })
+    expect(selector).toHaveValue('22')
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true })
+    expect(selector).toHaveValue('13')
+  })
   it('switches lanes from the header without moving messages between them', async () => {
     setPrivateConversation(true)
     render(<DesktopCompanionChatWindow />)

@@ -18,6 +18,10 @@
 
 ## 当前操作：Windows 本机任务，待真实站点和应用验收
 
+- 2026-12-02 DEC120：聊天默认回答结论，操作采用经核验的真实回执，明确索要时可显示明细。文件前缀计数在本机按授权递归扫描，未查完只显示目前下限。完整聊天可拖动边角缩放，标题栏提供 12–22 px 五档字号与快捷键。Chromium 已核对字体实际尺寸、重开保留字号、最小窗口排版和边角调用，Windows 实际拖动待使用确认。
+- 分段验证：首次 Windows 完整流程发现通用回复漏掉旧网页的有效结论，以及测试仍断言旧报告标题。修正后相关 11 文件 121 项通过，含单测复核首次同批报错的人物编辑测试。Windows 原生 188 项通过、18 项忽略，本机同步回环出现既有套接字暂不可用，原断言单项复测通过。最终类型、lint、生产构建与文档检查通过。Windows Release、NSIS 已生成，桌面双检通过并替换，候选和桌面校验一致。
+- `pnpm work:watch` 可观察长命令的输出和子进程 CPU，保留日志与退出码。隔离终端及 Windows 原生实测静默但忙碌、静默空闲与正常退出，本次 Release 用脚本跟踪至桌面更新。
+
 - 2026-12-02 同版聊天优化：桌宠完整聊天和主窗口写作伙伴侧栏支持逐条复制和正文选字。桌宠整理气泡与输入区。16 项定向、类型、lint、生产 Web 构建与文档检查通过。隔离 Chromium 核对两处复制、剪贴板回退、鼠标选择与 Ctrl+C，以及两种桌宠外观在四个宽度的排版。Windows Release 与 NSIS 已生成，桌面运行状态双检后替换，项目、Windows 镜像与桌面 EXE 校验一致。原生 WebView2 的复制体验待使用确认。
 
 - 2026-12-02 DEC119 按用户要求加入独立应用接续。最多五个本次选定的窗口可往返，默认后台，选定前台时由 Windows 应用窗口切换机制处理。各窗口的对话框和当前控件独立核验，当前窗口关闭后可续用其他已选窗口。截图权限独立。
@@ -177,11 +181,11 @@
 
 | 产物 | 位置/核对结果 |
 |---|---|
-| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 聊天优化与复制） |
-| 候选EXE SHA-256 | `3e14ff6b49afa55791aaacf5587b4ae18724390567f3772c70dde978f066386b` |
-| 桌面EXE SHA-256 | `3e14ff6b49afa55791aaacf5587b4ae18724390567f3772c70dde978f066386b`，桌面替换已通过双检 |
+| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 聊天窗口与结论优先回复） |
+| 候选EXE SHA-256 | `00df65a1fd6ace6813c360f5a60e74f16807a3f536a46c883a27ffb9e5e3354a` |
+| 桌面EXE SHA-256 | `00df65a1fd6ace6813c360f5a60e74f16807a3f536a46c883a27ffb9e5e3354a`，桌面替换已通过双检 |
 | NSIS | `apps/desktop/src-tauri/target/release/bundle/nsis/一隅_2.0.0_x64-setup.exe`，只在target，不放桌面 |
-| NSIS SHA-256 | `cae3ecc2b463237030b9d7d9cd716e1282b2f6a24214faf43f65e05551600a46` |
+| NSIS SHA-256 | `0b5c10df8629343a5f602460b4a957968a2214a1cb97964a1019eac8f4e28e21` |
 | Android 调试预览 | `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`，0.7.0-preview，3,951,645字节（约3.8MiB），下载目录同份，不进Git |
 | APK SHA-256 | `19293d6dd56965553beb798a2284b8b8e5297c901cf7afeb62273072116ea410` |
 

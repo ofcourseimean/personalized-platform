@@ -41,11 +41,11 @@ describe('unified reply schema and fallback',()=>{
     for(const tool of registry.definitions()) {
       const value=finish(receipt(tool.name,{credential:'PRIVATE-SECRET',nested:{raw:'PRIVATE-BODY'}},{}))
       expect(value).not.toMatch(/PRIVATE-SECRET|PRIVATE-BODY|credential|nested/)
-      if(tool.name!=='companion.set_state') expect(value).toMatch(/^## /)
+      if(tool.name!=='companion.set_state') expect(value).toBeTruthy()
     }
     const entry=receipt('future.query',{arbitrary:{raw:'PRIVATE-NEW'}})
     entry.definition={name:'future.query',description:'未来查询',capability:'read',risk:'read_only',scope:'none',inputSchema:{type:'object',properties:{}}} satisfies AgentToolDefinition
-    expect(finish(entry)).toContain('未来查询');expect(finish(entry)).not.toContain('PRIVATE-NEW')
+    expect(finish(entry)).toBe('暂时没有可确认的答案。');expect(finish(entry)).not.toContain('PRIVATE-NEW')
   })
 })
 
@@ -79,12 +79,14 @@ describe('program-owned real outcome semantics',()=>{
   })
   it('keeps successful steps visible when another step fails and on interrupted completion',()=>{
     const session=new ReplySession();session.accept(receipt('todo.create',{created:true,title:'已加入的待办'}));session.accept(receipt('calendar.create_event',null,{},'读取超时'))
-    expect(session.finish()).toContain('## 部分结果');expect(session.finish()).toContain('已加入的待办');expect(session.finish()).toContain('读取超时')
+    expect(session.finish()).toMatch(/^已创建待办/);expect(session.finish()).toContain('已加入的待办');expect(session.finish()).toContain('读取超时')
+    expect(session.finish()).not.toMatch(/本次执行结果|分析说明|^## /)
     expect(session.stopped('后续模型失败')).toContain('本轮已停止');expect(session.stopped('后续模型失败')).toContain('已加入的待办')
+    expect(finish(receipt('task.create', null, {}, '保存任务出错'))).toMatch(/^创建任务未完成。/)
   })
   it('keeps partial browser coverage distinct from no one streaming, and avoids field exposure',()=>{
     const value=finish(receipt('browser.followed_live',{verified:true,fetchedAtEpochMs:Date.now(),data:{rooms:[],complete:false}}))
-    expect(value).toContain('## 部分结果');expect(value).toContain('状态未知');expect(value).not.toContain('complete')
+    expect(value).toContain('状态未知');expect(value).not.toMatch(/complete|^## /)
     expect(toolPresentation(receipt('browser.read_page',{verified:true,data:{text:'片段',loading:true}})).state).toBe('partial')
   })
   it('keeps connection and tab preparation out of the final page reply while retaining diagnostics',()=>{
@@ -98,11 +100,11 @@ describe('program-owned real outcome semantics',()=>{
     expect(finish(receipt('todo.list',Array.from({length:20},(_,i)=>({title:`待办${i}`}))))).toContain('展示前 12 项')
     expect(finish(receipt('web.read_page',{title:'测试页面',text:'样本',cached:true,truncated:true}))).toContain('缓存结果')
   })
-  it('shows selected public values and search snippets, not arbitrary object fields',()=>{
+  it('shows selected public values and coverage, while omitting unrelated search snippets',()=>{
     const value=finish(receipt('web.read_json',{data:0,url:'https://example.com/data',cached:true,fetchedAtEpochMs:Date.now()}),undefined,true)
-    expect(value).toContain('\n\n0');expect(value).toContain('缓存结果');expect(value).toContain('查看来源')
+    expect(value).toMatch(/^0\n\n/);expect(value).toContain('缓存结果');expect(value).toContain('查看来源')
     expect(finish(receipt('web.read_json',{data:{password:'PRIVATE-NESTED'}}))).not.toContain('PRIVATE-NESTED')
-    expect(finish(receipt('web.search',[{title:'公开结果',snippet:'返回的摘要',url:'https://example.com/article'}]))).toContain('返回的摘要')
+    expect(finish(receipt('web.search',[{title:'公开结果',snippet:'返回的摘要',url:'https://example.com/article'}]))).toBe('查到了一些匹配项，暂时还无法确认你问的内容。')
   })
   it('hides credential-bearing error bodies and technical argument schemas',()=>{
     expect(finish(receipt('web.search',null,{},'token=PRIVATE-SECRET'))).not.toContain('PRIVATE-SECRET')
@@ -135,9 +137,20 @@ describe('shared rendering and speech',()=>{
     const value=finish(receipt('browser.followed_live',{verified:true,data:{complete:false,rooms:[{name,title:'**标题**',roomId:123,liveStatus:1}]}}))
     const {container}=render(<CompanionRichText text={value}/> )
     expect(screen.getAllByRole('link')).toHaveLength(1);expect(screen.getByRole('link')).toHaveAttribute('href','https://live.bilibili.com/123')
-    expect(container.querySelectorAll('h4')).toHaveLength(1);expect(container.querySelector('.companion-list-detail')).toHaveTextContent('**标题**')
-    expect(container.querySelector('.companion-result')).toHaveAttribute('data-result-state','部分结果')
+    expect(container.querySelectorAll('h4')).toHaveLength(0);expect(container.querySelector('.companion-list-detail')).toHaveTextContent('**标题**')
+    expect(container.textContent).toContain('其他关注主播状态未知')
     expect(container.textContent).toContain(name.replace('\n',' '))
+  })
+  it('answers a file lookup with the actual conclusion and keeps diagnostics available on request', () => {
+    const files = receipt('file.search', Array.from({ length: 75 }, (_, i) => ({ name: `不相关的清单-${i}.pdf`, isDirectory: false })))
+    const answer = model([{ type: 'paragraph', text: '找到了你问的那份试卷。' }])
+    expect(finish(files, answer)).toBe('找到了你问的那份试卷。')
+    const session = new ReplySession(false, true)
+    session.accept(files)
+    expect(session.finish(answer)).toMatch(/^找到了你问的那份试卷。\n\n## /)
+    expect(session.finish(answer)).toContain('本次返回 75 项')
+    expect(finish(receipt('file.count', { count: 12, complete: true }))).toBe('按文件名统计，共 12 份。')
+    expect(finish(receipt('file.count', { count: 12, complete: false }))).toBe('目前至少找到 12 份，目录还没有查完。')
   })
   it('does not let a paragraph inject a new list or heading',()=>{
     const value=formatReply({state:'completed',title:'查看内容',blocks:[{type:'text',text:'- 不是新列表'},{type:'text',text:'1. 不是编号'},{type:'text',text:'## 不是标题'}],notes:[]})

@@ -4,6 +4,7 @@ import { parseModelAnswer } from './modelReply'
 import { object, safeReplyUrl, text } from './safety'
 import { toolPresentation } from './toolPresentation'
 import { publicReadTools } from '../agent/publicReadTools'
+const fileLookups = new Set(['file.list', 'file.search'])
 
 export function requestsQuerySources(message: string) {
   const topic = /来源|出处|参考链接|引用依据|\b(?:sources?|citations?|references?)\b|(?:给|提供|附上|展示|列出|查看).{0,6}链接/i
@@ -24,7 +25,7 @@ export function withoutSourceLinks(blocks: ReplyBlock[]): ReplyBlock[] {
 // local rituals keep their program-owned outcome/provenance presentation.
 export function canSynthesize(receipts: readonly ToolReceipt[]) {
   return receipts.length > 0 && receipts.every(({ call, definition }) =>
-    !call.name.startsWith('browser.') && !definition?.computer &&
+    fileLookups.has(call.name) || !call.name.startsWith('browser.') && !definition?.computer &&
     (call.name === 'web.search' || publicReadTools.has(call.name) || definition?.capability === 'read' || definition?.risk === 'read_only'))
 }
 
@@ -61,7 +62,7 @@ export function composeQueryAnswer(receipts: readonly ToolReceipt[], value?: str
   if (!answer || !useful) {
     // Bounded local titles are useful for app lists, but search snippets and
     // page bodies are not an answer and must not be dumped on model failure.
-    const items = receipts.flatMap((receipt, index) => receipt.call.name.startsWith('web.') ? [] : documents[index].blocks.flatMap(block => block.type === 'list' ? block.items : [])).slice(0, 3)
+    const items = receipts.flatMap((receipt, index) => receipt.call.name.startsWith('web.') || fileLookups.has(receipt.call.name) ? [] : documents[index].blocks.flatMap(block => block.type === 'list' ? block.items : [])).slice(0, 3)
     if (items.length) blocks.push({ type: 'list', items })
   }
   const diagnostics = [

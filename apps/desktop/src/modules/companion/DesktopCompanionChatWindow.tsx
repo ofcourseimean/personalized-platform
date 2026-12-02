@@ -9,7 +9,9 @@ import './feedback/taskFeedback.css'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { CommitStrategy, RealtimeConnection, RealtimeEvents, Scribe } from '@elevenlabs/client'
 import { CircleStop, Minimize2, MessageSquarePlus, Mic, Pause, Play, Send, VolumeX } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { ChatResizeGrip, ChatTextSize } from './ChatDisplayControls'
+import { useChatTextSize } from './useChatTextSize'
 import { emptyCompanionDesktopSnapshot, type CompanionDesktopSnapshot } from './companionDesktop'
 import type { AgentPermissionRequest } from './agent/types'
 import { AgentPermissionCard } from './AgentPermissionCard'
@@ -42,6 +44,7 @@ export function DesktopCompanionChatWindow() {
   const attention = Boolean(permissionRequest || privacyReview || (snapshot.task && needsTaskConfirmation(snapshot.task)))
   const character = snapshot.pixelPetEnabled ? 'pet' : 'webm'
   const { mode, compactMode, choose } = useChatPresentation(attention, character)
+  const { size: textSize, setSize: setTextSize } = useChatTextSize(mode === 'full')
   const [readingCaption, setReadingCaption] = useState(false)
   useEffect(() => { setReadingCaption(false) }, [mode])
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -272,11 +275,12 @@ export function DesktopCompanionChatWindow() {
     caption={caption.text} note={speechNote}
     status={status} busy={Boolean(snapshot.agentStatus)} speaking={speechActive} onExpand={() => choose('full')}
     onStop={() => { stopTurn(); void emitTo('main', 'companion:speech-stop') }} /></main>
-  return <main className="desktop-companion-chat" data-character={character} data-pet-style={snapshot.pixelPetStyle}>
+  return <main className="desktop-companion-chat" data-character={character} data-pet-style={snapshot.pixelPetStyle} style={{ '--chat-text-size': `${textSize}px` } as CSSProperties}>
     <section className="desktop-chat-card">
       <header>
-        <span className="desktop-chat-identity"><strong>{snapshot.name}</strong><small>{snapshot.actionLabel}</small></span>
+        <span className="desktop-chat-identity" data-tauri-drag-region><strong>{snapshot.name}</strong><small>{snapshot.actionLabel}</small></span>
         <span className="desktop-chat-header-actions">
+          <ChatTextSize size={textSize} onChange={setTextSize} />
           <ConversationPrivacyToggle disabled={Boolean(snapshot.agentStatus)} />
           <button className="desktop-chat-collapse" title="收起为对白" aria-label="收起为对白" disabled={attention} onClick={() => choose(compactMode)}><Minimize2 size={13} /></button>{snapshot.agentStatus && <button className="turn-stop" title="中止当前回答" aria-label="中止当前回答" onClick={stopTurn}><CircleStop size={13} /></button>}{speechActive && <><button title={speechPaused ? '继续朗读' : '暂停朗读'} aria-label={speechPaused ? '继续朗读' : '暂停朗读'} onClick={() => void emitTo('main', 'companion:speech-pause', { paused: !speechPaused })}>{speechPaused ? <Play size={13} /> : <Pause size={13} />}</button><button title="停止朗读" aria-label="停止朗读" onClick={() => void emitTo('main', 'companion:speech-stop')}><VolumeX size={13} /></button></>}<button disabled={Boolean(snapshot.agentStatus)} title="新对话" aria-label="新对话" onClick={() => { if (!privateSession && !window.confirm('清空普通会话？删除会同步到已配对设备；仅本机会话保留。')) return; dismiss(); setDraft(''); setTransientMessages([]); void emitTo('main', 'companion:new-chat', { scope: privateSession ? 'local' : 'ordinary' }) }}><MessageSquarePlus size={13} /></button>
         </span>
@@ -286,5 +290,7 @@ export function DesktopCompanionChatWindow() {
       {privacyReview && <PrivacyReviewCard request={privacyReview.request} onDecision={(allowed) => { void emitTo('main', 'companion:privacy-review-response', { requestId: privacyReview.requestId, allowed }); setPrivacyReview(undefined) }} />}
       <div className="desktop-chat-compose"><button className={recording ? 'recording' : ''} disabled={!snapshot.voice.sttEnabled || snapshot.voice.wakeEnabled} title={snapshot.voice.wakeEnabled ? `语音唤醒已接管麦克风，请说“${snapshot.name}”` : snapshot.voice.sttEnabled ? recording ? '停止录音并转写' : snapshot.agentStatus || speechActive ? '按一下并打断当前回答' : '按一下开始录音' : '请先在 AI 伙伴设置中配置语音服务'} onClick={() => void toggleRecording()}><Mic size={14} /></button><textarea ref={composer} aria-label="消息" rows={2} value={draft} onChange={(event) => { voiceDraft.current = false; setDraft(event.target.value) }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() } }} placeholder="说点什么…" /><button disabled={!draft.trim() || sendPending} title={sendPending ? '正在发送' : snapshot.agentStatus ? '中止当前回答并发送这条消息' : '发送'} onClick={send}><Send size={14} /></button></div>
     </section>
+    <ChatResizeGrip corner="NorthWest" />
+    <ChatResizeGrip corner="SouthEast" />
   </main>
 }

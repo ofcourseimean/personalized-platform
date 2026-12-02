@@ -33,11 +33,11 @@ describe('operation methods use real runtime boundaries', () => {
   })
   it('prepares a method locally and does not ask the model to claim execution', async () => {
     const f = fixture([call('operation.prepare', { id: 'operation-test', revision: 1 })]); const result = await runAgent(f.input)
-    expect(result.text).toContain('等待后续'); expect(result.text).toContain('尚未执行'); expect(f.generate).toHaveBeenCalledTimes(1); expect(f.prepareOperation).toHaveBeenCalledWith('operation-test', 1)
+    expect(result.text).toMatch(/^方法执行面板已准备。/); expect(result.text).toContain('还没有执行'); expect(f.generate).toHaveBeenCalledTimes(1); expect(f.prepareOperation).toHaveBeenCalledWith('operation-test', 1)
   })
   it('proposes a draft without persisting or pretending it was saved', async () => {
     const f = fixture([call('operation.propose', { ...method })]); const result = await runAgent(f.input)
-    expect(f.proposeOperation).toHaveBeenCalledTimes(1); expect(result.text).toContain('等待后续'); expect(result.text).toContain('尚未保存')
+    expect(f.proposeOperation).toHaveBeenCalledTimes(1); expect(result.text).toMatch(/^方法草稿已准备。/); expect(result.text).toContain('还没有写入记忆')
     expect(result.audit[0].arguments).toEqual({ redactedMethod: true })
   })
   it('does not expose methods if memory permission is off', async () => {

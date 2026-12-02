@@ -1,6 +1,7 @@
 import type { ReplyDocument, ReplyItem, ToolReceipt } from './types'
 import { object, text, safeReplyUrl, queryTime } from './safety'
 import { browserLoginReply } from '../../browser-connection/queryFlow'
+import { fileCountAnswer } from './fileCount'
 
 const mainFields = ['title', 'name', 'subject', 'anchorName', 'date', 'label']
 const detailFields = ['excerpt', 'snippet', 'summary', 'description', 'note', 'displayTime', 'dueDate', 'time', 'location', 'teacher']
@@ -14,6 +15,7 @@ function item(value: unknown): ReplyItem | undefined {
 }
 export function queryPresentation(receipt: ToolReceipt, label: string): ReplyDocument | undefined {
   const { call, result } = receipt, name = call.name, data = object(result.data)
+  if (name === 'file.count') return { state: typeof data.complete !== 'boolean' || !Number.isSafeInteger(data.count) ? 'unknown' : data.complete ? 'completed' : 'partial', title: label, blocks: [{ type: 'text', text: fileCountAnswer(result) }], notes: [] }
   if(name==='browser.verify_collection')return {state:data.goalVerified===true?'partial':'unknown',title:'已核对本次连续浏览',blocks:[{type:'text',text:text(data.answer,800)??'跨页证据不足。'}],notes:[`本次访问 ${Number.isSafeInteger(data.visitedPages)?data.visitedPages:0} 页；${text(data.coverage,100)??'覆盖尚未确认'}。`,'仅覆盖本次访问的列表页面，不代表全账号或历史新增；动态内容可能变化。']}
   if(name==='browser.collect')return {state:'pending',title:'已读取连续页面，等待证据核验',blocks:[],notes:[`本次访问 ${Number.isSafeInteger(data.visitedPages)?data.visitedPages:0} 页；${text(data.coverage,100)??'覆盖尚未确认'}。`]}
   if(name==='browser.verify')return {state:data.goalVerified===true?data.partial===true?'partial':'completed':'unknown',title:'已核对本次页面证据',blocks:[{type:'text',text:text(data.answer,800)??'当前证据不足。'}],notes:['只覆盖本次页面；不代表全部账号、历史新增或所有分页。']}
@@ -55,7 +57,14 @@ export function queryPresentation(receipt: ToolReceipt, label: string): ReplyDoc
     const entry = item(value), url = safeReplyUrl(data.url)
     return { state: document?.state ?? 'completed', title: document?.title ?? label, blocks: [...(document?.blocks ?? (scalar ? [{ type: 'text' as const, text: scalar }] : entry ? [{ type: 'list' as const, items: [entry] }] : [])), ...(url ? [{ type: 'list' as const, items: [{ title: '数据来源', link: { label: '查看来源', url } }] }] : [])], notes: [queryTime(data.fetchedAtEpochMs) ?? '本次读取', ...(document?.notes ?? []), ...(!document && !scalar && !entry ? ['数据已读取；未知对象字段不直接展开。'] : [])] }
   }
-  if (Array.isArray(result.data)) return listDocument(result.data, label)
+  if (Array.isArray(result.data)) {
+    const document = listDocument(result.data, label)
+    if (name === 'file.search' && result.data.length >= 200) {
+      document.state = 'partial'
+      document.notes.push('文件搜索达到返回上限，无法确认总数。')
+    }
+    return document
+  }
   if (data.found === false) return { state: 'empty', title: `${label}：未找到匹配内容`, blocks: [], notes: [] }
   const entry = item(data)
   const content = text(data.plainText ?? data.content, 2400)

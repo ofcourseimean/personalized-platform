@@ -179,6 +179,23 @@ it('resolves a folder locally, asks about duplicates, and carries a selection in
   expect(useLibraryStore.getState().data.companion.messages).toEqual([])
 })
 
+it.each([true, false])('counts filename prefixes locally without sending file names to the model (complete %s)', async complete => {
+  const computer = useLibraryStore.getState().data.companion.computer
+  computer.enabled = true
+  computer.profile = 'trusted_workstation'
+  const path = 'D:\\workspace\\tutoring'
+  computer.grants = [{ id: 'fixture-root', targetKind: 'directory', capability: 'file_read', mode: 'allow', target: path, alias: '家教', createdAt: '' }]
+  mock.native.mockImplementation(async (name, args) => {
+    expect(name).toBe('computer_execute')
+    expect(args.request).toMatchObject({ action: 'file_count', params: { path, query: '数学', prefix: true, extensions: expect.arrayContaining(['pdf', 'docx']) } })
+    return { count: 12, complete }
+  })
+  expect(await sendCompanionTurn('看一下本地家教文件夹内有几份数学开头的卷子')).toBe(complete ? '按文件名统计，共 12 份。' : '目前至少找到 12 份，目录还没有查完。')
+  expect(mock.native).toHaveBeenCalledOnce()
+  expect(mock.generate).not.toHaveBeenCalled()
+  expect(useLibraryStore.getState().data.companion.messages).toEqual([])
+})
+
 it.each([false, true])('delivers downloads to an authorized named folder without sharing local paths (collision: %s)', async collision => {
   const data = useLibraryStore.getState().data
   data.companion.browser!.profiles = [{ origin, role: 'portal', label: '网络学堂' }]

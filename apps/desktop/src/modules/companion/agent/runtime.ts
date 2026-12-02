@@ -23,6 +23,7 @@ import { creatorActivityReply } from '../../browser-connection/creatorActivityRe
 import { escapePageText } from '../../browser-connection/pageEvidence'
 import { ReplySession } from '../replies/session'
 import { REPLY_PROMPT } from '../replies/modelReply'
+import { requestsExecutionDetails } from '../replies/executionAnswer'
 import { QUERY_INTENT_PROMPT } from './queryIntent'
 import { requestsQuerySources } from '../replies/queryAnswer'
 import { safeError } from '../replies/safety'
@@ -115,7 +116,7 @@ export async function runAgent(input: RunAgentInput) {
   const browserSteps = BROWSER_AGENT_LIMITS.requests + (browserTask?.downloadAllowed ? 2 : 0)
   const execution=new ExecutionSession(browserTask?'browser':input.operation?.scope==='public_web'?'public_web':'application',browserTask?browserSteps:16)
   const showSources = requestsQuerySources(input.message)
-  const reply = new ReplySession(showSources)
+  const reply = new ReplySession(showSources, requestsExecutionDetails(input.message))
   const finishLocal = (text: string, concise = false) => {
     guard()
     if(execution.phase!=='verified'&&execution.phase!=='clarifying')execution.transition(browserTask?.clarification?'clarifying':'handoff')

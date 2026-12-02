@@ -9,7 +9,7 @@ pub fn capability(action: &str) -> Option<&'static str> {
         "input_click" | "input_type_text" | "input_hotkey" => "input",
         "clipboard_read" => "clipboard_read",
         "clipboard_write" => "clipboard_write",
-        "file_list" | "file_search" | "file_read_text" => "file_read",
+        "file_list" | "file_search" | "file_count" | "file_read_text" => "file_read",
         "file_write_text" | "file_copy" | "file_move" => "file_write",
         "file_delete" => "file_delete",
         "process_list" | "process_run" => "process_run",
@@ -24,7 +24,7 @@ fn request_target(request: &ComputerActionRequest) -> String {
     let key = match request.action.as_str() {
         "app_open" => "target",
         "window_focus" | "window_close" | "window_move" => "title",
-        "file_list" | "file_search" | "file_read_text" | "file_write_text" | "file_delete" => "path",
+        "file_list" | "file_search" | "file_count" | "file_read_text" | "file_write_text" | "file_delete" => "path",
         "file_copy" | "file_move" => "destination",
         "process_run" => "program",
         "screen_capture" | "screen_record_start" => "source",

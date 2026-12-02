@@ -1,9 +1,10 @@
 import { chatDimensions, type ChatCharacter, type ChatPresentation } from './chatPresentation'
 
 type Rect = { x: number; y: number; width: number; height: number }
+type Dimensions = Pick<Rect, 'width' | 'height'>
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
-export function chatPlacement(pet: Rect, area: Rect, scale: number, mode: ChatPresentation, character: ChatCharacter) {
-  const logical = chatDimensions(mode, character), gap = Math.round(12 * scale)
+export function chatPlacement(pet: Rect, area: Rect, scale: number, mode: ChatPresentation, character: ChatCharacter, fullSize?: Dimensions) {
+  const logical = mode === 'full' && fullSize ? fullSize : chatDimensions(mode, character), gap = Math.round(12 * scale)
   const width = Math.min(Math.round(logical.width * scale), area.width)
   const height = Math.min(Math.round(logical.height * scale), area.height)
   const y = pet.y + (mode === 'full' ? 0 : Math.round(pet.height * (character === 'pet' ? .08 : .18)))

@@ -56,7 +56,7 @@ expect(current.messages).toHaveLength(1);expect(current.messages[0]).toMatchObje
     const current=useLibraryStore.getState().data.companion;current.browser!.sites.push('https://mail.tsinghua.edu.cn');current.browser!.cachedLoginSites=['https://mail.tsinghua.edu.cn']
     calls.native.mockImplementation(async(_command,args)=>({verified:true,origin:'https://mail.tsinghua.edu.cn',data:args.request.kind==='tabs'?[{tabId:42}]:{loginState,title:'清华邮箱',text:'PRIVATE-LOGIN-TEXT',loading:false,truncated:false}}))
     const reply=await sendCompanionTurn('查看我的邮箱有未读邮件吗，邮箱仅指https://mail.tsinghua.edu.cn/')
-    expect(reply).toContain('尚未进入账号页面');expect(reply).not.toContain('已完成');expect(calls.generate).not.toHaveBeenCalled()
+    expect(reply).toMatch(/登录|未确认进入账号页面/);expect(reply).not.toMatch(/已完成|本次执行结果|^## /);expect(calls.generate).not.toHaveBeenCalled()
     expect(reply).not.toContain('PRIVATE-LOGIN-TEXT');expect(useLibraryStore.getState().data.companion.operations??[]).toHaveLength(0)
   })
   it('continues from cached login with only fresh inbox evidence and does not learn an authentication action',async()=>{
@@ -64,7 +64,7 @@ expect(current.messages).toHaveLength(1);expect(current.messages[0]).toMatchObje
     calls.native.mockImplementation(async(_command,args)=>({verified:true,origin:'https://mail.tsinghua.edu.cn',data:args.request.kind==='tabs'?[{tabId:42}]:{loginState:'continued',title:'虚构收件箱',text:'未读 2 PRIVATE-INBOX',loading:false,truncated:false}}))
     calls.generate.mockResolvedValueOnce({type:'text',text:JSON.stringify({version:1,blocks:[{type:'paragraph',text:'当前收件箱显示2封未读邮件。'}]})})
     const reply=await sendCompanionTurn('查看我的邮箱有未读邮件吗，邮箱仅指https://mail.tsinghua.edu.cn/')
-    expect(reply).toContain('当前收件箱显示2封未读邮件');expect(calls.native.mock.calls[1][1].request.cachedLogin).toBe(true)
+    expect(reply).toBe('当前收件箱显示2封未读邮件。');expect(calls.native.mock.calls[1][1].request.cachedLogin).toBe(true)
     expect(useLibraryStore.getState().data.companion.operations??[]).toHaveLength(0)
     expect(JSON.stringify(useLibraryStore.getState().data.companion.messages)).not.toMatch(/PRIVATE-INBOX|tsinghua/)
   })

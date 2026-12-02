@@ -178,6 +178,14 @@ fn execute(
             serde_json::to_value(files::scan(policy, string(request, "path")?, string(request, "query")?, true, false)?).map_err(|error| error.to_string())
         }
         "file_search" => serde_json::to_value(files::search(policy, string(request, "path")?, string(request, "query")?, confirmed)?).map_err(|error| error.to_string()),
+        "file_count" => {
+            if request.params.get("extensions").is_some_and(|value| !value.is_array())
+                || request.params.get("prefix").is_some_and(|value| !value.is_boolean()) {
+                return Err("COMPUTER_ARGUMENT_INVALID:文件计数参数无效".into());
+            }
+            let extensions = strings(request, "extensions")?;
+            serde_json::to_value(files::count(policy, string(request, "path")?, string(request, "query")?, boolean(request, "prefix", false), &extensions, false)?).map_err(|error| error.to_string())
+        }
         "file_read_text" => Ok(json!({ "content": files::read_text(policy, string(request, "path")?, confirmed)? })),
         "file_write_text" => {
             files::write_text(policy, string(request, "path")?, string(request, "content")?, confirmed)?;

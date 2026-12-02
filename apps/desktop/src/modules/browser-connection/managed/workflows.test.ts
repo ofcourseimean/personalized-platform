@@ -29,7 +29,7 @@ it('resumes the same private question after explicit finish, with fresh IDs and 
   })
   const messages=vi.fn();let continued:Promise<string>|undefined
   const off=receiveBrowserHandoff('main',goal=>{continued=sendCompanionTurn(goal,{resumeBrowserTask:true,onTransientMessage:messages});return true})
-  expect(await sendCompanionTurn('查看我的邮箱有多少未读邮件',{onTransientMessage:messages})).toContain('尚未进入账号页面')
+  expect(await sendCompanionTurn('查看我的邮箱有多少未读邮件',{onTransientMessage:messages})).toContain('尚未确认账号和密码均已填好')
   expect(mock.generate).not.toHaveBeenCalled()
   expect((await finishManagedBrowserLogin()).resumed).toBe(true)
   expect(await continued).toContain('2封未读邮件')
@@ -54,7 +54,7 @@ it('collects and verifies several pages through normal tools and displays only t
     return result.collectionId?{type:'tool_call',call:{id:crypto.randomUUID(),name:'browser.verify_collection',arguments:{origin,tabId:7,collectionId:result.collectionId,quotes:[{page:1,text:'未读邮件 1'},{page:2,text:'未读邮件 2'}],answer:'已访问页面分别显示未读邮件1和2。'}}}:{type:'tool_call',call:{id:crypto.randomUUID(),name:'browser.collect',arguments:{origin,tabId:7}}}
   })
   const reply=await sendCompanionTurn('逐页汇总我的邮箱未读邮件')
-  expect(reply).toContain('已核对本次连续浏览');expect(reply).toContain('本次访问 2 页');expect(reply).toContain('列表末尾')
+  expect(reply).toMatch(/^已访问页面分别显示未读邮件1和2。/);expect(reply).toContain('本次访问 2 页');expect(reply).toContain('列表末尾')
   expect(reply).not.toMatch(/PRIVATE-BODY|collectionId|observationId/)
   expect(mock.generate).toHaveBeenCalledTimes(2)
   expect(JSON.stringify([useLibraryStore.getState().data.companion.messages,useLibraryStore.getState().data.companion.agentAudit,useLibraryStore.getState().data.companion.operations])).not.toMatch(/PRIVATE-BODY|collectionId|observationId|未读邮件 [12]/)

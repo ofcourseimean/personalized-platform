@@ -24,15 +24,22 @@ const labels: Record<string, string> = {
   'fortune.draw': '抽签结果', 'truth.draw': '真心话抽取', 'answer_book.draw': '答案之书',
 }
 const pendingTools = new Set(['task.create','computer.takeover','operation.prepare','operation.propose','system.open','screen.record_start'])
+const pendingActionLabels: Record<string, string> = {
+  'task.create': '创建任务', 'computer.takeover': '准备接管面板', 'operation.prepare': '准备方法', 'operation.propose': '准备方法草稿',
+  'system.open': '打开目标', 'screen.record_start': '开始录制',
+}
 const hiddenTools = new Set(['companion.set_state'])
 export function visibleReceipt(receipt: ToolReceipt) { return !hiddenTools.has(receipt.call.name) || !receipt.result.success }
+export function isReadReceipt({ call, definition }: ToolReceipt) {
+  return definition?.risk === 'read_only' || definition?.capability === 'read' || ['browser.read_page', 'browser.ensure_page', 'browser.act'].includes(call.name) && definition?.risk === 'low' || call.name === 'web.search' || publicReadTools.has(call.name)
+}
 export function toolPresentation(receipt: ToolReceipt): ReplyDocument {
   const { call, result, definition } = receipt
   const label = labels[call.name] ?? text(definition?.description.split(/[，。；;]/)[0], 36) ?? '工具调用'
   const data = object(result.data)
   if (!result.success) {
     const cancelled = result.error?.code === 'AgentCancelled' || /取消|已停止/.test(result.error?.message ?? '')
-    return { state: cancelled ? 'cancelled' : 'failed', title: label, blocks: [{ type: 'text', text: safeError(result.error?.message) }], notes: call.name === 'browser.followed_live' ? ['不能据此判断你关注的主播都未开播。'] : ['未把失败当作已完成；之前已执行的其他步骤不会自动撤销。'] }
+    return { state: cancelled ? 'cancelled' : 'failed', title: pendingActionLabels[call.name] ?? label, blocks: [{ type: 'text', text: safeError(result.error?.message) }], notes: call.name === 'browser.followed_live' ? ['不能据此判断你关注的主播都未开播。'] : ['未把失败当作已完成；之前已执行的其他步骤不会自动撤销。'] }
   }
   if (data.success === false || data.ok === false || data.opened === false || data.created === false || (data.saved === false && !(call.name === 'operation.propose' && data.prepared === true)) || data.status === 'failed') return { state: 'unknown', title: label, blocks: [], notes: ['工具没有提供可核验的完成结果。'] }
   if (data.timedOut === true) return { state: 'unknown', title: label, blocks: [], notes: ['执行超时，结束状态尚未确认。'] }
@@ -51,8 +58,7 @@ export function toolPresentation(receipt: ToolReceipt): ReplyDocument {
     const verified = typeof data.fetchedAtEpochMs === 'number' && Date.now() - data.fetchedAtEpochMs <= 60000 && Date.now() - data.fetchedAtEpochMs >= -5000 && data.anchorName === args.expectedName && ['live','offline','replay'].includes(String(data.status))
     return { state: verified ? 'completed' : 'unknown', title: label, blocks: [{ type: 'text', text: body.replace(/\n\[直播间\]\([^\n]*\)/g,'') }, ...(target ? [{ type: 'list' as const, items: [{ title: '官方直播间', link: { label: '进入直播间', url: target } }] }] : [])], notes: [] }
   }
-  const readOnly = definition?.risk === 'read_only' || definition?.capability === 'read' || ['browser.read_page','browser.ensure_page','browser.act'].includes(call.name) && definition?.risk === 'low' || call.name === 'web.search' || publicReadTools.has(call.name)
-  if (readOnly) {
+  if (isReadReceipt(receipt)) {
     const query = queryPresentation(receipt, label)
     if (query) {
       if (data.cached === true) query.notes.push('这是缓存结果，并非本次新获取。')

@@ -2,16 +2,20 @@ import type { ReplyDocument, ToolReceipt, ReplyState } from './types'
 import { replyStateLabels } from './types'
 import { formatReply, formatBlocks } from './format'
 import { parseModelReply } from './modelReply'
-import { toolPresentation, visibleReceipt } from './toolPresentation'
-import { inlineText } from './safety'
-import { publicReadTools } from '../agent/publicReadTools'
+import { isReadReceipt, toolPresentation, visibleReceipt } from './toolPresentation'
+import { inlineText, object } from './safety'
 import { canSynthesize, composeQueryAnswer, queryAnswerInstruction, validQueryAnswer, withoutSourceLinks } from './queryAnswer'
+import { executionAnswer } from './executionAnswer'
 
 // Formatting is separate from tool scheduling: collecting a receipt never ends
 // an execution. Only the runtime's existing completion paths call finish().
 export class ReplySession {
   private readonly showSources: boolean
-  constructor(showSources = false) { this.showSources = showSources }
+  private readonly showDetails: boolean
+  constructor(showSources = false, showDetails = false) {
+    this.showSources = showSources
+    this.showDetails = showDetails
+  }
   private readonly receipts: ToolReceipt[] = []
   accept(receipt: ToolReceipt) { if (visibleReceipt(receipt) && this.receipts.length < 12) this.receipts.push(receipt) }
   get hasTools() { return this.receipts.length > 0 }
@@ -19,13 +23,22 @@ export class ReplySession {
   needsAnswerRepair(value: string) { return canSynthesize(this.receipts) && !validQueryAnswer(this.receipts, value) }
   finish(modelText?: string, localText?: string) {
     if (!this.hasTools) return localText ?? modelText ?? ''
-    if (modelText !== undefined && canSynthesize(this.receipts)) return composeQueryAnswer(this.receipts, modelText, undefined, this.showSources)
+    const answer = modelText !== undefined && canSynthesize(this.receipts) ? composeQueryAnswer(this.receipts, modelText, undefined, this.showSources) : undefined
+    if (answer && !this.showDetails) return answer
     const verified=this.receipts.some(receipt=>['browser.verify','browser.verify_collection'].includes(receipt.call.name)&&receipt.result.success)
     const pageAttempted = this.receipts.some(receipt => ['browser.read_page','browser.observe','browser.followed_live'].includes(receipt.call.name))
     const displayed = this.receipts.filter(receipt => !(receipt.result.success && (verified&&receipt.call.name.startsWith('browser.')&&!['browser.verify','browser.verify_collection'].includes(receipt.call.name)||pageAttempted&&['browser.status','browser.tabs','browser.ensure_page'].includes(receipt.call.name))))
-    const documents = displayed.map(toolPresentation).map(document => this.showSources ? document : { ...document, blocks: withoutSourceLinks(document.blocks) })
+    const outcomes = displayed.map(receipt => ({ receipt, document: toolPresentation(receipt) }))
+    const explanation = modelText && this.receipts.every(isReadReceipt) ? parseModelReply(modelText) : undefined
+    const page = outcomes.at(-1)
+    if (!this.showDetails && explanation?.length && page?.receipt.call.name === 'browser.read_page' && page.receipt.result.success && object(page.receipt.result.data).verified === true && ['completed', 'partial'].includes(page.document.state)) {
+      const sources = this.showSources ? page.document.blocks.filter(block => block.type === 'list') : []
+      const limits = page.document.state === 'partial' ? '页面内容尚不完整，结论只覆盖当前读到的部分。' : undefined
+      return [...formatBlocks([...explanation, ...sources]), limits].filter(Boolean).join('\n\n')
+    }
+    if (!this.showDetails) return executionAnswer(outcomes, localText, this.showSources)
+    const documents = outcomes.map(({ document }) => this.showSources ? document : { ...document, blocks: withoutSourceLinks(document.blocks) })
     const state = aggregateState(documents)
-    const explanation = modelText && this.receipts.every(receipt => receipt.definition?.capability === 'read' || receipt.definition?.risk === 'read_only' || ['browser.read_page','browser.ensure_page','browser.act'].includes(receipt.call.name) && receipt.definition?.risk === 'low' || publicReadTools.has(receipt.call.name) || receipt.call.name === 'web.search') ? parseModelReply(modelText) : undefined
     const parts = documents.length === 1 ? [formatReply(documents[0])] : [
       `## ${replyStateLabels[state]} · 本次执行结果`,
       ...documents.map((document, index) => [
@@ -37,12 +50,13 @@ export class ReplySession {
     // cannot be inferred from the final tool's success flag. Keep that context.
     const localAlreadyShown = documents.some(document => document.blocks.some(block => block.type === 'text' && block.text === localText))
     if (localText && !localAlreadyShown && !['browser.followed_live','fortune.draw','truth.draw','answer_book.draw','task.create','operation.prepare','operation.propose'].includes(this.receipts.at(-1)!.call.name)) parts.push(...formatBlocks([{type:'text',text:localText.replace(/https?:\/\/[^\s。]+/g,'对应来源链接')}]))
+    if (answer) return [answer, ...parts].join('\n\n')
     if (explanation?.length) parts.push('### 分析说明', ...formatBlocks(explanation))
     return parts.join('\n\n')
   }
   stopped(reason: string) {
-    if (canSynthesize(this.receipts)) return composeQueryAnswer(this.receipts, undefined, `本轮已停止：${reason}`, this.showSources)
-    return [`## 部分结果 · 本轮已停止`, this.finish(), ...formatBlocks([{type:'text',text:reason}]), '> 之前已执行的步骤可能已生效，不会自动撤销。'].join('\n\n')
+    if (!this.showDetails && canSynthesize(this.receipts)) return composeQueryAnswer(this.receipts, undefined, `本轮已停止。${reason}`, this.showSources)
+    return [this.showDetails ? '## 部分结果 · 本轮已停止' : '本轮已停止。', this.finish(), ...formatBlocks([{type:'text',text:reason}])].filter(Boolean).join('\n\n')
   }
 }
 function aggregateState(documents: ReplyDocument[]): ReplyState {
