@@ -165,7 +165,8 @@ public class PetService extends Service {
     }
     private void openMenu() {
         if (!shown || pet == null) return;
-        String[] actions = { VoiceService.running() ? "结束语音" : "和小鱼说话", "打个招呼", "自由放置", "靠左边", "靠右边", "放在底部", "坐在这里", resting ? "醒一醒" : "歇一会儿", "打开一隅", "收起小鱼" };
+        PhoneTaskService phone = PhoneTaskService.get();
+        String[] actions = { VoiceService.running() ? "结束语音" : "和小鱼说话", "打个招呼", "自由放置", "靠左边", "靠右边", "放在底部", "坐在这里", resting ? "醒一醒" : "歇一会儿", "打开一隅", "收起小鱼", phone != null && phone.active() ? "结束手机代办" : "手机代办" };
         menu = new AlertDialog.Builder(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Light_Dialog_Alert)).setTitle("小鱼 · 留在你喜欢的位置").setItems(actions, (dialog, which) -> {
             if (which == 0) toggleChat();
             else if (which == 1) {
@@ -176,7 +177,9 @@ public class PetService extends Service {
             else if (which <= 6) setPose(new String[]{"", "", "float", "left-edge", "right-edge", "bottom-edge", "perch"}[which]);
             else if (which == 7) { resting = !resting; if (resting) stopService(new Intent(this, VoiceService.class)); preferences.edit().putBoolean("resting", resting).apply(); render(); }
             else if (which == 8) startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            else stopSelf();
+            else if (which == 9) stopSelf();
+            else if (phone != null && phone.active()) phone.stop("手机代办已停止。", true);
+            else startActivity(PhoneTaskActivity.intent(this, "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }).create();
         if (menu.getWindow() != null) menu.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         try { menu.show(); } catch (RuntimeException ignored) { menu = null; }

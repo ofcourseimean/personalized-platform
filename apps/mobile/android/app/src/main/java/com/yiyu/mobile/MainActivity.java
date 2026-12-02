@@ -106,6 +106,21 @@ public class MainActivity extends Activity {
         if (web == null) { finish(); return; }
         web.evaluateJavascript("!window.dispatchEvent(new Event('yiyu-back',{cancelable:true}))", handled -> { if (!"true".equals(handled)) finish(); });
     }
+    void openPhoneTask(String goal) {
+        if (isFinishing() || isDestroyed()) return;
+        if (resumed || PetService.visibleForSensing()) {
+            try { startActivity(PhoneTaskActivity.intent(this, goal)); return; } catch (RuntimeException ignored) { }
+        }
+        android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
+        manager.createNotificationChannel(new android.app.NotificationChannel("yiyu-phone-task", "手机代办", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        android.app.PendingIntent open = android.app.PendingIntent.getActivity(this, 30, PhoneTaskActivity.intent(this, goal),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_ONE_SHOT);
+        try {
+            manager.notify(26, new android.app.Notification.Builder(this, "yiyu-phone-task")
+                .setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle("小鱼 · 手机代办").setContentText("点开确认这次使用的应用")
+                .setTimeoutAfter(60_000).setContentIntent(open).setAutoCancel(true).build());
+        } catch (SecurityException ignored) { }
+    }
     void voiceReady() {
         voiceClientReady = true;
         if (consumeVoiceIntent(getIntent())) requestVoice();

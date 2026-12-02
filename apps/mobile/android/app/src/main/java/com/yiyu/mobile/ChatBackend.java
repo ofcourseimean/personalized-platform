@@ -33,13 +33,30 @@ final class ChatBackend {
             }
             if (!"user".equals(history.getJSONObject(history.length() - 1).getString("role"))) throw new Exception("invalid last role");
         } else messages.put(new JSONObject().put("role", "user").put("content", prompt));
+        return complete(context, messages, idea ? 2400 : 1000, null);
+    }
+
+    static final class Request {
+        private HttpsURLConnection connection;
+        private boolean closed;
+        synchronized void attach(HttpsURLConnection value) throws java.io.IOException {
+            if (closed) { value.disconnect(); throw new java.io.IOException("request cancelled"); }
+            connection = value;
+        }
+        synchronized void cancel() { closed = true; if (connection != null) connection.disconnect(); connection = null; }
+    }
+
+    static String complete(Context context, JSONArray messages, int tokens, Request task) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) new URL("https://api.deepseek.com/chat/completions").openConnection();
+        if (task != null) task.attach(connection);
         connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod("POST"); connection.setDoOutput(true);
         connection.setRequestProperty("Authorization", "Bearer " + SecretStore.read(context, SecretStore.MODEL));
         connection.setRequestProperty("Content-Type", "application/json");
-        byte[] request = new JSONObject().put("model", ConfigHandoff.setting(context, "model", "model", "deepseek-chat")).put("stream", false).put("max_tokens", idea ? 2400 : 1000).put("messages", messages).toString().getBytes(StandardCharsets.UTF_8);
         try {
+            JSONObject payload = new JSONObject().put("model", ConfigHandoff.setting(context, "model", "model", "deepseek-chat")).put("stream", false).put("max_tokens", tokens).put("messages", messages);
+            if (task != null) payload.put("response_format", new JSONObject().put("type", "json_object"));
+            byte[] request = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (java.io.OutputStream out = connection.getOutputStream()) { out.write(request); }
             if (connection.getResponseCode() != 200) throw new Exception("provider unavailable");
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();

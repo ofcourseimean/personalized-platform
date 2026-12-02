@@ -3,7 +3,11 @@ android {
     namespace 'com.yiyu.mobile'
     compileSdk 35
     buildFeatures { buildConfig true }
-    defaultConfig { applicationId 'com.yiyu.mobile'; minSdk 26; targetSdk 35; versionCode 7; versionName '0.7.0-preview' }
+    defaultConfig { applicationId 'com.yiyu.mobile'; minSdk 26; targetSdk 35; versionCode 8; versionName '0.8.0-preview' }
+    buildTypes {
+        debug { buildConfigField 'boolean', 'PRIVATE_PHONE_USE', 'true' }
+        release { buildConfigField 'boolean', 'PRIVATE_PHONE_USE', 'false' }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/yiyuAssets')
     sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/yiyuResources')

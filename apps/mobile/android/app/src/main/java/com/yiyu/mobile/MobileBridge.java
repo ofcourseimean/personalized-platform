@@ -9,7 +9,8 @@ public class MobileBridge extends ModelBridge {
     private final WebView web;
     private volatile boolean closed;
     private final VoiceEvents.Listener voice = event -> publishVoice(event);
-    MobileBridge(MainActivity activity, WebView web) { super(activity, web); this.activity = activity; this.web = web; VoiceEvents.add(voice); }
+    private final PhoneTaskStatus.Listener phoneTask = this::publishPhoneTask;
+    MobileBridge(MainActivity activity, WebView web) { super(activity, web); this.activity = activity; this.web = web; VoiceEvents.add(voice); PhoneTaskStatus.add(phoneTask); }
     private void publishVoice(org.json.JSONObject event) { web.post(() -> { if (!closed) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-voice',{detail:" + event.toString() + "}))", null); }); }
     @JavascriptInterface public void voiceReady() { activity.runOnUiThread(() -> { publishVoice(VoiceEvents.snapshot()); activity.voiceReady(); }); }
     @JavascriptInterface public void startVoice() { activity.runOnUiThread(activity::requestVoice); }
@@ -23,7 +24,13 @@ public class MobileBridge extends ModelBridge {
         catch (Exception error) { return false; }
     }
     @JavascriptInterface public boolean clearVoiceConfig() { try { activity.stopService(new Intent(activity, VoiceService.class)); SecretStore.save(activity, SecretStore.VOICE, ""); return true; } catch (Exception error) { return false; } }
-    @Override void dispose() { closed = true; VoiceEvents.remove(voice); super.dispose(); }
+    private void publishPhoneTask(org.json.JSONObject status) {
+        web.post(() -> { if (!closed) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-phone-task',{detail:" + status.toString() + "}))", null); });
+    }
+    @JavascriptInterface public String phoneTaskStatus() { return PhoneTaskStatus.snapshot().toString(); }
+    @JavascriptInterface public void openPhoneTask(String goal) { activity.runOnUiThread(() -> activity.openPhoneTask(goal)); }
+    @JavascriptInterface public void stopPhoneTask() { activity.runOnUiThread(() -> { PhoneTaskService service = PhoneTaskService.get(); if (service != null) service.stop("手机代办已停止。", true); }); }
+    @Override void dispose() { closed = true; VoiceEvents.remove(voice); PhoneTaskStatus.remove(phoneTask); super.dispose(); }
     @JavascriptInterface public void showPet() { activity.runOnUiThread(activity::requestPet); }
     @JavascriptInterface public void hidePet() { activity.stopService(new Intent(activity, PetService.class)); activity.stopService(new Intent(activity, VoiceService.class)); }
     @JavascriptInterface public boolean saveApiKey(String key) {

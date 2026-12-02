@@ -18,6 +18,10 @@
 
 ## 当前操作：Windows 本机任务，待真实站点和应用验收
 
+- 2026-12-02 DEC121 安卓手机本机代办。聊天草稿、明确文字/语音指令、悬浮菜单与设置进入同一确认页。个人包按本轮最多五个 App 运行，读取并重验安卓控件，支持多应用接续、暂停、本人接手、停止以及结论回复。可选本机画面在 Android 14 及更新版本只用于本人接手。标准包可用 Intent/SAF 打开应用和文件，未注册代办服务。手机脱敏控件外发需本轮确认，任务和画面不进同步与历史。
+- 21 项 JVM 规则、手机类型/生产 Web 构建、隔离 Chromium 的文字/语音入口、停止和既有布局回归通过。Android `assembleDebug`、`lintDebug`、`assembleRelease` 通过，lint 0 错误 12 提示。第一次清单叠加导致 Lint 误报原前台服务，复核打包清单后显式标记原类型并复跑通过。最终 APK 使用 0.7.0 同一证书并核对 v2、13 个 Web 资源、角色图集、7 项普通权限和个人/标准权限差异。项目、镜像与下载同份。Windows Release/NSIS 及运行状态双检替换通过。
+- 本次未连接 Android 真机或模拟器。HyperOS 的实际无障碍授权、跨 App 和文件打开、保护页面、停止与真模型均待集中验收。正式里程碑与 M13.4 跨设备不因本机候选结项。
+
 - 2026-12-02 DEC120：聊天默认回答结论，操作采用经核验的真实回执，明确索要时可显示明细。文件前缀计数在本机按授权递归扫描，未查完只显示目前下限。完整聊天可拖动边角缩放，标题栏提供 12–22 px 五档字号与快捷键。Chromium 已核对字体实际尺寸、重开保留字号、最小窗口排版和边角调用，Windows 实际拖动待使用确认。
 - 分段验证：首次 Windows 完整流程发现通用回复漏掉旧网页的有效结论，以及测试仍断言旧报告标题。修正后相关 11 文件 121 项通过，含单测复核首次同批报错的人物编辑测试。Windows 原生 188 项通过、18 项忽略，本机同步回环出现既有套接字暂不可用，原断言单项复测通过。最终类型、lint、生产构建与文档检查通过。Windows Release、NSIS 已生成，桌面双检通过并替换，候选和桌面校验一致。
 - `pnpm work:watch` 可观察长命令的输出和子进程 CPU，保留日志与退出码。隔离终端及 Windows 原生实测静默但忙碌、静默空闲与正常退出，本次 Release 用脚本跟踪至桌面更新。
@@ -181,13 +185,13 @@
 
 | 产物 | 位置/核对结果 |
 |---|---|
-| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 聊天窗口与结论优先回复） |
-| 候选EXE SHA-256 | `00df65a1fd6ace6813c360f5a60e74f16807a3f536a46c883a27ffb9e5e3354a` |
-| 桌面EXE SHA-256 | `00df65a1fd6ace6813c360f5a60e74f16807a3f536a46c883a27ffb9e5e3354a`，桌面替换已通过双检 |
+| Windows候选 EXE | 项目 `apps/desktop/src-tauri/target/release/yiyu.exe`、Windows镜像与桌面直接运行版一致（2026-12-02 手机代办同期候选） |
+| 候选EXE SHA-256 | `6ee7d45a45e1e47bca3cee469973b2c6cb07f7fe717eb28f7dd17eb0792aeebe` |
+| 桌面EXE SHA-256 | `6ee7d45a45e1e47bca3cee469973b2c6cb07f7fe717eb28f7dd17eb0792aeebe`，桌面替换已通过双检 |
 | NSIS | `apps/desktop/src-tauri/target/release/bundle/nsis/一隅_2.0.0_x64-setup.exe`，只在target，不放桌面 |
-| NSIS SHA-256 | `0b5c10df8629343a5f602460b4a957968a2214a1cb97964a1019eac8f4e28e21` |
-| Android 调试预览 | `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`，0.7.0-preview，3,951,645字节（约3.8MiB），下载目录同份，不进Git |
-| APK SHA-256 | `19293d6dd56965553beb798a2284b8b8e5297c901cf7afeb62273072116ea410` |
+| NSIS SHA-256 | `8e724da23b50c87f5745886ea5bfef0a2c52dcf5ea70808739a8a25a1da28988` |
+| Android 调试预览 | `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`，0.8.0-preview / code 8，3,960,299 字节，Windows 下载目录同份，沿用上一版证书 |
+| APK SHA-256 | `df3e652a3eb1f231cc8c6ff0fbeb44fc97eef695ffcf370dccc1470559f06a95` |
 
 这是最近本机候选，不是重新登记的正式发布。`project-status.json`中的安装包hash仍是正式里程碑历史记录；同一路径被候选打包覆盖后，不能把`docs:check`通过当作正式安装包hash核验通过。
 

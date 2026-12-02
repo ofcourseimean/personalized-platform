@@ -1,0 +1,4 @@
+<resources>
+    <string name="phone_task_service_name">一隅 · 手机代办</string>
+    <string name="phone_task_service_description">仅在你发起并指定应用的代办中读取与操作可见控件。开启模型模式时最小化处理后的控件信息会发送到你的 DeepSeek。可随时暂停或停止。可选画面预览仅留在当前手机。</string>
+</resources>

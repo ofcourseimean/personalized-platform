@@ -17,6 +17,9 @@ export interface MobileNative {
   configurePet?(style: string, scale: number, motion: boolean): boolean
   desktopSenseStatus?(): string
   setDesktopSense?(enabled: boolean): void
+  openPhoneTask?(goal: string): void
+  phoneTaskStatus?(): string
+  stopPhoneTask?(): void
 }
 declare global {
   interface Window {

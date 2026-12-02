@@ -11,6 +11,8 @@ import {
 } from './companion/conversation'
 import { VoiceControl } from './companion/voice'
 import { useVoice, voiceActive } from './companion/voiceState'
+import { PhoneTaskControl } from './companion/PhoneTaskControl'
+import { phoneTaskGoal } from './companion/phoneTaskIntent'
 import './companion/chat.css'
 export function Chat() {
   const library = useSyncExternalStore(subscribe, getSnapshot)
@@ -29,6 +31,8 @@ export function Chat() {
     if (!value || conversation.busy || voiceActive(voice.phase)) return
     setError('')
     setInput('')
+    const task = phoneTaskGoal(value)
+    if (task !== undefined && window.YiyuMobile?.openPhoneTask) { window.YiyuMobile.openPhoneTask(task); return }
     try {
       await sendConversation(value)
     } catch (cause) {
@@ -58,6 +62,7 @@ export function Chat() {
         </button>
       </div>
       <VoiceControl />
+      <PhoneTaskControl draft={input} />
       <p className="footnote conversation-scope">
         {conversation.private
           ? '这段对话仅保存在手机，与普通会话分开。'

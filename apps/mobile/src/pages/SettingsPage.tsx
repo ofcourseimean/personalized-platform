@@ -111,6 +111,10 @@ export function SettingsPage({
       </section>
       <CompanionSettings />
       <VoiceSettings />
+      {window.YiyuMobile?.openPhoneTask && <section className="paper-card">
+        <h2>手机代办</h2>
+        <button onClick={() => window.YiyuMobile?.openPhoneTask?.('')}>选择应用或打开文件</button>
+      </section>}
       <section className="paper-card">
         <h2>这台设备的对话模型</h2>
         <label>
