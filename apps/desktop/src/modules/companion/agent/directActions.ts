@@ -62,7 +62,7 @@ const pageRoutes: Array<{ pattern: RegExp; destination: string; extras?: Record<
 
 function resolveKnownAction(message: string, tools: AgentToolDefinition[]) {
   const command = message.replace(/^(?:你[，,\s]*)?(?:(?:请|麻烦|帮我|替我|给我(?:的)?|试着|尝试)[，,\s]*)*/, '')
-  if (hasTool(tools, 'computer.takeover') && /^(?:接管(?:这台|我的)?电脑|接管(?:这个|当前)?窗口)/.test(command)) return call('computer.takeover', { goal: message.slice(0, 2000) })
+  if (hasTool(tools, 'computer.takeover') && /^(?:接管(?:这台|我的)?电脑|接管(?:这个|当前)?窗口|(?:在|用)[^，。]{1,35}(?:窗口|应用|软件|程序)(?:里|中|内)?[^，。]{0,28}(?:搜索|查找|筛选|过滤|切换|展开))/.test(command)) return call('computer.takeover', { goal: message.slice(0, 2000) })
   if (hasTool(tools, 'app.open')) {
     const page = pageRoutes.find((route) => route.pattern.test(command))
     if (page) return call('app.open', { destination: page.destination, ...page.extras })

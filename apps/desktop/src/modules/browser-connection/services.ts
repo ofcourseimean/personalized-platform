@@ -10,6 +10,8 @@ import { BrowserCollection,type CollectionRequest,type CollectionEvidence } from
 import { BROWSER_AGENT_LIMITS } from './agentPolicy'
 import type { PageEvidenceRequest } from './pageEvidence'
 import { browserNativeError } from './nativeError'
+import { requestedAttachmentDestination, type AttachmentDestination } from './downloadDestination'
+import type { Attachment } from './attachmentFlow'
 export interface BrowserServices {
   browserTaskGoal?: BrowserTaskGoal
   assertBrowserAuthority?(): void
@@ -17,6 +19,8 @@ export interface BrowserServices {
   browserStatus?(): Promise<BrowserConnectionStatus>
   browserRead?(request: BrowserReadRequest): Promise<BrowserSnapshot>
   browserCreatorActivity?(): Promise<BrowserSnapshot>
+  attachmentDestination?: AttachmentDestination
+  browserDeliverAttachment?(receiptId: string): Promise<Attachment>
   browserExtract?(request: PageEvidenceRequest): Promise<{ excerpts: string[]; truncated: boolean }>
   browserVerify?(request:BrowserEvidenceRequest):Promise<unknown>
   browserContent?(request:{origin:string;tabId:number}):Promise<BrowserSnapshot&{contentReview:true}>
@@ -29,6 +33,8 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const managed=initial.companion.browser?.backend==='managed'
   const identity = JSON.stringify([initial.companion.browser, initial.companion.provider, initial.settings.trust, initial.companion.permissions.fullAccess, initial.companion.permissions.internet])
   const task = chosenTask ?? resolveBrowserTask(goal, initial.companion)
+  const attachmentDestination = task?.downloadAllowed ? requestedAttachmentDestination(goal, initial.companion.computer) : undefined
+  let attachmentReceipt: string | undefined
   const requested = task?.origins ?? []
   const execution=new BrowserExecution(task,goal)
   let loginUsed = false
@@ -47,6 +53,30 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     assertExternalAiAllowed(live.companion.provider.providerId, live.settings.trust, 'companion')
   }
   const services:BrowserServices={
+    attachmentDestination,
+    async browserDeliverAttachment(receiptId) {
+      guard()
+      const computerPolicy = useLibraryStore.getState().data.companion.computer
+      if (!managed || !attachmentDestination || !('directory' in attachmentDestination) || !attachmentReceipt
+        || receiptId !== attachmentReceipt || JSON.stringify(computerPolicy) !== JSON.stringify(initial.companion.computer)) {
+        throw new Error('本轮下载回执或目录写入权限已变化。')
+      }
+      attachmentReceipt = undefined
+      const cancel = () => { void stopManagedBrowser().catch(() => undefined) }
+      signal?.addEventListener('abort', cancel, { once: true })
+      const unsubscribe = useLibraryStore.subscribe(({ data }) => {
+        if (JSON.stringify(data.companion.computer) !== JSON.stringify(computerPolicy)) cancel()
+        else { try { guard() } catch { cancel() } }
+      })
+      try {
+        const saved = await browserNative<Attachment>('managed_browser_deliver_attachment', { receiptId, directory: attachmentDestination.directory, computerPolicy })
+        guard()
+        return saved
+      } finally {
+        unsubscribe()
+        signal?.removeEventListener('abort', cancel)
+      }
+    },
     browserHandoff:()=>handoff,
     async browserExtract(request) {
       guard()
@@ -139,7 +169,18 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
         const cachedLogin=['page','observe'].includes(request.kind)&&initial.companion.browser?.cachedLoginSites?.includes(origin)===true
         const cancel=()=>{void stopManagedBrowser().catch(()=>undefined)}
         signal?.addEventListener('abort',cancel,{once:true})
-        try{guard();const result=await browserNative<BrowserSnapshot>('managed_browser_request',{request:{...readRequest,queryMode:'background',...(cachedLogin?{cachedLogin:true}:{})},expectedEpoch:status.epoch});guard();execution.accept(readRequest,result);const state=(result.data as {loginState?:string})?.loginState;if(result.verified===true&&state?.startsWith('managed_'))handoff={origin,epoch:status.epoch};return result}
+        try {
+          guard()
+          const result = await browserNative<BrowserSnapshot>('managed_browser_request', {
+            request: { ...readRequest, queryMode: 'background', ...(cachedLogin ? { cachedLogin: true } : {}) }, expectedEpoch: status.epoch,
+          })
+          guard()
+          execution.accept(readRequest,result)
+          const data = result.data as { loginState?: string; attachment?: { receiptId?: string } }
+          if (result.verified === true && data?.loginState?.startsWith('managed_')) handoff = { origin, epoch: status.epoch }
+          if (result.verified === true && readRequest.interaction?.operation === 'download') attachmentReceipt = data?.attachment?.receiptId
+          return result
+        }
         catch(error){const code=(error as {browserCode?:string})?.browserCode;if(request.kind==='act'&&(!code||['BROWSER_ACTION_UNKNOWN','BROWSER_MANAGED_FAILED'].includes(code)))uncertainAction=true;throw error}
         finally{signal?.removeEventListener('abort',cancel)}
       }

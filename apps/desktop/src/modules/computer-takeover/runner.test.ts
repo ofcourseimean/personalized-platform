@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TakeoverRunner } from './runner'
 import type { TakeoverDecision } from './model'
-import type { TakeoverObservation, TakeoverProgress } from './types'
+import { takeoverActionLimit, type TakeoverAction, type TakeoverObservation, type TakeoverProgress } from './types'
 
 const observation: TakeoverObservation = { revision: 1, windowTitle: '测试窗口', controls: [{ id: 'e0', name: '搜索', automationId: 'Search', controlType: 50004, canFill: true, canInvoke: false }], truncated: false }
 const action: TakeoverDecision = { type: 'action', action: { elementId: 'e0', operation: 'fill', text: '报告' } }
@@ -9,7 +9,7 @@ const done: TakeoverDecision = { type: 'result', status: 'observed', evidence: '
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 function fixture(decisions: TakeoverDecision[] = [action, done]) {
   const progress: TakeoverProgress[] = []
-  const native = { begin: vi.fn(async () => 's1'), observe: vi.fn(async () => observation), act: vi.fn(async () => ({ verified: true })), end: vi.fn(async () => undefined) }
+  const native = { begin: vi.fn(async () => 's1'), observe: vi.fn(async () => observation), act: vi.fn(async (_session: string, _revision: number, _action: TakeoverAction, _confirmed: boolean) => ({ verified: true })), end: vi.fn(async () => undefined) }
   const decide = vi.fn(async () => decisions.shift() ?? done)
   const assertAllowed = vi.fn()
   const runner = new TakeoverRunner({ windowId: 'w1', control: true, native, decide, assertAllowed, progress: value => progress.push(value) })
@@ -38,6 +38,28 @@ describe('bounded takeover loop', () => {
     await f.runner.start()
     expect(f.native.act).not.toHaveBeenCalled()
     expect(f.progress.at(-1)?.message).toBe('revoked')
+  })
+  it('reobserves a new dialog after a proven pre-dispatch failure and uses only the new control', async () => {
+    const dialog = { ...observation, revision: 2, windowKind: 'owned_dialog' as const,
+      controls: [{ ...observation.controls[0], id: 'e1' }] }
+    const next: TakeoverDecision = { type: 'action', action: { operation: 'fill', text: '报告', elementId: 'e1' } }
+    const f = fixture([action, next, done])
+    f.native.observe.mockResolvedValueOnce(observation).mockResolvedValueOnce(dialog).mockResolvedValueOnce(dialog)
+    f.native.act.mockRejectedValueOnce(new Error('TAKEOVER_WINDOW_CHANGED_BEFORE_ACTION'))
+    await f.runner.start()
+    expect(f.native.act.mock.calls.map(([, revision, action]) => [revision, action.elementId])).toEqual([[1, 'e0'], [2, 'e1']])
+    expect(f.progress.at(-1)?.actions).toBe(1)
+  })
+  it('shows a local window preview after a handoff without sending the result back to the model', async () => {
+    const f = fixture([{ type: 'result', status: 'handoff', evidence: '界面控件不足' }])
+    const visual = vi.fn(async () => ({ revision: observation.revision, image: 'data:image/bmp;base64,Qk0=' }))
+    const progress: TakeoverProgress[] = []
+    const runner = new TakeoverRunner({ windowId: 'w1', control: true, native: { ...f.native, visual },
+      decide: f.decide, assertAllowed: f.assertAllowed, progress: value => progress.push(value) })
+    await runner.start()
+    expect(visual).toHaveBeenCalledWith('s1', observation.revision)
+    expect(f.decide).toHaveBeenCalledOnce()
+    expect(progress.at(-1)?.localPreview).toBe('data:image/bmp;base64,Qk0=')
   })
   it('ignores a late model action after stop', async () => {
     const f = fixture(); const response = deferred<TakeoverDecision>()
@@ -74,12 +96,12 @@ describe('bounded takeover loop', () => {
     expect(f.native.act.mock.calls[1]).toEqual(['s1', 1, action.type === 'action' ? action.action : {}, true])
     expect(f.native.end).toHaveBeenCalled()
   })
-  it('never exceeds eight writes and still observes after the last one', async () => {
+  it('uses its action budget and inspects the result of the last action', async () => {
     const f = fixture(Array(20).fill(action)); await f.runner.start()
-    expect(f.native.act).toHaveBeenCalledTimes(8)
-    expect(f.decide).toHaveBeenCalledTimes(8)
-    expect(f.native.observe).toHaveBeenCalledTimes(9)
-    expect(f.progress.at(-1)?.message).toContain('步骤上限')
+    expect(f.native.act).toHaveBeenCalledTimes(takeoverActionLimit)
+    expect(f.decide).toHaveBeenCalledTimes(takeoverActionLimit + 1)
+    expect(f.native.observe).toHaveBeenCalledTimes(takeoverActionLimit + 1)
+    expect(f.progress.at(-1)?.message).toContain('操作上限')
   })
   it('expires before applying a late response', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(0); const f = fixture()

@@ -34,7 +34,13 @@ pub struct WindowInfo {
     pub height: i32,
 }
 
+struct WindowSearch { pid: Option<u32>, items: Vec<(HWND, WindowInfo)> }
+
 unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let windows = unsafe { &mut *(lparam.0 as *mut WindowSearch) };
+    let mut process_id = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)); }
+    if windows.pid.is_some_and(|wanted| wanted != process_id) { return BOOL(1); }
     if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
         return BOOL(1);
     }
@@ -51,12 +57,9 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if title.trim().is_empty() {
         return BOOL(1);
     }
-    let mut process_id = 0u32;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)); }
     let mut rect = RECT::default();
     let _ = unsafe { GetWindowRect(hwnd, &mut rect) };
-    let windows = unsafe { &mut *(lparam.0 as *mut Vec<(HWND, WindowInfo)>) };
-    windows.push((
+    windows.items.push((
         hwnd,
         WindowInfo {
             window_id: format!("{:x}:{}", hwnd.0 as usize, process_id),
@@ -72,10 +75,18 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 pub(super) fn window_handles() -> Result<Vec<(HWND, WindowInfo)>, String> {
-    let mut windows = Vec::new();
+    collect_windows(None)
+}
+
+pub(super) fn window_handles_for_process(pid: u32) -> Result<Vec<(HWND, WindowInfo)>, String> {
+    collect_windows(Some(pid))
+}
+
+fn collect_windows(pid: Option<u32>) -> Result<Vec<(HWND, WindowInfo)>, String> {
+    let mut windows = WindowSearch { pid, items: Vec::new() };
     unsafe { EnumWindows(Some(collect_window), LPARAM(&mut windows as *mut _ as isize)) }
         .map_err(|error| format!("WINDOW_ENUM:{error}"))?;
-    Ok(windows)
+    Ok(windows.items)
 }
 
 fn find_window(title: &str) -> Result<HWND, String> {

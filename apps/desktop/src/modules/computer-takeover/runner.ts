@@ -1,5 +1,6 @@
 import type { TakeoverNative } from './service'
 import type { TakeoverAction, TakeoverObservation, TakeoverProgress } from './types'
+import { supportsTakeoverAction, takeoverActionLimit, takeoverOperations } from './types'
 import type { TakeoverDecision } from './model'
 import { describeTakeoverError } from './errors'
 import { ExecutionSession } from '../task-kernel/session'
@@ -15,7 +16,7 @@ export interface TakeoverRunnerOptions {
 }
 
 export class TakeoverRunner {
-  private readonly executionState=new ExecutionSession('window',20)
+  private readonly executionState = new ExecutionSession('window', (takeoverActionLimit + 2) * 2 + 1)
   private abort = new AbortController()
   private session?: string
   private running = false
@@ -31,10 +32,18 @@ export class TakeoverRunner {
   private stopped = false
   private resuming = false
   private reported = false
+  private reobservations = 0
   constructor(options: TakeoverRunnerOptions) { this.options = options }
   private report(status: 'awaiting_review' | 'handoff' | 'error' | 'cancelled') { if (!this.reported) { this.reported = true; this.options.result?.(status, this.actions) } }
   get resumable() { return !this.stopped && (this.running || this.resuming || Boolean(this.pending) || this.abort.signal.aborted) }
-  private update(phase: TakeoverProgress['phase'], message: string, target?: string) { this.options.progress({ phase, actions: this.actions, message, target, pending: this.pending?.action }) }
+  private update(phase: TakeoverProgress['phase'], message: string, target?: string, localPreview?: string) { this.options.progress({ phase, actions: this.actions, message, target, pending: this.pending?.action, localPreview }) }
+  private reobserve(error: unknown) {
+    if (!/\bTAKEOVER_(?:WINDOW_CHANGED_BEFORE_ACTION|STALE_OBSERVATION|ELEMENT_CHANGED|ELEMENT_NOT_OBSERVED)\b/u.test(String(error)) || this.reobservations >= 2) return false
+    this.reobservations += 1
+    this.actions -= 1
+    this.lastResult = '动作尚未发出，现场已变；按新窗口和控件重新判断'
+    return true
+  }
   private guard() {
     if (this.abort.signal.aborted) throw new DOMException('接管已暂停或停止', 'AbortError')
     if (Date.now() >= this.expires) throw new Error('本次接管达到时间上限，请重新确认后开始')
@@ -74,27 +83,41 @@ export class TakeoverRunner {
       if (confirm && this.pending) {
         const pending = this.pending; this.pending = undefined; this.guard(); this.update('acting', '正在执行你确认的控件操作')
         this.actions += 1
-        const result = await this.options.native.act(this.session, pending.revision, pending.action, true)
-        this.lastResult = result.verified ? '填写值已由原生接口核对一致' : '动作已发出，尚需观察验证'
+        try {
+          const result = await this.options.native.act(this.session, pending.revision, pending.action, true)
+          this.lastResult = result.verified ? '当前控件状态已核对一致' : '动作已发出，尚需观察验证'
+        } catch (error) {
+          if (!this.reobserve(error)) throw error
+        }
       }
       while (true) {
         this.executionState.transition('observing')
         this.guard(); this.update('observing', '正在观察选定窗口')
         const observation = await this.options.native.observe(this.session)
         this.guard()
-        if (this.rounds >= 8 || this.actions >= 8) { this.report('handoff'); this.update('finished', '已达到步骤上限并重新观察窗口，请你核对结果；不再继续操作。'); break }
-        this.update('thinking', '小鱼正在决定下一步')
+        if (this.rounds >= takeoverActionLimit + 2) { this.report('handoff'); this.update('finished', '已达到观察上限，请核对当前结果。'); break }
+        this.update('thinking', observation.windowKind === 'owned_dialog' ? '正在处理这次操作弹出的窗口' : '小鱼正在决定下一步')
         this.rounds += 1
         const decision = await this.options.decide(observation, this.lastResult, this.abort.signal)
         // Recheck live authority after every asynchronous model response.
         if (this.abort.signal.aborted) break
         this.options.assertAllowed()
         if (decision.type === 'result') {
+          let localPreview: string | undefined
+          if (decision.status !== 'verified' && this.options.native.visual
+            && (decision.status === 'handoff' || !observation.controls.some(item => takeoverOperations.some(operation => supportsTakeoverAction(item, operation))))) {
+            const visual = await this.options.native.visual(this.session, observation.revision).catch(() => undefined)
+            this.guard()
+            if (visual?.revision === observation.revision && typeof visual.image === 'string' && visual.image.startsWith('data:image/bmp;base64,') && visual.image.length < 3_500_000) localPreview = visual.image
+          }
           this.report(decision.status === 'handoff' ? 'handoff' : 'awaiting_review')
-          this.update('finished', decision.status === 'verified' ? `模型判断已达成，请核对：${decision.evidence}` : decision.status === 'observed' ? `观察结束：${decision.evidence}` : `交还你处理：${decision.evidence}`)
+          this.update('finished', decision.status === 'verified' ? `窗口显示：${decision.evidence}` : decision.status === 'observed' ? `观察结束：${decision.evidence}` : `交还你处理：${decision.evidence}`, undefined, localPreview)
           break
         }
-        if (Date.now() >= this.expires || this.actions >= 8) throw new Error('本次接管达到时间或步骤上限')
+        this.guard()
+        if (this.actions >= takeoverActionLimit) {
+          this.report('handoff'); this.update('finished', '已达到操作上限，当前结果待核对。'); break
+        }
         const control = observation.controls.find(control => control.id === decision.action.elementId)
         this.executionState.transition('acting')
         this.update('acting', decision.action.operation === 'fill' ? '正在填写普通输入框' : '正在操作当前控件', control?.name)
@@ -109,6 +132,7 @@ export class TakeoverRunner {
             this.actions -= 1; this.pending = { action: decision.action, revision: observation.revision }; this.update('waiting', decision.action.operation === 'fill' ? '请核对这个输入框并确认填写。' : '请核对当前控件并确认这次操作。', control?.name)
             return
           }
+          if (this.reobserve(error)) continue
           // Do not retry a write: failure may occur after dispatch.
           throw error
         }

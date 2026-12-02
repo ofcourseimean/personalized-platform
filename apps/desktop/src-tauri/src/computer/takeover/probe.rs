@@ -43,3 +43,38 @@ fn isolated_native_uia_observe_fill_invoke_and_password_redaction() {
     assert!(!safe.contains("do-not-export-secret"));
     assert!(after.controls.iter().any(|(control, _)| control.runtime_id == edits[0].0.runtime_id));
 }
+
+#[test]
+#[ignore = "显式隔离原生探针，只检查当前测试进程创建的窗口"]
+fn isolated_native_dialog_belongs_to_exact_owner() {
+    let a = fixture();
+    let b = fixture();
+    let child = unsafe {
+        CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("一隅虚构筛选对话框"),
+            WS_POPUP | WS_CAPTION | WS_VISIBLE, 20, 20, 220, 140, Some(a.hwnd), None, None, None).unwrap()
+    };
+    let peer = unsafe {
+        CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("一隅无关虚构弹窗"),
+            WS_POPUP | WS_CAPTION | WS_VISIBLE, 35, 35, 220, 140, Some(b.hwnd), None, None, None).unwrap()
+    };
+    let pid = std::process::id();
+    let owned = super::target::owned_windows(a.hwnd, pid).unwrap();
+    assert!(owned.contains(&format!("{:x}:{pid}", child.0 as usize)));
+    assert!(!owned.contains(&format!("{:x}:{pid}", peer.0 as usize)));
+    let _ = unsafe { DestroyWindow(child) };
+    let _ = unsafe { DestroyWindow(peer) };
+}
+
+#[test]
+#[ignore = "显式隔离原生探针，预览虚构窗口"]
+fn isolated_native_visual_preview_reads_fixture_surface() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let fixture = fixture();
+    let preview = super::visual::read(fixture.hwnd).unwrap();
+    let image = STANDARD.decode(preview.strip_prefix("data:image/bmp;base64,").unwrap()).unwrap();
+    assert_eq!(&image[..2], b"BM");
+    assert!(image.len() > 54);
+    let width = i32::from_le_bytes(image[18..22].try_into().unwrap());
+    let height = i32::from_le_bytes(image[22..26].try_into().unwrap());
+    assert!(width > 100 && height < -100);
+}

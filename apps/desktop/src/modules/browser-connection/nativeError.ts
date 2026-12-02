@@ -45,8 +45,13 @@ const managedMessages:Record<string,string>={
   BROWSER_TAB_CHANGED:'后台页面发生跳转或已关闭，旧页面引用不可用；需要重新准备并观察，不必手动保持日常Edge标签页。',
   BROWSER_RESULT:'专用浏览器结果未通过页面身份或字段校验，不能确认查询结果；没有继续使用可疑结果。',
 }
-export function browserNativeError(reason: unknown,command=''): Error & {browserCode?:string} {
+export function browserNativeError(reason: unknown,command=''): Error & {browserCode?:string;deliveryCode?:string} {
   const raw = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : ''
+  if (command === 'managed_browser_deliver_attachment') {
+    const deliveryCode = raw.trim().split(':', 1)[0]
+    const known = ['FILE_DELIVERY_EXISTS', 'FILE_DELIVERY_RECEIPT_EXPIRED', 'FILE_SCOPE_DENIED', 'FILE_DELIVERY_PERMISSION_CHANGED']
+    return Object.assign(new Error('无法把附件写入目标目录。'), known.includes(deliveryCode) ? { deliveryCode } : {})
+  }
   const code = /^\s*(BROWSER_[A-Z_]+):/u.exec(raw)?.[1]
   const message=command.startsWith('managed_browser_')&&code&&Object.hasOwn(managedMessages,code)?managedMessages[code]:code&&Object.hasOwn(messages,code)?messages[code]:'本机浏览器连接调用失败，请在Edge浏览器连接设置中检查连接状态，必要时重启一隅。查询结果未知。'
   return Object.assign(new Error(message),code&&Object.hasOwn(messages,code)?{browserCode:code}:{})

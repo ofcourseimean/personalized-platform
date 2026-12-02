@@ -1,8 +1,22 @@
 use windows::{core::PWSTR, Win32::{Foundation::{CloseHandle, HWND, HANDLE, FILETIME}, Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY}, System::Threading::{GetProcessTimes, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION}}};
-use super::super::windows::{window_handles, WindowInfo};
+use super::super::windows::{window_handles_for_process, WindowInfo};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_OWNER};
+
+pub fn owned_windows(root: HWND, process_id: u32) -> Result<Vec<String>, String> {
+    Ok(window_handles_for_process(process_id)?.into_iter().filter_map(|(hwnd, info)| {
+        if hwnd == root || info.process_id != process_id { return None; }
+        let mut current = hwnd;
+        for _ in 0..8 {
+            current = unsafe { GetWindow(current, GW_OWNER) }.ok()?;
+            if current == root { return Some(info.window_id); }
+        }
+        None
+    }).collect())
+}
 
 pub fn resolve(id: &str) -> Result<(HWND, WindowInfo, u64), String> {
-    let (hwnd, info) = window_handles()?.into_iter().find(|(_, info)| info.window_id == id).ok_or("TAKEOVER_TARGET_LOST:目标窗口已关闭或更换")?;
+    let pid = id.rsplit_once(':').and_then(|(_, pid)| pid.parse().ok()).ok_or("TAKEOVER_TARGET_LOST:目标窗口已关闭或更换")?;
+    let (hwnd, info) = window_handles_for_process(pid)?.into_iter().find(|(_, info)| info.window_id == id).ok_or("TAKEOVER_TARGET_LOST:目标窗口已关闭或更换")?;
     if info.process_id == std::process::id() { return Err("TAKEOVER_SELF_DENIED:不能接管一隅自身或授权窗口".into()); }
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, info.process_id).map_err(|_| "TAKEOVER_PROCESS_DENIED")?;

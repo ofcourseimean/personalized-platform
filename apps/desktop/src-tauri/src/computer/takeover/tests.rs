@@ -2,7 +2,7 @@ use super::*;
 fn policy() -> ComputerPolicy { ComputerPolicy { enabled: true, profile: "ask".into(), ffmpeg_path: String::new(), recording_directory: String::new(), grants: Vec::new() } }
 fn fixture(mode: &str) -> ComputerRuntime {
     let runtime = ComputerRuntime::default();
-    *runtime.takeover.lock().unwrap() = Some(Session { id: "s1".into(), window_id: "fake".into(), mode: mode.into(), expires: Instant::now() + Duration::from_secs(180), generation: 0, revision: 1, actions: 0, controls: Vec::new(), policy: policy(), owner_created: 1 });
+    *runtime.takeover.lock().unwrap() = Some(Session { id: "s1".into(), window_id: "fake".into(), mode: mode.into(), expires: Instant::now() + Duration::from_secs(180), generation: 0, revision: 1, actions: 0, controls: Vec::new(), policy: policy(), owner_created: 1, owned_at_start: vec![], owned_at_dispatch: None, observed_window: None, dialogs: vec![] });
     runtime
 }
 fn act(revision: u32) -> Request { Request::Act { session_id: "s1".into(), revision, element_id: "e1".into(), operation: "fill".into(), text: "报告".into() } }
@@ -20,7 +20,7 @@ fn act(revision: u32) -> Request { Request::Act { session_id: "s1".into(), revis
     assert!(execute(&fixture("read"), &policy(), act(1), true).unwrap_err().contains("READ_ONLY_SESSION"));
     let runtime = fixture("control");
     assert!(execute(&runtime, &policy(), act(0), true).unwrap_err().contains("STALE_OBSERVATION"));
-    runtime.takeover.lock().unwrap().as_mut().unwrap().actions = 8;
+    runtime.takeover.lock().unwrap().as_mut().unwrap().actions = MAX_ACTIONS;
     assert!(execute(&runtime, &policy(), act(1), true).unwrap_err().contains("ACTION_LIMIT"));
 }
 #[test] fn live_policy_changes_and_disabled_permissions_cannot_reuse_lease() {
@@ -46,4 +46,16 @@ fn act(revision: u32) -> Request { Request::Act { session_id: "s1".into(), revis
     assert!(runtime.takeover.lock().unwrap().is_some()); assert_eq!(runtime.takeover_generation.load(Ordering::SeqCst), 0);
     execute(&runtime, &policy(), Request::End { session_id: "s1".into() }, false).unwrap();
     assert!(execute(&runtime, &policy(), act(1), true).unwrap_err().contains("SESSION_INVALID"));
+}
+
+#[test]
+fn follows_new_owned_dialogs_and_returns_to_the_previous_window() {
+    let ids = |items: &[&str]| items.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    let start = ids(&["old"]);
+    assert_eq!(next_window("main", &[], &start, None, &ids(&["old", "other"])).unwrap(), "main");
+    assert_eq!(next_window("main", &[], &start, Some(&ids(&["old"])), &ids(&["old", "child"])).unwrap(), "child");
+    assert_eq!(next_window("main", &ids(&["child"]), &start, Some(&ids(&["old", "child"])), &ids(&["child", "nested"])).unwrap(), "nested");
+    assert_eq!(next_window("main", &ids(&["child", "nested"]), &start, None, &ids(&["child"])).unwrap(), "child");
+    assert_eq!(next_window("main", &ids(&["child"]), &start, None, &[]).unwrap(), "main");
+    assert!(next_window("main", &[], &start, Some(&ids(&["old"])), &ids(&["old", "child", "other"])).is_err());
 }

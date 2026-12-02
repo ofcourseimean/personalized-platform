@@ -11,11 +11,13 @@ vi.mock('../../infrastructure/computerService', () => ({ createComputerService: 
 function prepare(goal = '') { act(() => window.dispatchEvent(new CustomEvent(takeoverRequestEvent, { detail: { goal } }))) }
 beforeEach(() => { vi.clearAllMocks(); const data = createSeedLibrary(); data.companion.computer.enabled = true; useLibraryStore.setState({ data }) })
 describe('explicit takeover start', () => {
-  it('prepares a panel without reading windows or starting any operation', () => {
+  it('suggests a uniquely named window while keeping confirmation and observe-only defaults', async () => {
     render(<TakeoverPanel />); expect(screen.queryByLabelText('受控电脑接管')).not.toBeInTheDocument()
-    prepare('查找报告')
+    prepare('在虚构搜索窗口查找报告')
     expect(screen.getByLabelText('受控电脑接管')).toBeInTheDocument()
-    expect(calls.execute).not.toHaveBeenCalled(); expect(calls.start).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('f1'))
+    expect(calls.execute).toHaveBeenCalledExactlyOnceWith({ action: 'window_list' }, true)
+    expect(calls.start).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: '开始本次任务' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: /同意本任务/ })).not.toBeChecked()
   })

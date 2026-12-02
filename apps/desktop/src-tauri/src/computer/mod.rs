@@ -13,7 +13,27 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_notification::NotificationExt;
 
 pub use types::ComputerRuntime;
-use types::{ComputerActionRequest, ComputerPolicy};
+pub(crate) use types::ComputerPolicy;
+use types::ComputerActionRequest;
+
+pub(crate) fn attachment_destination(policy: &ComputerPolicy, path: &str) -> Result<std::path::PathBuf, String> {
+    if !policy.enabled { return Err("FILE_SCOPE_DENIED".into()); }
+    let directory = files::guard(policy, "file_write", path, false)?;
+    let grant = policy.grants.iter().rev().find(|grant|
+        self::policy::grant_matches(grant, "file_write", &directory.to_string_lossy()));
+    if !directory.is_dir() || grant.is_none_or(|grant| grant.target_kind != "directory" || grant.mode != "allow") {
+        return Err("FILE_SCOPE_DENIED".into());
+    }
+    Ok(directory)
+}
+
+pub(crate) fn display_local_path(path: &std::path::Path) -> String {
+    files::display_path(path)
+}
+
+pub(crate) fn attachment_output_allowed(policy: &ComputerPolicy, path: &std::path::Path) -> bool {
+    files::guard(policy, "file_write", &path.to_string_lossy(), false).is_ok()
+}
 
 fn require_main(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" {

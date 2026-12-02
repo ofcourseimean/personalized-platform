@@ -6,17 +6,18 @@ mod worker;
 mod policy;
 pub(crate) mod recording;
 #[cfg(test)]mod integration_tests;
-use std::sync::{Arc,Mutex,atomic::{AtomicU64,Ordering}};
+use std::{sync::{Arc,Mutex,atomic::{AtomicU64,Ordering}}, time::Instant};
 use serde_json::{Value,json};
 use tauri::{AppHandle,State,WebviewWindow};
 use crate::browser_bridge::{state::Request,result};
 use worker::Worker;
 
 #[derive(Default)]pub struct ManagedBrowserRuntime {inner:Arc<Runtime>}
-#[derive(Default)]struct Runtime{config:Mutex<policy::Config>,worker:Mutex<Option<Worker>>,epoch:AtomicU64}
+#[derive(Default)]struct Runtime{config:Mutex<policy::Config>,worker:Mutex<Option<Worker>>,epoch:AtomicU64,attachments:Mutex<Vec<attachment::Receipt>>}
 fn main_only(window:&WebviewWindow)->Result<(),String>{if window.label()=="main"{Ok(())}else{Err("BROWSER_WINDOW:".into())}}
 pub fn cancel_all(runtime:&ManagedBrowserRuntime){
     runtime.inner.epoch.fetch_add(1,Ordering::SeqCst);
+    if let Ok(mut receipts) = runtime.inner.attachments.try_lock() { receipts.clear(); }
     if let Ok(mut worker)=runtime.inner.worker.try_lock(){*worker=None;}
 }
 fn status(runtime:&Runtime)->Result<Value,String>{
@@ -81,10 +82,30 @@ pub async fn managed_browser_request(app:AppHandle,window:WebviewWindow,runtime:
         let mut result=result::validate_managed(&request,data)?;
         if request.interaction.as_ref().is_some_and(|action|action.operation=="download"){
             if runtime.epoch.load(Ordering::SeqCst)!=expected_epoch{return Err("BROWSER_CANCELLED:".into())}
-            attachment::verify(&assets::root(&app)?,&mut result)?;
+            let receipt = attachment::verify(&assets::root(&app)?, &mut result, expected_epoch)?;
+            let mut receipts = runtime.attachments.lock().map_err(|_| "BROWSER_STATE:")?;
+            receipts.retain(|item| item.epoch == expected_epoch && item.expires > Instant::now());
+            if receipts.len() >= 6 { receipts.remove(0); }
+            receipts.push(receipt);
         }
         Ok(result)
     }).await.map_err(|_|"BROWSER_RUNTIME:".to_string())?
+}
+#[tauri::command]
+pub async fn managed_browser_deliver_attachment(window: WebviewWindow, runtime: State<'_,ManagedBrowserRuntime>, receipt_id: String, directory: String, computer_policy: crate::computer::ComputerPolicy) -> Result<Value,String> {
+    main_only(&window)?;
+    let runtime = runtime.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let receipt = {
+            let mut receipts = runtime.attachments.lock().map_err(|_| "BROWSER_STATE:")?;
+            let position = receipts.iter().position(|item| item.id == receipt_id && item.expires > Instant::now()
+                && item.epoch == runtime.epoch.load(Ordering::SeqCst)).ok_or("FILE_DELIVERY_RECEIPT_EXPIRED")?;
+            receipts.swap_remove(position)
+        };
+        attachment::deliver(&receipt, &computer_policy, &directory, || {
+            receipt.epoch == runtime.epoch.load(Ordering::SeqCst) && receipt.expires > Instant::now()
+        })
+    }).await.map_err(|_| "BROWSER_RUNTIME:".to_string())?
 }
 #[tauri::command]
 pub async fn managed_browser_creator_activity(app:AppHandle,window:WebviewWindow,runtime:State<'_,ManagedBrowserRuntime>,name:Option<String>,uid:Option<String>,expected_epoch:u64)->Result<Value,String>{

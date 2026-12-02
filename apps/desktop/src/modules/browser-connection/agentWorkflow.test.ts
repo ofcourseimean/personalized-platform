@@ -178,3 +178,44 @@ it('resolves a folder locally, asks about duplicates, and carries a selection in
   expect(mock.generate).not.toHaveBeenCalled()
   expect(useLibraryStore.getState().data.companion.messages).toEqual([])
 })
+
+it.each([false, true])('delivers downloads to an authorized named folder without sharing local paths (collision: %s)', async collision => {
+  const data = useLibraryStore.getState().data
+  data.companion.browser!.profiles = [{ origin, role: 'portal', label: '网络学堂' }]
+  const directory = 'C:\\LOCAL-PRIVATE\\Tutoring'
+  const cache = 'C:\\LOCAL-PRIVATE\\Stage'
+  data.companion.computer = { ...data.companion.computer, enabled: true, profile: 'trusted_workstation',
+    grants: [{ id: 'test', capability: 'file_write', targetKind: 'directory', target: directory, alias: '家教资料', mode: 'allow', createdAt: '2026-12-02' }] }
+  const name = '网页-讲义.pdf'
+  const receiptId = crypto.randomUUID()
+  const observationId = crypto.randomUUID()
+  const elementId = crypto.randomUUID()
+  const events: string[] = []
+  mock.native.mockImplementation(async (command, args) => {
+    if (command === 'managed_browser_configure') return { epoch: 3 }
+    if (command === 'managed_browser_deliver_attachment') {
+      events.push('deliver')
+      expect(args).toMatchObject({ receiptId, directory })
+      if (collision) throw 'FILE_DELIVERY_EXISTS:目标已有同名文件'
+      return { name, bytes: 321, directory, path: `${directory}\\${name}` }
+    }
+    if (command === 'computer_execute') {
+      events.push('open')
+      expect(args.request.params.target).toBe(`${directory}\\${name}`)
+      return { opened: true, status: 'submitted_to_default_handler', target: args.request.params.target }
+    }
+    expect(command).toBe('managed_browser_request')
+    const value = args.request.kind === 'tabs' ? [{ tabId: 7 }] : args.request.kind === 'act'
+      ? { tabId: 7, actionStatus: 'downloaded', attachment: { name, bytes: 321, directory: cache, path: `${cache}\\${name}`, receiptId } }
+      : { tabId: 7, observationId, text: '课程讲义', controls: [{ id: elementId, operation: 'download', name: '线代最新讲义 2026-12-02' }] }
+    return { verified: true, privateBrowser: true, untrusted: true, origin, data: value }
+  })
+  mock.generate.mockImplementation(async (request: AgentModelRequest) => {
+    expect(JSON.stringify(request)).not.toMatch(/LOCAL-PRIVATE|receiptId|managed_browser_deliver/u)
+    return { type: 'tool_call', call: { id: crypto.randomUUID(), name: 'browser.act', arguments: { origin, tabId: 7, observationId, elementId, operation: 'download' } } }
+  })
+  const reply = await sendCompanionTurn('去网络学堂查找线代最新的讲义，下载到家教资料文件夹，然后打开')
+  expect(events, reply).toEqual(collision ? ['deliver'] : ['deliver', 'open'])
+  expect(reply).toContain(collision ? '同名文件' : '已把文档交给 Windows 打开')
+  expect(reply).toContain(collision ? cache : directory)
+})

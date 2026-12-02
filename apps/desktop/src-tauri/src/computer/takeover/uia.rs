@@ -20,18 +20,22 @@ pub struct Control {
 }
 
 struct ComApartment;
+impl ComApartment {
+    fn new() -> Result<Self, String> {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().map_err(|_| "TAKEOVER_COM_UNAVAILABLE")?;
+        Ok(Self)
+    }
+}
 impl Drop for ComApartment { fn drop(&mut self) { unsafe { CoUninitialize() }; } }
 // Fields drop in declaration order: release the COM client before its apartment.
 pub struct Automation { pub client: IUIAutomation, _apartment: ComApartment }
 impl Automation {
     pub fn new() -> Result<Self, String> {
         unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|_| "TAKEOVER_COM_UNAVAILABLE")?;
-            let client: IUIAutomation = match CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) {
-                Ok(client) => client, Err(_) => { CoUninitialize(); return Err("TAKEOVER_UIA_UNAVAILABLE".into()); }
-            };
+            let apartment = ComApartment::new()?;
+            let client: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).map_err(|_| "TAKEOVER_UIA_UNAVAILABLE")?;
             if let Ok(config) = client.cast::<IUIAutomation2>() { let _ = config.SetConnectionTimeout(1500); let _ = config.SetTransactionTimeout(1500); }
-            Ok(Self { client, _apartment: ComApartment })
+            Ok(Self { client, _apartment: apartment })
         }
     }
 }

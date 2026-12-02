@@ -86,6 +86,7 @@ export function useTakeover() {
         native: {
           begin: (windowId, mode) => audit('begin', true, async () => (await takeoverNative<{ sessionId: string }>({ action: 'begin', windowId, mode }, policy(), true)).sessionId),
           observe: sessionId => audit('observe', false, () => takeoverNative({ action: 'observe', sessionId }, policy())),
+          visual: (sessionId, revision) => takeoverNative({ action: 'visual', sessionId, revision }, policy()),
           act: (sessionId, revision, action, confirmed) => audit(action.operation, confirmed, () => takeoverNative({ action: 'act', sessionId, revision, ...action }, policy(), confirmed)),
           end: sessionId => audit('end', false, async () => { await takeoverNative({ action: 'end', sessionId }, policy()) }),
         },

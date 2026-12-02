@@ -5,12 +5,12 @@ pub fn forbidden(label: &str) -> bool {
 }
 
 pub fn auto_invoke(label: &str) -> bool {
-    matches!(label.trim().to_lowercase().as_str(), "搜索" | "查找" | "下一项" | "上一项" | "展开" | "收起" | "返回" | "search" | "find" | "find next" | "find previous" | "expand" | "collapse" | "back")
+    matches!(label.trim().to_lowercase().as_str(), "搜索" | "查找" | "筛选" | "过滤" | "下一项" | "上一项" | "展开" | "收起" | "返回" | "search" | "find" | "filter" | "find next" | "find previous" | "expand" | "collapse" | "back")
 }
 
 pub fn auto_fill(name: &str, automation_id: &str) -> bool {
     let label = format!("{name} {automation_id}").to_lowercase();
-    ["搜索", "查找", "search", "find"].iter().any(|word| label.contains(word))
+    ["搜索", "查找", "筛选", "过滤", "search", "find", "filter"].iter().any(|word| label.contains(word))
 }
 
 pub fn validate_text(text: &str) -> Result<(), String> {
