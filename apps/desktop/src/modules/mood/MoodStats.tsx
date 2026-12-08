@@ -1,3 +1,4 @@
+import { Pencil } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { MoodEntry, MoodKind, MoodPeriod, MoodPoints } from '../../domain/models'
 import { formatLocalDate } from '../../domain/localDate'
@@ -25,12 +26,19 @@ function PeriodCell({ entry }: { entry?: MoodEntry }) {
     : <span className="mood-reflection-empty" aria-label="未记录" />
 }
 
-export function MoodStats({ entries, referenceDate, range }: { entries: MoodEntry[]; referenceDate: string; range?: ReflectionRange }) {
-  if (range) return null
-  return <MoodReflection entries={entries} referenceDate={referenceDate} />
+interface MoodStatsProps {
+  entries: MoodEntry[]
+  referenceDate: string
+  range?: ReflectionRange
+  onEditDate?: (date: string) => void
 }
 
-function MoodReflection({ entries, referenceDate }: { entries: MoodEntry[]; referenceDate: string }) {
+export function MoodStats({ entries, referenceDate, range, onEditDate }: MoodStatsProps) {
+  if (range) return null
+  return <MoodReflection entries={entries} referenceDate={referenceDate} onEditDate={onEditDate} />
+}
+
+function MoodReflection({ entries, referenceDate, onEditDate }: Omit<MoodStatsProps, 'range'>) {
   const navigation = useLibraryStore((state) => state.data.session.agentNavigation)
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [range, setRange] = useState<ReflectionRange>('month')
@@ -189,6 +197,9 @@ function MoodReflection({ entries, referenceDate }: { entries: MoodEntry[]; refe
 
         </> : <p>这个范围内还没有心情记录。</p>}
         </ReflectionVisualizations>
+        {onEditDate && activeDate <= today && <button type="button" className="mood-edit-date" onClick={() => onEditDate(activeDate)}>
+          <Pencil size={13} />编辑 {activeDateLabel}的心情
+        </button>}
       </div>
     </details>
   )

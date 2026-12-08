@@ -1,6 +1,9 @@
 .home-mood-card{position:relative;margin:0 0 22px;padding:20px;border:1px solid color-mix(in srgb,var(--accent) 14%,var(--line));border-radius:18px;background:color-mix(in srgb,var(--surface) 92%,var(--accent-soft));box-shadow:0 12px 32px rgba(60,48,36,.055)}
 .home-mood-card>header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:15px}
 .home-mood-card>header h2{margin:3px 0 0;font:500 17px var(--serif)}
+.mood-record-date{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-inline-start:auto}
+.mood-record-date input{min-height:30px;max-width:100%;padding:4px 7px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:11px var(--serif)}
+.mood-record-date input:focus-visible,.mood-edit-date:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mood-day-switch{display:flex;align-items:center;padding:2px;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--surface) 84%,transparent)}
 .mood-day-switch button{padding:5px 9px;border-radius:7px;color:var(--ink-faint);font-size:8px}
 .mood-day-switch button.active{color:var(--accent-strong);background:var(--accent-soft)}
@@ -111,7 +114,8 @@
 .mood-day-summary>div>span{color:var(--ink-soft);font-size:8px}
 .mood-day-summary>div>small{grid-column:2;overflow:hidden;color:var(--ink-faint);font-size:7px;text-overflow:ellipsis;white-space:nowrap}
 .mood-day-summary>div>p{grid-column:2;margin:0;color:var(--ink-soft);font:8px/1.45 var(--serif)}
-.mood-readonly-hint{margin-top:3px;color:var(--ink-faint);font-size:7px}
+.mood-edit-date{grid-column:1/-1;justify-self:start;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;color:var(--accent-strong);background:var(--accent-soft);font-size:10px}
+.mood-day-summary .mood-edit-date{margin-top:4px}
 
 @media(max-width:900px){
   .home-mood-periods{grid-template-columns:1fr}
@@ -121,6 +125,9 @@
 }
 @media(max-width:560px){
   .home-mood-card{padding:15px}
+  .home-mood-card>header{flex-wrap:wrap;gap:9px}
+  .mood-record-date{margin-inline-start:0;justify-content:flex-start}
+  .mood-aura{display:none}
   .mood-choice-grid{grid-template-columns:repeat(3,1fr)}
   .mood-point-slots{gap:5px}
   .mood-point-slots button{width:34px;height:34px}

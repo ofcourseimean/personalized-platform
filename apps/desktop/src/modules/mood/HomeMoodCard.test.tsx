@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { CalendarScheduleView } from '../planner/CalendarScheduleView'
 import { HomeMoodCard } from './HomeMoodCard'
 import { moodOptions } from './moodConfig'
 import { moodKinds } from '../../domain/moods'
@@ -60,4 +61,76 @@ it.each([
   expect(emotionDistribution(days).find(mood=>mood.id===kind)).toMatchObject({label,points:5})
   expect(emotionDistribution(days).find(mood=>mood.id==='bored')!.points).toBe(0)
   expect(moodOptions.some(mood=>mood.id===kind)).toBe(false)
+})
+
+it('edits an older day in place and preserves other dates, periods and historical remarks', () => {
+  const original = { id: 'old', date: '2026-09-30', period: 'morning', points: { grateful: 3, calm: 2 }, note: '历史备注', createdAt: '2026-09-30T05:00:00Z', updatedAt: '2026-09-30T05:00:00Z' } as const
+  const today = { ...original, id: 'today', date: '2026-10-14' }
+  const otherPeriod = { ...original, id: 'afternoon', period: 'afternoon' } as const
+  const library = createSeedLibrary()
+  library.planner.moodEntries = [original, today, otherPeriod]
+  useLibraryStore.setState({ data: library })
+
+  function Card() {
+    const entries = useLibraryStore((state) => state.data.planner.moodEntries)
+    const { saveMoodEntry, deleteMoodEntry } = useLibraryStore.getState()
+    return <HomeMoodCard date={today.date} entries={entries} onSave={saveMoodEntry} onDelete={deleteMoodEntry} />
+  }
+
+  render(<Card />)
+  const datePicker = screen.getByLabelText('选择心情记录日期')
+  fireEvent.change(datePicker, { target: { value: original.date } })
+  fireEvent.click(screen.getAllByRole('button', { name: '修改' })[0])
+  fireEvent.click(screen.getAllByRole('button', { name: '移除一份感激' })[0])
+  fireEvent.click(screen.getByRole('button', { name: '轻松' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存五点心情' }))
+  expect(useLibraryStore.getState().data.planner.moodEntries).toEqual([
+    { ...original, points: { grateful: 2, calm: 2, lighthearted: 1 }, updatedAt: expect.any(String) },
+    today,
+    otherPeriod,
+  ])
+
+  fireEvent.click(screen.getAllByRole('button', { name: '修改' })[0])
+  fireEvent.change(datePicker, { target: { value: '2026-10-15' } })
+  expect(datePicker).toHaveValue(original.date)
+  fireEvent.click(screen.getByRole('button', { name: '今天' }))
+  expect(datePicker).toHaveValue(today.date)
+  expect(screen.queryByRole('button', { name: '保存五点心情' })).not.toBeInTheDocument()
+})
+
+it('opens the selected day for editing directly from mood reflection', () => {
+  const recordedDate = '2026-10-04'
+  const library = createSeedLibrary()
+  library.planner.moodEntries = [{ id: 'history', date: recordedDate, period: 'morning', points: { calm: 5 }, createdAt: '', updatedAt: '' }]
+  render(<HomeMoodCard date="2026-10-14" entries={library.planner.moodEntries} onSave={vi.fn()} onDelete={vi.fn()} />)
+  fireEvent.click(screen.getByText('情绪回望'))
+  fireEvent.click(screen.getByText('按日期查看原始记录'))
+  fireEvent.click(screen.getByRole('button', { name: `选择详情 ${recordedDate}` }))
+  fireEvent.click(screen.getByRole('button', { name: /^编辑 10月4日.*的心情$/ }))
+  expect(screen.getByLabelText('选择心情记录日期')).toHaveValue(recordedDate)
+  expect(screen.getByRole('button', { name: '修改' })).toBeInTheDocument()
+})
+
+it('carries the calendar date to the existing editor and can backfill a missing period', () => {
+  const date = '2024-02-29'
+  const store = useLibraryStore.getState()
+  store.openAgentDestination({ destination: 'calendar.day', date })
+  const save = vi.fn()
+
+  function CalendarAndHome() {
+    const view = useLibraryStore((state) => state.data.session.activeView)
+    return view === 'calendar' ? <CalendarScheduleView /> : (
+      <HomeMoodCard date="2026-10-14" entries={[]} onSave={save} onDelete={vi.fn()} />
+    )
+  }
+
+  render(<CalendarAndHome />)
+  fireEvent.click(screen.getByRole('button', { name: '记录这天的心情' }))
+  expect(screen.getByLabelText('选择心情记录日期')).toHaveValue(date)
+  fireEvent.click(screen.getAllByRole('button', { name: '记录' })[2])
+  for (let index = 0; index < 5; index++) {
+    fireEvent.click(screen.getByRole('button', { name: /^平静/ }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: '保存五点心情' }))
+  expect(save).toHaveBeenCalledExactlyOnceWith({ date, period: 'evening', points: { calm: 5 } })
 })
