@@ -28,10 +28,31 @@ public class MobileBridge extends ModelBridge {
         web.post(() -> { if (!closed) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-phone-task',{detail:" + status.toString() + "}))", null); });
     }
     @JavascriptInterface public String linkCapabilities() { return activity.deviceLink.capabilities(); }
-    @JavascriptInterface public void linkRun(String id, String action, String value) { activity.deviceLink.run(id, action, value); }
+    @JavascriptInterface public void linkRun(String id, String action, String value) { activity.deviceLink.run(id, action, value, true); }
+    @JavascriptInterface public void linkRunConfirmed(String id, String action, String value, boolean confirmedBySender) { activity.deviceLink.run(id, action, value, confirmedBySender); }
     @JavascriptInterface public boolean linkStage(String id, String name, String bytes) { return activity.deviceLink.stage(id, name, bytes); }
     @JavascriptInterface public void linkDiscard(String id) { activity.deviceLink.discard(id); }
     @JavascriptInterface public void linkSave(String id) { activity.deviceLink.save(id); }
+    @JavascriptInterface public String linkAutoSave(String id, String name, String mime) { return activity.deviceLink.autoSave(id, name, mime); }
+    @JavascriptInterface public boolean linkOpenSaved(String target) { return activity.deviceLink.openSaved(target); }
+    @JavascriptInterface public String linkPublicKey() { return LinkBackgroundClient.getPublicKey(activity); }
+    @JavascriptInterface public String linkSeal(String peerId, String peerPublicKey, String aadB64, String dataB64) { return LinkBackgroundClient.sealForPeer(activity, peerId, peerPublicKey, aadB64, dataB64); }
+    @JavascriptInterface public String linkOpen(String peerId, String peerPublicKey, String aadB64, String ivB64, String bodyB64) { return LinkBackgroundClient.openFromPeer(activity, peerId, peerPublicKey, aadB64, ivB64, bodyB64); }
+    @JavascriptInterface public boolean syncLinkNativeConfig(String configJson) { return LinkBackgroundClient.syncConfig(activity, configJson); }
+    @JavascriptInterface public String drainLinkBackgroundEvents() { return LinkBackgroundClient.drainBgEvents(activity); }
+    @JavascriptInterface public String linkReplyNotification(String key, String text) {
+        NotificationMirrorService.ReplyResult r = NotificationMirrorService.reply(activity, key, text);
+        try { return new org.json.JSONObject().put("ok", r.ok).put("note", r.note).toString(); } catch (Exception ignored) { return "{\"ok\":false,\"note\":\"回复失败\"}"; }
+    }
+    @JavascriptInterface public String linkMirrorStatus() { return NotificationMirrorService.getConfigStatus(activity).toString(); }
+    @JavascriptInterface public void openNotificationListenerSettings() {
+        activity.runOnUiThread(() -> {
+            try { activity.startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (RuntimeException ignored) { }
+        });
+    }
+    @JavascriptInterface public boolean setLinkMirrorConfig(String json) { return NotificationMirrorService.updateConfig(activity, json); }
+    @JavascriptInterface public String listLaunchableApps() { return activity.deviceLink.listLaunchableAppsJson(); }
+    @JavascriptInterface public boolean setLinkKeepAlive(boolean enabled) { return LinkKeepAliveService.setEnabled(activity, enabled); }
     @JavascriptInterface public String phoneTaskStatus() { return PhoneTaskStatus.snapshot().toString(); }
     @JavascriptInterface public void openPhoneTask(String goal) { activity.runOnUiThread(() -> activity.openPhoneTask(goal)); }
     @JavascriptInterface public void stopPhoneTask() { activity.runOnUiThread(() -> { PhoneTaskService service = PhoneTaskService.get(); if (service != null) service.stop("手机代办已停止。", true); }); }

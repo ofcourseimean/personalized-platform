@@ -8,8 +8,9 @@ export function serverUrl(raw: string): string {
     || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('中枢地址需为 HTTPS 源地址；HTTP 仅允许本机回环。')
   return url.origin
 }
-export const fetchTransport: Transport = async (url, path, token, body) => {
-  const result = await fetch(`${serverUrl(url)}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(20_000), credentials: 'omit', cache: 'no-store' })
+export const fetchTransport: Transport = async (url, path, token, body, options) => {
+  const timeoutMs = Math.min(Math.max(options?.timeoutMs ?? 20_000, 5_000), 35_000)
+  const result = await fetch(`${serverUrl(url)}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(timeoutMs), credentials: 'omit', cache: 'no-store' })
   if (!result.ok) throw new Error(result.status === 401 ? '连接凭证失效或设备已被撤销。' : `中枢暂不可用（${result.status}）；本机资料和待同步内容仍保留。`)
   const reader = result.body?.getReader()
   if (!reader) throw new Error('中枢没有返回响应。')

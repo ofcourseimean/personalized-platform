@@ -1,6 +1,6 @@
 # Project State
 
-更新：2026-12-02。这里只保存当前事实、最近一次功能交付、待办与交接，不追加开发过程流水。
+更新：2026-12-11。这里只保存当前事实、最近一次功能交付、待办与交接，不追加开发过程流水。
 
 ## 当前阶段
 
@@ -16,13 +16,27 @@
 
 上方是机器源的**正式里程碑记录**：M12门禁结论仍属于2026-09-30交付快照，2026-10-19只更新了下一阶段规划，不是重新验收。当前仍为M12；M13“多端一隅与加密云中枢”已登记，未正式启动；DEC编号不是里程碑编号。
 
-## 当前交付：M13.4 设备联动候选（DEC122）
+## 当前交付：M13.4 设备联动重构候选（DEC123）
+
+- **实时通道与后台在线**：云中枢 `apps/sync-hub/src/device-link.mjs` 新增 `/v1/link` `wait` 长轮询与送达/注册唤醒（0..25000 ms）；Windows 桌面托盘保持后台常驻并在收到同步消息/文件时系统通知；Android 新增 `LinkKeepAliveService`（可选开启，前后台互斥让出长轮询）与自签名一致的 `LinkNativeCrypto` P-256/HKDF/AES-GCM 适配器，保证 WebView 与后台服务共享 `SecretStore` 同一设备公钥身份。
+- **Android 第三方通知镜像与电脑快捷回复**：新增 `NotificationMirrorService`（默认关闭，用户开启系统通知读取权限并从微信 `com.tencent.mm` / QQ `com.tencent.mobileqq` 或本机应用列表勾选白名单后生效），端到端加密同步至电脑/其他端；提取通知 `Notification.Action` + `RemoteInput` 缓存并在电脑端支持快捷回复，回执写回通知状态。
+- **极简两栏界面与自动落盘快传**：取消“设备间聊天”独立概念与目标端手动确认/答题列表；桌面与手机统一为「消息 + 快传」两栏（`DeviceLinkDesk`）。跨端文件完成分片与 SHA-256 校验后自动保存至固定接收目录（Windows `Downloads\一隅接收` 附 `:Zone.Identifier` 与重名编号、Android `Download/一隅` via `MediaStore.Downloads`），支持一键打开/定位文件夹。
+- **小鱼自然对话跨端调度**：桌面接入 `device.list_peers`、`device.notifications`、`device.run` 工具（仅 `assist` 在发起端要求确认并携带 `confirmedBySender: true`，`find_file`/`open_app`/`open_url`/`browser_query` 等低风险自动在目标端执行并回传结果/文件）；手机小鱼接入 `ChatBackend.planDeviceLink` / `ModelBridge.linkPlan` 并在对话内直接触发或先确认 `assist`。Android 锁屏拦截高敏/UI 任务并返回明确提示。
+- **已运行验证**：
+  - Sync Hub：`node --test apps/sync-hub/src/hub.test.mjs apps/sync-hub/src/config-relay.test.mjs` 8/8 通过（含长轮询即时唤醒与超时）。
+  - 跨语言加密互验：`LinkCryptoCheck.java` 自测与 Node WebCrypto <-> Java `LinkNativeCrypto` 字节级双向加解密与 `device-link-identity` HMAC 校验通过。
+  - 前端/Agent：`vitest` 定向 `deviceLink.test.ts` (5/5，含 `LinkCryptoProvider`) 与 `deviceLinkTools.test.ts` (2/2) 通过；`apps/mobile` `tsc --noEmit` + `vite build`、`apps/desktop` `tsc`、`oxlint` 通过。
+  - Windows 全量门禁（镜像执行）：`pnpm typecheck`、`pnpm lint`（0 错误 3 既有提示）、`pnpm test` 261 文件 1552 项全通过；`cargo test` 192 通过、18 预置忽略、0 失败（含 `device_link` 3 项新增单元测试）；`pnpm build` 通过；`tauri:build` 生成 Windows Release `yiyu.exe`（SHA-256 `15e275b3...ab659757`）与 NSIS 安装包（仅留存于 `apps/desktop/src-tauri/target/release/bundle/nsis/一隅_2.0.0_x64-setup.exe`，SHA-256 `78a3dacc...b297e9a`）。运行状态双检返回 `YIYU_DELIVERY_UPDATED`，桌面 `一隅_直接运行.exe` 已更新且校验一致。
+  - Android 构建：`./gradlew --offline assembleDebug lintDebug assembleRelease` 通过，`lintDebug` 0 错误；`一隅_安卓_0.10.0_跨端联动重做_20261211.apk`（SHA-256 `e1d744ae...59fec8`）与 `yiyu-cloud-hub-0.10.0-20261211.tar.gz`（SHA-256 `8ae11cf9...ab280a`）已输出至 Windows Downloads。
+- **待验收项**：需将 `yiyu-cloud-hub-0.10.0-20261211.tar.gz` 部署至云服务器支持 `/v1/link` 长轮询，覆盖安装 Android `0.10.0-preview` 并实测：Android 系统通知读取授权、微信/QQ 通知实时同步与电脑快捷回复、Windows/Android 息屏/后台保活收发与自动落盘、`Download\一隅接收` / `Download/一隅` 打开行为、以及小鱼对话跨端找文件与 `assist` 确认流。
+
+### 前次同分支记录：M13.4 初版（DEC122）
 
 - Windows、Android 手机和平板均有工具栏「设备联动」。配对设备可双向发消息、链接及回复，回传已读，发出打开应用/网页、请发文件或本机代办请求。执行由目标端确认并使用既有本机权限。Windows 按当前用户开始菜单的应用显示名匹配；Android 由系统接手。代办可在目标设备核对后提交结论。系统接手、真实完成、未完成及过期分别呈现。
 - 文件支持多选、Windows 目录打包、离线排队、暂停和续传。单个 64 MiB，云暂存三天。接收端核对分片和 SHA-256 再保存。中枢新增 /v1/link 兼容原资料同步、配对和配置交接。端侧协商设备对密钥，服务只认证并路由密文与必要元数据。
 - 隔离三设备测试通过回执、重复任务防执行、取消、撤销、越权取件和分片恢复。生产 Web 的两套 Chromium IndexedDB 与真实 HTTP 中枢互发消息，验证已读、本机桥调用和 300000 个准确字节下载，393 px 无横向溢出。Windows 完整前端 260 文件、1545 项通过。Windows 原生 189 项通过，原同步回环夹具在批量时有一次 Windows WouldBlock，单项复测原断言通过。Android Debug/Release 和 lint 通过，0 错误、12 提示。原中枢 7 项回归、类型与文档检查通过。
 - Windows EXE/NSIS 生成，运行状态双检允许后替换桌面直接运行版。项目、镜像和桌面 EXE 的 SHA-256 开头均为 18a78c6c。Android 0.9.0-preview APK 与 0.8.0 同证书，可覆盖安装。新 APK 和中枢源码升级包在 Windows Downloads，SHA-256 开头分别为 79b22cc6 和 8541e0f9。
-- 现有云端尚未升级；新功能须同时更新客户端和中枢。真机启动、Android 系统文件选择器与跨网三端场景待集中验收。后台即时推送、按信任预授权自动执行及多设备多步骤流程编排尚无交付证据。状态仍为 M13.4 分支候选，正式里程碑记录保持独立。
+- 2026-12-10 用户在现有云服务器完成升级包校验、SQLite 在线备份及服务重启。回贴显示服务 active，回环探测重试返回 HTTP 401，升级脚本成功退出。下一步用原配对的新版 PC 与 Android 测试消息往返和文件接收。真机启动、Android 系统文件选择器与跨网三端场景待集中验收。后台即时推送、按信任预授权自动执行及多设备多步骤流程编排尚无交付证据。状态仍为 M13.4 分支候选，正式里程碑记录保持独立。
 
 ## 前次交付：本机代办，待真实站点和应用验收
 

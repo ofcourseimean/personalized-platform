@@ -19,9 +19,15 @@ fn endpoint(url: &str, path: &str) -> Result<reqwest::Url, String> {
 }
 
 #[tauri::command]
-pub async fn device_sync_request(window: WebviewWindow, url: String, path: String, token: String, body: String) -> Result<String, String> {
+pub async fn device_sync_request(window: WebviewWindow, url: String, path: String, token: String, body: String, timeout_ms: Option<u64>) -> Result<String, String> {
     if window.label() != "main" { return Err("同步仅限主窗口".into()); }
-    send_json(&url, &path, &token, body).await
+    let timeout = effective_timeout(&path, timeout_ms);
+    send_json(&url, &path, &token, body, timeout).await
+}
+
+fn effective_timeout(path: &str, timeout_ms: Option<u64>) -> Duration {
+    let max_ms = if path == "/v1/link" { 35_000 } else { 20_000 };
+    Duration::from_millis(timeout_ms.unwrap_or(20_000).clamp(5_000, max_ms))
 }
 
 fn validate_request(token: &str, body: &str) -> Result<(), String> {
@@ -38,12 +44,12 @@ fn response_json(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "中枢返回格式无效".into())
 }
 
-async fn send_json(url: &str, path: &str, token: &str, body: String) -> Result<String, String> {
+async fn send_json(url: &str, path: &str, token: &str, body: String, timeout: Duration) -> Result<String, String> {
     let target = endpoint(url, path)?;
-    validate_request(token, &body)?;
+    validate_request(&token, &body)?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
+        .timeout(timeout)
         .build().map_err(|_| "无法创建安全同步连接")?;
     // serde_json::Value sorts object fields. Parsing is validation only: preserve
     // the original request and response text for HMAC and device-code agreement.
@@ -146,7 +152,7 @@ mod tests {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", incoming.len(), incoming).unwrap();
         });
         let result = tauri::async_runtime::block_on(send_json(
-            &format!("http://{address}"), "/v1/config", &"a".repeat(64), outgoing.to_owned(),
+            &format!("http://{address}"), "/v1/config", &"a".repeat(64), outgoing.to_owned(), Duration::from_secs(20),
         ));
         server.join().unwrap();
         assert_eq!(result.unwrap(), incoming);

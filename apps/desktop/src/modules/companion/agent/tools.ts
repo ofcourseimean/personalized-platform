@@ -10,6 +10,7 @@ import { createAssignmentTools } from './assignmentTools'
 import { createPublicReadTools } from './publicReadTools'
 import { createOperationTools } from '../../operation-memory/agentTools'
 import { createBrowserTools } from '../../browser-connection/agentTools'
+import { createDeviceLinkTools } from './deviceLinkTools'
 import { listAgentCapabilities } from './capabilityCoverage'
 import { moodOptions } from '../../mood/moodConfig'
 
@@ -203,6 +204,7 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
     execute: (args) => { onVisualState(String(args.state) as CompanionVideoState); return { state: args.state } },
   })
   registry.registerAll(createComputerTools())
+  registry.registerAll(createDeviceLinkTools())
   assertAgentFeatureContract(registry)
   return registry
 }

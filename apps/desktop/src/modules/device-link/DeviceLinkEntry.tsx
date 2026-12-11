@@ -1,36 +1,59 @@
-import { useRef, useState } from 'react'
-import { Check, Download, FileText, MessageSquare, Play, Send, Square, Zap } from 'lucide-react'
+import { useState } from 'react'
+import { Check, Copy, Download, ExternalLink, FileText, FolderOpen, MessageSquare, Send, Zap } from 'lucide-react'
 import { finalTaskPhase, linkUrl, type DeviceLinkClient, type DeviceLinkRow } from '@yiyu/sync'
 import { actionLabel, phaseLabel } from './labels'
 import type { DeviceExecutor } from './runtime'
 
 const transfers = {
-  offered: '等待传输', uploading: '正在发送', uploaded: '待对方接收', downloading: '正在接收',
-  paused: '可续传', verified: '已完整接收', cancelled: '已取消', rejected: '校验失败',
+  offered: '等待接收',
+  uploading: '正在发送',
+  uploaded: '已传至中枢',
+  downloading: '正在接收',
+  paused: '已暂停',
+  verified: '已保存',
+  cancelled: '已取消',
+  rejected: '校验失败',
 }
 
-export function DeviceLinkEntry({ row, client, executor, perform, peerName, labelTime, onReply, onHandoff }: {
-  row: DeviceLinkRow; client: DeviceLinkClient; executor: DeviceExecutor; perform(operation: () => Promise<unknown>): Promise<void>
-  peerName: string; labelTime: string; onReply(row: DeviceLinkRow): void; onHandoff(): void
+export function DeviceLinkEntry({ row, client, executor, perform, peerName, labelTime }: {
+  row: DeviceLinkRow
+  client: DeviceLinkClient
+  executor: DeviceExecutor
+  perform(operation: () => Promise<unknown>): Promise<void>
+  peerName: string
+  labelTime: string
 }) {
   const { route, payload } = row
   const incoming = route.to === client.getSnapshot().me
   const expired = Date.now() >= route.expires
-  const picker = useRef<HTMLInputElement>(null)
-  const [answer, setAnswer] = useState('')
+  const [replyText, setReplyText] = useState('')
+  const [copied, setCopied] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+
   const doOnce = (operation: () => Promise<unknown>) => {
     if (submitting) return
     setSubmitting(true)
     void perform(operation).finally(() => setSubmitting(false))
   }
-  const status = payload.type === 'file' && row.transfer ? transfers[row.transfer] :
-    payload.type === 'message' && row.read ? '已读' :
-    expired && !finalTaskPhase(row.phase) ? '已过期' : phaseLabel[row.phase]
-  const save = async (name: string) => {
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      // Fallback ignored in restricted contexts
+    }
+  }
+
+  const saveManual = async (name: string) => {
     const blob = await client.files.file(route.id)
-    if (!blob) throw Error('本机未找到这份已接收文件。')
-    if (executor.save) return executor.save(name, blob)
+    if (!blob) throw Error('本机缓存中未找到这份文件，请尝试重新接收。')
+    if (executor.save) {
+      const path = await executor.save(name, blob, row)
+      if (path) await client.update(route.id, current => ({ ...current, savedPath: path }))
+      return
+    }
     const address = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = address
@@ -40,64 +63,151 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
     link.remove()
     window.setTimeout(() => URL.revokeObjectURL(address), 30_000)
   }
-  const attachReply = (file?: File) => {
-    if (!file) return
-    doOnce(async () => {
-      const id = await client.offer(route.from, file, route.id)
-      await client.files.transfer(id)
-      const transfer = await client.row(id)
-      if (transfer?.transfer !== 'uploaded' && transfer?.transfer !== 'verified') throw Error('文件尚未上传完整，可以从联动记录续传后回报。')
-      await client.report(route.id, 'completed', '文件已上传，可接收并校验。', id)
-    })
+
+  if (payload.type === 'notification') {
+    const stamp = new Date(payload.at).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    return (
+      <article className="device-link-entry" data-kind="notification">
+        <span className="device-link-entry-icon" aria-hidden="true"><MessageSquare size={16} /></span>
+        <div className="device-link-entry-main">
+          <header>
+            <strong>{payload.app} · {payload.title || '新消息'}</strong>
+            <time dateTime={new Date(payload.at).toISOString()}>{stamp} · {peerName}</time>
+          </header>
+          {payload.text && <p>{payload.text}</p>}
+          {row.replyStatus && (
+            <p className="device-link-result" data-ok={String(row.replyStatus.ok)}>
+              {row.replyStatus.note}
+            </p>
+          )}
+          {incoming && payload.canReply && (
+            <form
+              className="device-link-quick-reply"
+              onSubmit={event => {
+                event.preventDefault()
+                if (!replyText.trim() || submitting) return
+                const text = replyText.trim()
+                doOnce(async () => {
+                  await client.sendNotifyReply(route.id, text)
+                  setReplyText('')
+                })
+              }}
+            >
+              <input
+                type="text"
+                aria-label="快捷回复"
+                placeholder={`回复 ${payload.title || payload.app}…`}
+                maxLength={1000}
+                value={replyText}
+                onChange={event => setReplyText(event.target.value)}
+              />
+              <button type="submit" disabled={!replyText.trim() || submitting}><Send size={13} /> 回复</button>
+            </form>
+          )}
+        </div>
+      </article>
+    )
   }
-  const messageLink = payload.type === 'message' ? linkUrl(payload.text.trim()) : undefined
+
+  if (payload.type === 'snippet' || payload.type === 'message') {
+    const url = linkUrl(payload.text.trim())
+    return (
+      <article className="device-link-entry" data-kind="snippet">
+        <span className="device-link-entry-icon" aria-hidden="true"><MessageSquare size={16} /></span>
+        <div className="device-link-entry-main">
+          <header>
+            <strong>{incoming ? '来自 ' : '发往 '}{peerName}</strong>
+            <time dateTime={new Date(row.at).toISOString()}>{labelTime}</time>
+            <span>{incoming ? '已接收' : '已发送'}</span>
+          </header>
+          <p>{payload.text}</p>
+          <div className="device-link-entry-actions">
+            <button type="button" onClick={() => void copyText(payload.text)}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? '已复制' : '复制'}
+            </button>
+            {url && executor.actions.includes('open_url') && (
+              <button type="button" disabled={submitting} onClick={() => doOnce(() => executor.run('open_url', url))}>
+                <ExternalLink size={14} /> 打开链接
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    )
+  }
+
+  if (payload.type === 'task') {
+    const status = expired && !finalTaskPhase(row.phase) ? '已过期' : phaseLabel[row.phase]
+    return (
+      <article className="device-link-entry" data-kind="task">
+        <span className="device-link-entry-icon" aria-hidden="true"><Zap size={16} /></span>
+        <div className="device-link-entry-main">
+          <header>
+            <strong>{incoming ? '来自 ' : '发往 '}{peerName} · {actionLabel[payload.action]}</strong>
+            <time dateTime={new Date(row.at).toISOString()}>{labelTime}</time>
+            <span>{status}</span>
+          </header>
+          <p>{payload.goal}</p>
+          {row.answer && <p className="device-link-result">{row.answer}</p>}
+          {!incoming && !finalTaskPhase(row.phase) && !expired && (
+            <div className="device-link-entry-actions">
+              <button type="button" disabled={submitting} onClick={() => doOnce(() => client.cancel(route.id))}>取消任务</button>
+            </div>
+          )}
+        </div>
+      </article>
+    )
+  }
+
   const transferring = row.transfer === 'uploading' || row.transfer === 'downloading'
-  const readyToRun = incoming && ['received', 'waiting'].includes(row.phase) && !expired
-  return <article className="device-link-entry" data-kind={payload.type}>
-    <span className="device-link-entry-icon" aria-hidden="true">{payload.type === 'task' ? <Zap size={16}/> : payload.type === 'file' ? <FileText size={16}/> : <MessageSquare size={16}/>}</span>
-    <div className="device-link-entry-main">
-      <header><strong>{incoming ? '来自 ' : '发往 '}{peerName}</strong><time dateTime={new Date(row.at).toISOString()}>{labelTime}</time><span>{status}</span></header>
-      {payload.type === 'task' && <small>{actionLabel[payload.action]}</small>}
-      <p>{payload.type === 'file' ? payload.name : payload.type === 'task' ? payload.goal : payload.text}</p>
-      {payload.type === 'file' && <small>{payload.size >= 1024 * 1024 ? `${(payload.size / 1024 ** 2).toFixed(1)} MiB` : `${Math.ceil(payload.size / 1024)} KiB`}</small>}
-      {row.answer && <p className="device-link-result">{row.answer}</p>}
-      {payload.type === 'message' && incoming && <div className="device-link-entry-actions">
-        {!row.read && <button type="button" disabled={submitting} onClick={() => doOnce(() => client.markRead(route.id))}><Check size={14}/>标为已读</button>}
-        {messageLink && executor.actions.includes('open_url') && <button type="button" disabled={submitting} onClick={() => doOnce(async () => {
-          const result = await executor.run('open_url', messageLink)
-          if (result.phase === 'failed') throw Error(result.answer)
-        })}>打开链接</button>}
-        <button type="button" onClick={() => { onReply(row); if (!row.read) doOnce(() => client.markRead(route.id)) }}>回复</button>
-      </div>}
-      {payload.type === 'task' && <div className="device-link-entry-actions">
-        {readyToRun && payload.action === 'request_file' && <>
-          <input type="file" hidden ref={picker} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; attachReply(file) }}/>
-          <button type="button" disabled={submitting} onClick={() => picker.current?.click()}><Send size={14}/>选择文件并发送</button>
-        </>}
-        {readyToRun && payload.action !== 'request_file' && executor.actions.includes(payload.action) && !(payload.action === 'assist' && row.answer) &&
-          <button type="button" disabled={submitting} onClick={() => doOnce(() => client.execute(route.id, task => {
-            if (task.action === 'assist') onHandoff()
-            return executor.run(task.action, task.goal)
-          }))}><Play size={14}/>在此设备执行</button>}
-        {readyToRun && <button type="button" disabled={submitting} onClick={() => doOnce(() => client.report(route.id, 'cancelled', '目标设备拒绝了任务。'))}>拒绝</button>}
-        {!incoming && !finalTaskPhase(row.phase) && !expired && <button type="button" disabled={submitting} onClick={() => doOnce(() => client.cancel(route.id))}><Square size={14}/>申请取消</button>}
-        {readyToRun && payload.action === 'assist' && row.answer && <form className="device-link-return" onSubmit={event => {
-          event.preventDefault()
-          doOnce(() => client.report(route.id, 'completed', answer.trim()))
-        }}><label><span>核对后填写要发回的结果</span><textarea aria-label="代办结果" rows={2} maxLength={4000} value={answer} onChange={event => setAnswer(event.target.value)}/></label><button disabled={!answer.trim() || submitting} type="submit">发送结果</button></form>}
-        {incoming && row.phase === 'running' && <small>如果一隅在处理中关闭，请在系统里核对结果。</small>}
-      </div>}
-      {payload.type === 'file' && <>
-        {(transferring || row.transfer === 'paused') && <progress aria-label="文件传输进度" max={100} value={row.progress ?? 0}/>}
+  const status = row.transfer ? transfers[row.transfer] : '等待接收'
+  const sizeLabel = payload.size >= 1024 * 1024 ? `${(payload.size / 1024 ** 2).toFixed(1)} MiB` : `${Math.max(1, Math.ceil(payload.size / 1024))} KiB`
+
+  return (
+    <article className="device-link-entry" data-kind="file">
+      <span className="device-link-entry-icon" aria-hidden="true"><FileText size={16} /></span>
+      <div className="device-link-entry-main">
+        <header>
+          <strong>{incoming ? '来自 ' : '发往 '}{peerName}</strong>
+          <time dateTime={new Date(row.at).toISOString()}>{labelTime}</time>
+          <span>{status}</span>
+        </header>
+        <p>{payload.name} <small>({sizeLabel})</small></p>
+        {row.savedPath && <small className="device-link-saved-path">已保存至：{row.savedPath.startsWith('content://') ? `Download/一隅/${payload.name}` : row.savedPath}</small>}
+        {row.answer && <p className="device-link-result">{row.answer}</p>}
+        {(transferring || row.transfer === 'paused') && (
+          <progress aria-label="文件传输进度" max={100} value={row.progress ?? 0} />
+        )}
         <div className="device-link-entry-actions">
           {transferring && <button type="button" onClick={() => client.files.pause(route.id)}>暂停</button>}
-          {!transferring && !expired && (row.transfer === 'offered' || row.transfer === 'paused') &&
-            <button type="button" disabled={submitting} onClick={() => doOnce(() => client.files.transfer(route.id))}>{row.transfer === 'paused' ? '继续传输' : incoming ? '接收文件' : '发送文件'}</button>}
-          {!expired && !['verified', 'cancelled', 'rejected'].includes(row.transfer ?? '') &&
-            <button type="button" onClick={() => void perform(() => client.files.cancel(route.id))}>取消传输</button>}
-          {incoming && row.transfer === 'verified' && <button type="button" disabled={submitting} onClick={() => doOnce(() => save(payload.name))}><Download size={14}/>保存文件</button>}
+          {!transferring && !expired && (row.transfer === 'offered' || row.transfer === 'paused') && (
+            <button type="button" disabled={submitting} onClick={() => doOnce(() => client.files.transfer(route.id))}>
+              <Download size={14} /> {row.transfer === 'paused' ? '继续' : incoming ? '立即接收' : '立即发送'}
+            </button>
+          )}
+          {!expired && !['verified', 'cancelled', 'rejected'].includes(row.transfer ?? '') && (
+            <button type="button" onClick={() => void perform(() => client.files.cancel(route.id))}>取消</button>
+          )}
+          {incoming && row.transfer === 'verified' && row.savedPath && executor.openSaved && (
+            <>
+              <button type="button" disabled={submitting} onClick={() => doOnce(() => executor.openSaved!(row.savedPath!, false))}>
+                <ExternalLink size={14} /> 打开文件
+              </button>
+              {executor.platform === 'windows' && (
+                <button type="button" disabled={submitting} onClick={() => doOnce(() => executor.openSaved!(row.savedPath!, true))}>
+                  <FolderOpen size={14} /> 打开所在文件夹
+                </button>
+              )}
+            </>
+          )}
+          {incoming && row.transfer === 'verified' && !row.savedPath && (
+            <button type="button" disabled={submitting} onClick={() => doOnce(() => saveManual(payload.name))}>
+              <Download size={14} /> 保存文件
+            </button>
+          )}
         </div>
-      </>}
-    </div>
-  </article>
+      </div>
+    </article>
+  )
 }

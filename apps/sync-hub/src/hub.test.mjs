@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { HubStore } from './store.mjs'
 import { createHubServer } from './server.mjs'
 import { backupHub, inspectHub, restoreHub } from './maintenance.mjs'
@@ -51,6 +52,45 @@ test('HTTP refuses foreign origins and unauthenticated requests; private content
     const result = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${root}` }, body: JSON.stringify({ name: 'test', device: randomUUID(), token: randomBytes(32).toString('hex') }) })
     assert.equal(result.status, 200)
     assert.ok((await result.json()).device)
+  } finally { await new Promise(resolve => server.close(resolve)); store.close() }
+})
+test('HTTP link long poll wakes on delivery and times out with no events', async () => {
+  const store = new HubStore(':memory:'), server = createHubServer(store)
+  try {
+    const a = store.enroll(store.initialize(), 'A')
+    const b = store.enroll(store.invite(store.authenticate(a.token)).invite, 'B')
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${server.address().port}/v1/link`
+    const link = async (device, body) => {
+      const response = await fetch(url, {
+        method: 'POST', headers: { Authorization: `Bearer ${device.token}` },
+        body: JSON.stringify({ v: 1, ...body }),
+      })
+      const result = await response.json()
+      assert.equal(response.status, 200, JSON.stringify(result))
+      return result
+    }
+    for (const [device, name, action] of [[a, 'A', 'find_file'], [b, 'B', 'notify_reply']]) {
+      await link(device, { operation: 'register', identity: {
+        value: { v: 1, space: store.space, device: device.device, name, platform: 'preview', publicKey: 'A'.repeat(87) + '=', actions: [action] },
+        mac: 'A'.repeat(43) + '=',
+      } })
+    }
+
+    const envelope = { v: 1, id: randomUUID(), from: a.device, to: b.device,
+      expires: Date.now() + 60_000, iv: 'A'.repeat(16), body: 'A'.repeat(24) }
+    const started = performance.now()
+    const [delivery] = await Promise.all([
+      link(b, { operation: 'poll', ack: [], wait: 5000 }),
+      delay(30).then(() => link(a, { operation: 'send', envelope })),
+    ])
+    assert.deepEqual(delivery.events, [envelope])
+    assert.ok(performance.now() - started < 1000)
+
+    const timeoutStarted = performance.now()
+    const timeout = await link(b, { operation: 'poll', ack: [envelope.id], wait: 40 })
+    assert.deepEqual(timeout.events, [])
+    assert.ok(performance.now() - timeoutStarted >= 40)
   } finally { await new Promise(resolve => server.close(resolve)); store.close() }
 })
 test('lost enrollment response retries the same identity; recovery needs owner credential and matching space', () => {

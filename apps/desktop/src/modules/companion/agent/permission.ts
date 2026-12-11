@@ -67,6 +67,13 @@ export class AgentPermissionEngine {
     if (tool.name.startsWith('operation.') && (!companionStatus.enabled || !companionStatus.available)) return { allowed: false, reason: 'AI伙伴功能已关闭，不能使用操作记忆' }
     if (tool.name.startsWith('browser.') && (!companionStatus.enabled || !companionStatus.available)) return { allowed: false, reason: 'AI伙伴功能已关闭，不能读取浏览器' }
     if (publicReadTools.has(tool.name) && (!companionStatus.enabled || !companionStatus.available)) return { allowed: false, reason: 'AI伙伴功能已关闭，不能读取公开来源' }
+    if (tool.name.startsWith('device.')) {
+      if (!companionStatus.enabled || !companionStatus.available) return { allowed: false, reason: 'AI伙伴功能已关闭，不能调用跨设备联动' }
+      if (tool.name === 'device.run' && typeof args === 'object' && args !== null && (args as { action?: string }).action === 'assist') {
+        return { allowed: false, requiresConfirmation: true, reason: '让其他设备上的小鱼执行软件操作前，需要你在当前设备确认' }
+      }
+      return { allowed: true, reason: '已配对可信设备联动' }
+    }
     if (tool.computer) return this.checkComputer(tool, args)
     if (tool.capability === 'delete' || tool.capability === 'system' || tool.risk === 'high' || tool.risk === 'critical') return { allowed: false, reason: '高风险、删除或系统操作不向伙伴开放' }
     if (tool.capability === 'external' && tool.scope !== 'web') return { allowed: false, reason: '未登记的外部能力不向伙伴开放' }

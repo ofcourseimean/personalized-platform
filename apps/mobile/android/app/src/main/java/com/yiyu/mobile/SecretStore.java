@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** Fixed native aliases only; there is intentionally no JavaScript read/export API. */
 final class SecretStore {
-    static final String MODEL = "yiyu-mobile-api-v1", VOICE = "yiyu-mobile-voice-v1";
+    static final String MODEL = "yiyu-mobile-api-v1", VOICE = "yiyu-mobile-voice-v1", LINK_KEY = "yiyu-mobile-link-key-v1", LINK_CFG = "yiyu-mobile-link-cfg-v1";
     private static SecretKey key(String alias) throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
         if (!store.containsAlias(alias)) {
@@ -32,7 +32,7 @@ final class SecretStore {
         ConfigHandoff.localOverride(context, alias);
     }
     static void saveRaw(Context context, String alias, String value, String voice) throws Exception {
-        int limit = ConfigGrants.ALIAS.equals(alias) ? 256000 : ConfigHandoff.IMPORT.equals(alias) || ConfigHandoff.IDENTITY.equals(alias) ? 8000 : 500;
+        int limit = ConfigGrants.ALIAS.equals(alias) ? 256000 : LINK_CFG.equals(alias) ? 64000 : ConfigHandoff.IMPORT.equals(alias) || ConfigHandoff.IDENTITY.equals(alias) || LINK_KEY.equals(alias) ? 8000 : 500;
         if (value == null || value.length() > limit || value.contains("\n") || value.contains("\r")) throw new Exception("invalid key");
         android.content.SharedPreferences preferences = context.getSharedPreferences(alias, 0);
         if (value.isEmpty()) { if (!preferences.edit().clear().commit()) throw new Exception("delete failed"); return; }

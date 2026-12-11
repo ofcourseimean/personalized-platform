@@ -36,6 +36,28 @@ final class ChatBackend {
         return complete(context, messages, idea ? 2400 : 1000, null);
     }
 
+    static String planDeviceLink(Context context, String requestJson) throws Exception {
+        if (requestJson == null || requestJson.trim().isEmpty() || requestJson.length() > 16000) throw new Exception("invalid link plan request");
+        JSONObject req = new JSONObject(requestJson);
+        String prompt = req.optString("prompt", "").trim();
+        if (prompt.isEmpty() || prompt.length() > 2000) throw new Exception("invalid prompt");
+        JSONArray peers = req.optJSONArray("peers");
+        JSONArray notifications = req.optJSONArray("notifications");
+        String system = "你是一隅的跨端意图路由器，只输出严格 JSON，不要输出多余文字。\n"
+            + "已知其他配对设备: " + (peers != null ? peers.toString() : "[]") + "\n"
+            + "近期同步通知条数: " + (notifications != null ? notifications.length() : 0) + "\n"
+            + "判断用户这句话是否需要跨端联动：\n"
+            + "1) 普通对话/本机日常提问 -> {\"mode\":\"none\"}\n"
+            + "2) 查看/总结微信或QQ或通知消息 -> {\"mode\":\"notifications\",\"app\":\"微信或QQ或空\",\"query\":\"关键词或空\"}\n"
+            + "3) 让某台配对设备干活 -> {\"mode\":\"device_run\",\"device\":\"目标设备名\",\"action\":\"find_file|open_app|open_url|browser_query|assist\",\"goal\":\"具体文件/应用/网址或完整任务描述\"}。\n"
+            + "其中：找文件/发我某个文件用 find_file；打开某个软件用 open_app；打开网址用 open_url；去某网页查东西或下附件用 browser_query；需要在对方软件里多步点选、发消息、整理操作用 assist。密码/支付/删除类一律拒绝返回 {\"mode\":\"none\"}。";
+        JSONArray messages = new JSONArray()
+            .put(new JSONObject().put("role", "system").put("content", system))
+            .put(new JSONObject().put("role", "user").put("content", prompt));
+        Request jsonMode = new Request();
+        return complete(context, messages, 400, jsonMode);
+    }
+
     static final class Request {
         private HttpsURLConnection connection;
         private boolean closed;

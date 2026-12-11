@@ -35,6 +35,14 @@ pub(crate) fn attachment_output_allowed(policy: &ComputerPolicy, path: &std::pat
     files::guard(policy, "file_write", &path.to_string_lossy(), false).is_ok()
 }
 
+pub(crate) fn guard_file_read(policy: &ComputerPolicy, path: &str) -> Result<std::path::PathBuf, String> {
+    files::guard(policy, "file_read", path, false)
+}
+
+pub(crate) fn open_public_url(url: &str) -> Result<(), String> {
+    windows::open_target(url).map(|_| ())
+}
+
 fn require_main(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" {
         Ok(())

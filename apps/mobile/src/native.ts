@@ -1,9 +1,24 @@
 export interface MobileNative {
   linkCapabilities?(): string
   linkRun?(id: string, action: string, value: string): void
+  linkRunConfirmed?(id: string, action: string, value: string, confirmedBySender: boolean): void
   linkStage?(id: string, name: string, bytes: string): boolean
   linkSave?(id: string): void
   linkDiscard?(id: string): void
+  linkAutoSave?(id: string, name: string, mime: string): string
+  linkOpenSaved?(target: string): boolean
+  linkPublicKey?(): string
+  linkSeal?(peerId: string, peerPublicKey: string, aadB64: string, dataB64: string): string
+  linkOpen?(peerId: string, peerPublicKey: string, aadB64: string, ivB64: string, bodyB64: string): string
+  syncLinkNativeConfig?(configJson: string): boolean
+  drainLinkBackgroundEvents?(): string
+  linkReplyNotification?(key: string, text: string): string
+  linkMirrorStatus?(): string
+  openNotificationListenerSettings?(): void
+  setLinkMirrorConfig?(json: string): boolean
+  listLaunchableApps?(): string
+  setLinkKeepAlive?(enabled: boolean): boolean
+  linkPlan?(id: string, requestJson: string): void
   showPet(): void
   hidePet(): void
   saveApiKey(value: string): boolean

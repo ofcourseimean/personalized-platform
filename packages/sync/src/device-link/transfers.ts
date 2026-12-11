@@ -1,5 +1,5 @@
 import type { DeviceLinkClient } from './client'
-import { fileDigest, openLinkChunk, sealLinkChunk } from './crypto'
+import { fileDigest } from './crypto'
 import { chunkCount, FILE_CHUNK, type LinkChunk, type LinkRoute } from './protocol'
 
 interface FileState { available: number[]; total: number; closed: boolean }
@@ -41,11 +41,10 @@ export class LinkTransfers {
       const state = await this.link.call<FileState>('file_state', { file: id })
       if (state.closed || state.total !== total || !Array.isArray(state.available)
         || state.available.some(index => !Number.isInteger(index) || index < 0 || index >= total)) throw Error('文件暂存已结束或分片信息有误。')
-      const key = await this.link.key(outgoing ? row.route.to : row.route.from)
       if (outgoing) {
-        await this.upload(row.route, key, state, signal)
+        await this.upload(row.route, state, signal)
       } else {
-        await this.download(row.route, row.payload.size, row.payload.digest, row.payload.mime, key, state, signal)
+        await this.download(row.route, row.payload.name, row.payload.size, row.payload.digest, row.payload.mime, state, signal)
       }
     } catch (error) {
       await this.link.update(id, row => ['cancelled', 'verified', 'rejected'].includes(row.transfer ?? '') ? row : {
@@ -54,7 +53,7 @@ export class LinkTransfers {
     } finally { this.jobs.delete(id) }
   }
 
-  private async upload(route: LinkRoute, key: CryptoKey, state: FileState, signal: AbortSignal) {
+  private async upload(route: LinkRoute, state: FileState, signal: AbortSignal) {
     const source = await this.link.vault.get<Blob>(`source/${route.id}`)
     if (!source) throw Error('此设备上的发送文件已不可用，请重新选取。')
     const available = new Set(state.available)
@@ -63,7 +62,7 @@ export class LinkTransfers {
       signal.throwIfAborted()
       if (available.has(index)) continue
       const bytes = new Uint8Array(await source.slice(index * FILE_CHUNK, (index + 1) * FILE_CHUNK).arrayBuffer())
-      const part = await sealLinkChunk(route, index, bytes, key)
+      const part = await this.link.sealChunk(route.to, route, index, bytes)
       signal.throwIfAborted()
       const result = await this.link.call<{ stored: boolean }>('file_put', { file: route.id, index, part })
       if (!result.stored) throw Error('中枢未确认已保存分片。')
@@ -72,9 +71,11 @@ export class LinkTransfers {
     }
     await this.progress(route.id, 'uploaded', state.total, state.total)
     await this.link.vault.set(`source/${route.id}`, undefined)
+    await this.link.control(route.to, { type: 'file_status', file: route.id, state: 'uploaded', text: '文件已上传完成。' })
+    void this.link.flushOutbox()
   }
 
-  private async download(route: LinkRoute, size: number, digest: string, mime: string, key: CryptoKey, state: FileState, signal: AbortSignal) {
+  private async download(route: LinkRoute, name: string, size: number, digest: string, mime: string, state: FileState, signal: AbortSignal) {
     const parts: Uint8Array<ArrayBuffer>[] = []
     await this.progress(route.id, 'downloading', 0, state.total)
     const available = new Set(state.available)
@@ -90,7 +91,7 @@ export class LinkTransfers {
       const length = Math.min(size - index * FILE_CHUNK, FILE_CHUNK)
       let bytes: Uint8Array<ArrayBuffer>
       try {
-        bytes = await openLinkChunk(route, index, length, part, key)
+        bytes = await this.link.openChunk(route.from, route, index, length, part)
         if (bytes.byteLength !== length) throw Error()
       } catch {
         await this.reject(route, state.total)
@@ -107,13 +108,23 @@ export class LinkTransfers {
       return
     }
     signal.throwIfAborted()
-    await this.link.vault.set(`file/${route.id}`, blob)
-    await this.link.control(route.from, { type: 'file_status', file: route.id, state: 'verified', text: '接收设备已校验完整文件。' })
-    await this.progress(route.id, 'verified', state.total, state.total)
+    let savedPath: string | undefined
+    const currentRow = await this.link.row(route.id)
+    if (this.link.options.saveReceivedFile && currentRow) {
+      try { savedPath = await this.link.options.saveReceivedFile(name, blob, currentRow) }
+      catch { savedPath = undefined }
+    }
+    if (!savedPath) await this.link.vault.set(`file/${route.id}`, blob)
+    await this.link.control(route.from, { type: 'file_status', file: route.id, state: 'verified', text: savedPath ? '接收设备已自动落盘保存。' : '接收设备已校验完整文件。' })
+    const updated = await this.link.update(route.id, row => ['cancelled', 'rejected'].includes(row.transfer ?? '') ? row : {
+      ...row, transfer: 'verified', progress: 100, savedPath: savedPath ?? row.savedPath, answer: undefined,
+    })
     await this.removeParts(route, state.total)
     await this.link.call('file_close', { file: route.id }).catch(() => undefined)
+    if (updated) this.link.options.onIncomingEvent?.(updated)
     void this.link.tick()
   }
+
   private async reject(route: LinkRoute, count: number) {
     const answer = '文件完整性校验失败，请让发送设备重新发送。'
     await this.link.control(route.from, { type: 'file_status', file: route.id, state: 'rejected', text: answer })
@@ -122,10 +133,12 @@ export class LinkTransfers {
     await this.link.call('file_close', { file: route.id }).catch(() => undefined)
     void this.link.tick()
   }
+
   private async removeParts(route: LinkRoute, count: number) {
     await this.link.vault.set(`source/${route.id}`, undefined)
     for (let index = 0; index < count; index++) await this.link.vault.set(`part/${route.id}/${index}`, undefined)
   }
+
   private async progress(id: string, transfer: 'uploading' | 'uploaded' | 'downloading' | 'verified', done: number, total: number) {
     await this.link.update(id, row => ['cancelled', 'verified', 'rejected'].includes(row.transfer ?? '') ? row : {
       ...row, transfer, progress: total ? Math.round(done / total * 100) : 100, answer: undefined,

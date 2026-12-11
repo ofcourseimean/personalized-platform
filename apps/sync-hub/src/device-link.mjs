@@ -9,13 +9,14 @@ const id = value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value)
 const b64 = (value, max) => typeof value === 'string' && value.length >= 24 && value.length <= max && /^[A-Za-z0-9+/]+={0,2}$/.test(value)
 const iv = value => typeof value === 'string' && /^[A-Za-z0-9+/]{16}$/.test(value)
 const fail = (status, message) => { throw Object.assign(Error(message), { status }) }
-const actions = new Set(['open_app', 'open_url', 'assist', 'request_file', 'open_file'])
+const actions = new Set(['open_app', 'open_url', 'assist', 'request_file', 'find_file', 'browser_query', 'notify_reply', 'open_file'])
 
 export class DeviceLinkRelay {
   constructor(store) {
     this.store = store
     this.db = store.db
     this.blobs = store.linkDirectory
+    this.waiters = new Map()
     this.db.exec(`CREATE TABLE IF NOT EXISTS link_identity(device TEXT PRIMARY KEY, payload TEXT NOT NULL, seen INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS link_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, expiry INTEGER NOT NULL, payload TEXT NOT NULL, ack INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS link_poll ON link_events(recipient,ack,seq);
@@ -23,12 +24,12 @@ export class DeviceLinkRelay {
       CREATE TABLE IF NOT EXISTS link_files(id TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, size INTEGER NOT NULL, chunks INTEGER NOT NULL, expiry INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);`)
   }
 
-  run(device, request, now = Date.now()) {
+  run(device, request, now = Date.now(), httpStream = null) {
     if (request?.v !== 1 || typeof request.operation !== 'string') fail(400, '联动协议版本无效')
     if (!this.active(device.id)) fail(401, '设备凭证已撤销')
     switch (request.operation) {
       case 'register': return this.register(device, request.identity, now)
-      case 'poll': return this.poll(device, request.ack, now)
+      case 'poll': return this.poll(device, request.ack, now, request.wait, httpStream)
       case 'send': return this.send(device, request.envelope, request.fileSize, now)
       case 'file_state': return this.state(device, request.file, now)
       case 'file_put': return this.put(device, request.file, request.index, request.part, now)
@@ -39,6 +40,16 @@ export class DeviceLinkRelay {
   }
 
   active(value) { return id(value) && Boolean(this.db.prepare('SELECT 1 FROM devices WHERE id=? AND revoked=0').get(value)) }
+
+  wake(deviceId) {
+    for (const finish of this.waiters.get(deviceId) ?? []) finish()
+  }
+
+  wakeAll() {
+    for (const deviceId of this.waiters.keys()) this.wake(deviceId)
+  }
+
+  close() { this.wakeAll() }
 
   register(device, signed, now) {
     const value = signed?.value
@@ -51,10 +62,12 @@ export class DeviceLinkRelay {
     const previous = this.db.prepare('SELECT payload FROM link_identity WHERE device=?').get(device.id)
     if (previous && JSON.parse(previous.payload).value.publicKey !== value.publicKey) fail(409, '设备身份已登记；如果本机密钥丢失，请重新配对')
     this.db.prepare('INSERT INTO link_identity VALUES(?,?,?) ON CONFLICT(device) DO UPDATE SET payload=excluded.payload, seen=excluded.seen').run(device.id, JSON.stringify(signed), now)
+    this.wakeAll()
     return { space: this.store.space }
   }
 
-  poll(device, ack, now) {
+  poll(device, ack, now, wait = 0, httpStream = null) {
+    if (!Number.isInteger(wait) || wait < 0 || wait > 25_000) fail(400, '联动等待时间无效')
     if (!Array.isArray(ack) || ack.length > 32 || !ack.every(id)) fail(400, '联动回执批次无效')
     this.db.prepare('UPDATE link_identity SET seen=? WHERE device=?').run(now, device.id)
     const mark = this.db.prepare('UPDATE link_events SET ack=1 WHERE recipient=? AND id=?')
@@ -63,9 +76,38 @@ export class DeviceLinkRelay {
       for (const item of ack) mark.run(device.id, item)
       this.db.exec('COMMIT')
     } catch (error) { this.db.exec('ROLLBACK'); throw error }
+    const result = this.pollResult(device.id, now)
+    if (result.events.length || !wait) return result
+
+    return new Promise(resolve => {
+      const waiters = this.waiters.get(device.id) ?? new Set()
+      const socket = httpStream?.socket
+      const finish = () => {
+        clearTimeout(timer)
+        httpStream?.off('close', finish)
+        socket?.off('close', finish)
+        waiters.delete(finish)
+        if (!waiters.size) this.waiters.delete(device.id)
+        resolve()
+      }
+      const timer = setTimeout(finish, wait)
+      this.waiters.set(device.id, waiters)
+      waiters.add(finish)
+      httpStream?.once('close', finish)
+      socket?.once('close', finish)
+      if (httpStream?.destroyed || socket?.destroyed) finish()
+    }).then(() => {
+      if (!this.active(device.id)) fail(401, '设备凭证已撤销')
+      const seen = Date.now()
+      this.db.prepare('UPDATE link_identity SET seen=? WHERE device=?').run(seen, device.id)
+      return this.pollResult(device.id, seen)
+    })
+  }
+
+  pollResult(deviceId, now) {
     const events = this.db.prepare(`SELECT e.payload FROM link_events e JOIN devices d ON e.sender=d.id
-      WHERE e.recipient=? AND e.ack=0 AND e.expiry>? AND d.revoked=0 ORDER BY e.seq LIMIT 16`).all(device.id, now)
-    const peers = this.db.prepare('SELECT d.id,d.name,i.payload,i.seen FROM devices d LEFT JOIN link_identity i ON d.id=i.device WHERE d.revoked=0 AND d.id<>? ORDER BY d.name LIMIT 80').all(device.id)
+      WHERE e.recipient=? AND e.ack=0 AND e.expiry>? AND d.revoked=0 ORDER BY e.seq LIMIT 16`).all(deviceId, now)
+    const peers = this.db.prepare('SELECT d.id,d.name,i.payload,i.seen FROM devices d LEFT JOIN link_identity i ON d.id=i.device WHERE d.revoked=0 AND d.id<>? ORDER BY d.name LIMIT 80').all(deviceId)
     return { space: this.store.space, events: events.map(row => JSON.parse(row.payload)),
       peers: peers.map(row => ({ id: row.id, name: row.name, seen: row.seen ?? 0, signed: row.payload ? JSON.parse(row.payload) : null })) }
   }
@@ -94,6 +136,7 @@ export class DeviceLinkRelay {
       if (isFile) this.db.prepare('INSERT INTO link_files(id,sender,recipient,size,chunks,expiry) VALUES(?,?,?,?,?,?)').run(envelope.id, device.id, envelope.to, size, Math.ceil(size / CHUNK), envelope.expires)
       this.db.exec('COMMIT')
     } catch (error) { this.db.exec('ROLLBACK'); throw error }
+    this.wake(envelope.to)
     return { stored: true }
   }
 
@@ -146,6 +189,7 @@ export class DeviceLinkRelay {
   }
 
   prune(now = Date.now()) {
+    if (this.waiters.size && this.db.prepare('SELECT 1 FROM devices WHERE revoked=1 LIMIT 1').get()) this.wakeAll()
     const candidates = this.db.prepare(`SELECT f.id FROM link_files f LEFT JOIN devices a ON f.sender=a.id LEFT JOIN devices b ON f.recipient=b.id
       WHERE f.expiry<=? OR a.revoked=1 OR b.revoked=1`).all(now)
     for (const row of candidates) {

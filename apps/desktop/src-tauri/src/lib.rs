@@ -40,8 +40,23 @@ impl BackgroundWakeRuntime {
     }
 }
 
+struct DeviceLinkBackgroundRuntime {
+    enabled: AtomicBool,
+}
+
+impl DeviceLinkBackgroundRuntime {
+    fn new() -> Self {
+        Self { enabled: AtomicBool::new(false) }
+    }
+}
+
 #[tauri::command]
 fn set_background_wake_runtime(enabled: bool, runtime: State<'_, BackgroundWakeRuntime>) {
+    runtime.enabled.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn device_link_set_background(enabled: bool, runtime: State<'_, DeviceLinkBackgroundRuntime>) {
     runtime.enabled.store(enabled, Ordering::SeqCst);
 }
 
@@ -110,6 +125,8 @@ pub fn run() {
             });
         })
         .manage(BackgroundWakeRuntime::new())
+        .manage(DeviceLinkBackgroundRuntime::new())
+        .manage(device_link::DeviceLinkRuntime::default())
         .manage(computer::ComputerRuntime::default())
         .manage(browser_bridge::BrowserRuntime::default())
         .manage(managed_browser::ManagedBrowserRuntime::default())
@@ -128,6 +145,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             device_sync::device_sync_request,
             device_link::device_link_open_app,
+            device_link::device_link_open_url,
+            device_link::device_link_default_receive_dir,
+            device_link::device_link_stage_file,
+            device_link::device_link_commit_file,
+            device_link::device_link_discard_file,
+            device_link::device_link_open_saved_file,
+            device_link::device_link_read_file_chunk,
+            device_link_set_background,
             config_handoff::device_config_native,
             managed_browser::managed_browser_configure,
             managed_browser::managed_browser_status,
@@ -241,7 +266,12 @@ pub fn run() {
                     .app_handle()
                     .state::<BackgroundWakeRuntime>()
                     .enabled
-                    .load(Ordering::SeqCst);
+                    .load(Ordering::SeqCst)
+                    || window
+                        .app_handle()
+                        .state::<DeviceLinkBackgroundRuntime>()
+                        .enabled
+                        .load(Ordering::SeqCst);
                 let computer_active = window.app_handle().state::<computer::ComputerRuntime>().is_active();
                 if should_hide_with_window(window.label(), background_enabled || computer_active) {
                     api.prevent_close();

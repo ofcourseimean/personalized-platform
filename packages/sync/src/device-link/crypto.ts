@@ -32,15 +32,21 @@ async function decrypt(packet: LinkChunk, key: CryptoKey, aad: Uint8Array<ArrayB
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(packet.iv), additionalData: aad }, key, decode(packet.body)))
 }
 const context = (route: LinkRoute, type: string, index?: number) => bytes(['yiyu-link-v1', type, route.id, route.from, route.to, route.expires, index ?? null])
+export const linkEventContext = (route: LinkRoute) => context(route, 'event')
+export const linkChunkContext = (route: LinkRoute, index: number) => context(route, 'part', index)
+export const encodePayload = (payload: LinkPayload) => bytes(payload)
+export function decodePayload(raw: Uint8Array): LinkPayload {
+  const value = JSON.parse(text.decode(raw)) as LinkPayload
+  if (!validPayload(value)) throw Error('联动内容校验失败。')
+  return value
+}
 export async function sealLink(route: LinkRoute, payload: LinkPayload, key: CryptoKey): Promise<LinkEnvelope> {
   if (!validRoute(route) || !validPayload(payload)) throw Error('这条联动请求的内容不受支持。')
   return { ...route, ...await encrypt(bytes(payload), key, context(route, 'event')) }
 }
 export async function openLink(envelope: LinkEnvelope, key: CryptoKey) {
   if (!validRoute(envelope)) throw Error('联动路由无效。')
-  const value = JSON.parse(text.decode(await decrypt(envelope, key, context(envelope, 'event'), 24_000))) as LinkPayload
-  if (!validPayload(value)) throw Error('联动内容校验失败。')
-  return value
+  return decodePayload(await decrypt(envelope, key, context(envelope, 'event'), 24_000))
 }
 export const sealLinkChunk = (route: LinkRoute, index: number, value: Uint8Array<ArrayBuffer>, key: CryptoKey) => encrypt(value, key, context(route, 'part', index))
 export const openLinkChunk = (route: LinkRoute, index: number, size: number, value: LinkChunk, key: CryptoKey) => decrypt(value, key, context(route, 'part', index), size)

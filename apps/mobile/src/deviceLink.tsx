@@ -1,10 +1,63 @@
-import { fetchTransport, FILE_CHUNK, type DeviceTaskOutcome, type SyncConfig } from '@yiyu/sync'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import {
+  decode,
+  encode,
+  fetchTransport,
+  FILE_CHUNK,
+  type DeviceTaskOutcome,
+  type LinkCryptoProvider,
+  type SyncConfig,
+} from '@yiyu/sync'
 import { DeviceLinkDesk } from '../../desktop/src/modules/device-link/DeviceLinkDesk'
-import { useDeviceLink, type DeviceExecutor } from '../../desktop/src/modules/device-link/runtime'
+import { useDeviceLink, useLinkView, type DeviceExecutor } from '../../desktop/src/modules/device-link/runtime'
 import type { MobileNative } from './native'
 
 type NativeResult = { id: string; status: DeviceTaskOutcome['phase']; note: string }
-function waitForNative(id: string, start: () => void, timeout = 12_000) {
+type MirrorStatus = {
+  permissionGranted: boolean
+  enabled: boolean
+  quickReply: boolean
+  keepAlive: boolean
+  packages: string[]
+}
+type LaunchableApp = { pkg: string; label: string }
+
+const PRESET_APPS: LaunchableApp[] = [
+  { pkg: 'com.tencent.mm', label: '微信' },
+  { pkg: 'com.tencent.mobileqq', label: 'QQ' },
+]
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 16_384) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 16_384))
+  }
+  return btoa(binary)
+}
+
+function makeNativeCrypto(bridge: MobileNative): LinkCryptoProvider {
+  return {
+    getPublicKey() {
+      const pub = bridge.linkPublicKey?.() ?? ''
+      if (!pub) throw Error('未能获取手机原生联动密钥。')
+      return pub
+    },
+    seal(peerId, peerPublicKey, aad, data) {
+      const raw = bridge.linkSeal?.(peerId, peerPublicKey, encode(aad), encode(data)) ?? ''
+      if (!raw) throw Error('原生联动加密失败。')
+      return JSON.parse(raw) as { iv: string; body: string }
+    },
+    open(peerId, peerPublicKey, aad, packet) {
+      const raw = bridge.linkOpen?.(peerId, peerPublicKey, encode(aad), packet.iv, packet.body) ?? ''
+      if (!raw) throw Error('原生联动解密失败。')
+      const parsed = JSON.parse(raw) as { data?: string }
+      if (!parsed.data) throw Error('原生联动解密结果为空。')
+      return decode(parsed.data)
+    },
+  }
+}
+
+function waitForNative(id: string, start: () => void, timeout = 15_000) {
   return new Promise<NativeResult>((resolve, reject) => {
     const finish = () => { window.removeEventListener('yiyu-device-link', receive); window.clearTimeout(timer) }
     const receive = (event: Event) => {
@@ -20,35 +73,254 @@ function waitForNative(id: string, start: () => void, timeout = 12_000) {
 }
 
 function makeExecutor(bridge?: MobileNative): DeviceExecutor {
+  const hasNativeCrypto = Boolean(bridge?.linkPublicKey && bridge?.linkSeal && bridge?.linkOpen)
+  const actions = bridge?.linkRun
+    ? [
+        'open_app' as const,
+        'open_url' as const,
+        'request_file' as const,
+        ...(bridge.linkReplyNotification ? ['notify_reply' as const] : []),
+        ...(bridge.linkCapabilities?.() === 'assist' ? ['assist' as const] : []),
+      ]
+    : ['request_file' as const]
+
+  const run: DeviceExecutor['run'] = async (action, goal, meta) => {
+    if (!bridge?.linkRun) return { phase: 'failed', answer: '请在手机或平板的一隅应用内执行。' }
+    const id = crypto.randomUUID()
+    const timeout = action === 'assist' ? 120_000 : 15_000
+    const result = await waitForNative(id, () => {
+      if (bridge.linkRunConfirmed) bridge.linkRunConfirmed(id, action, goal, Boolean(meta?.confirmedBySender))
+      else bridge.linkRun?.(id, action, goal)
+    }, timeout)
+    return { phase: result.status, answer: result.note }
+  }
+
   return {
     platform: bridge?.linkRun ? 'android' : 'preview',
-    actions: bridge?.linkRun
-      ? ['open_app', 'open_url', 'request_file', ...(bridge.linkCapabilities?.() === 'assist' ? ['assist' as const] : [])]
-      : ['request_file'],
-    async run(action, goal) {
-      if (!bridge?.linkRun) return { phase: 'failed', answer: '请在手机或平板的一隅应用内执行。' }
-      const id = crypto.randomUUID()
-      const result = await waitForNative(id, () => bridge.linkRun?.(id, action, goal))
-      return { phase: result.status, answer: result.note }
-    },
-    save: bridge?.linkStage && bridge.linkSave ? async (name, blob) => {
-      const id = crypto.randomUUID()
-      try {
-        for (let offset = 0; offset < Math.max(1, blob.size); offset += FILE_CHUNK) {
-          const bytes = new Uint8Array(await blob.slice(offset, offset + FILE_CHUNK).arrayBuffer())
-          let binary = ''
-          for (let index = 0; index < bytes.length; index += 16_384) binary += String.fromCharCode(...bytes.subarray(index, index + 16_384))
-          if (!bridge.linkStage?.(id, name, btoa(binary))) throw Error('本机文件准备失败。')
+    actions,
+    crypto: hasNativeCrypto && bridge ? makeNativeCrypto(bridge) : undefined,
+    autoReceiveFile: () => true,
+    run,
+    autoExecute: bridge?.linkRun
+      ? async (task, from, taskId) => {
+          if (task.action === 'open_app' || task.action === 'open_url') {
+            return run(task.action, task.goal, { from, taskId })
+          }
+          if (task.action === 'assist') {
+            if (!task.confirmedBySender) {
+              return { phase: 'failed', answer: '跨端手机代办需要在发起设备先确认后再执行。' }
+            }
+            return run('assist', task.goal, { from, taskId, confirmedBySender: true })
+          }
+          return undefined
         }
-        const result = await waitForNative(id, () => bridge.linkSave?.(id), 5 * 60_000)
-        if (result.status !== 'completed') throw Error(result.note)
-      } finally { bridge.linkDiscard?.(id) }
-    } : undefined,
+      : undefined,
+    replyNotification: bridge?.linkReplyNotification
+      ? async req => {
+          try {
+            const parsed = JSON.parse(bridge.linkReplyNotification!(req.key, req.text)) as { ok?: boolean; note?: string }
+            return { ok: Boolean(parsed.ok), note: parsed.note ?? '已尝试回复通知。' }
+          } catch {
+            return { ok: false, note: '手机快捷回复调用失败。' }
+          }
+        }
+      : undefined,
+    save: bridge?.linkStage && (bridge?.linkAutoSave || bridge?.linkSave)
+      ? async (name, blob) => {
+          const id = crypto.randomUUID()
+          try {
+            for (let offset = 0; offset < Math.max(1, blob.size); offset += FILE_CHUNK) {
+              const bytes = new Uint8Array(await blob.slice(offset, offset + FILE_CHUNK).arrayBuffer())
+              if (!bridge.linkStage?.(id, name, bytesToBase64(bytes))) throw Error('本机文件准备失败。')
+            }
+            if (bridge.linkAutoSave) {
+              const parsed = JSON.parse(bridge.linkAutoSave(id, name, blob.type || 'application/octet-stream')) as {
+                ok?: boolean; uri?: string; label?: string; error?: string
+              }
+              if (!parsed.ok) throw Error(parsed.error || '自动保存到 Download/一隅 失败。')
+              return parsed.uri || parsed.label
+            }
+            const result = await waitForNative(id, () => bridge.linkSave?.(id), 5 * 60_000)
+            if (result.status !== 'completed') throw Error(result.note)
+            return result.note
+          } finally { bridge.linkDiscard?.(id) }
+        }
+      : undefined,
+    openSaved: bridge?.linkOpenSaved
+      ? async target => {
+          if (!bridge.linkOpenSaved!(target)) throw Error('未能打开已保存的文件，请前往系统文件管理「Download/一隅」查看。')
+        }
+      : undefined,
   }
 }
 
+function readMirrorStatus(bridge?: MobileNative): MirrorStatus | undefined {
+  if (!bridge?.linkMirrorStatus) return undefined
+  try {
+    return JSON.parse(bridge.linkMirrorStatus()) as MirrorStatus
+  } catch {
+    return undefined
+  }
+}
+
+function AndroidLinkSettings() {
+  const bridge = window.YiyuMobile
+  const [status, setStatus] = useState<MirrorStatus | undefined>(() => readMirrorStatus(bridge))
+  const [showApps, setShowApps] = useState(false)
+  const [apps, setApps] = useState<LaunchableApp[]>([])
+
+  const refresh = () => { setStatus(readMirrorStatus(bridge)) }
+
+  useEffect(() => {
+    const onFocus = () => refresh()
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [])
+
+  if (!bridge?.linkMirrorStatus || !status) return null
+
+  const updateMirror = (patch: Partial<Pick<MirrorStatus, 'enabled' | 'quickReply' | 'packages'>>) => {
+    bridge.setLinkMirrorConfig?.(JSON.stringify(patch))
+    refresh()
+  }
+
+  const togglePackage = (pkg: string) => {
+    const next = status.packages.includes(pkg)
+      ? status.packages.filter(item => item !== pkg)
+      : [...status.packages, pkg]
+    updateMirror({ packages: next })
+  }
+
+  const toggleKeepAlive = (enabled: boolean) => {
+    bridge.setLinkKeepAlive?.(enabled)
+    refresh()
+  }
+
+  const toggleAppPicker = () => {
+    if (!showApps && !apps.length && bridge.listLaunchableApps) {
+      try {
+        setApps(JSON.parse(bridge.listLaunchableApps()) as LaunchableApp[])
+      } catch {
+        setApps([])
+      }
+    }
+    setShowApps(prev => !prev)
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: '8px', fontSize: '.86rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+        <span>系统通知读取权限：{status.permissionGranted ? '已授权' : '未开启'}</span>
+        <button type="button" onClick={() => bridge.openNotificationListenerSettings?.()}>
+          {status.permissionGranted ? '管理通知权限' : '去开启通知权限'}
+        </button>
+      </div>
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <input
+          type="checkbox"
+          checked={status.enabled}
+          onChange={e => updateMirror({ enabled: e.target.checked })}
+        />
+        <span>同步手机通知到电脑和其他端（默认关闭）</span>
+      </label>
+
+      {status.enabled && !status.permissionGranted && (
+        <small style={{ opacity: 0.8 }}>请先点击「去开启通知权限」允许一隅读取通知，才会开始同步。</small>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <span>同步应用：</span>
+        {PRESET_APPS.map(app => {
+          const active = status.packages.includes(app.pkg)
+          return (
+            <button
+              key={app.pkg}
+              type="button"
+              aria-pressed={active}
+              onClick={() => togglePackage(app.pkg)}
+              style={{ opacity: active ? 1 : 0.65 }}
+            >
+              {active ? '✓ ' : ''}{app.label}
+            </button>
+          )
+        })}
+        <button type="button" onClick={toggleAppPicker}>
+          {showApps ? '收起应用列表' : '更多应用'}
+        </button>
+      </div>
+
+      {showApps && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '4px 8px', maxHeight: '140px', overflow: 'auto', padding: '6px', border: '1px solid var(--line)', borderRadius: '8px' }}>
+          {apps.map(app => (
+            <label key={app.pkg} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '.8rem' }}>
+              <input
+                type="checkbox"
+                checked={status.packages.includes(app.pkg)}
+                onChange={() => togglePackage(app.pkg)}
+              />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{app.label}</span>
+            </label>
+          ))}
+        </div>
+      )}
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <input
+          type="checkbox"
+          checked={status.quickReply}
+          onChange={e => updateMirror({ quickReply: e.target.checked })}
+        />
+        <span>允许电脑端直接快捷回复收到的通知</span>
+      </label>
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <input
+          type="checkbox"
+          checked={status.keepAlive}
+          onChange={e => toggleKeepAlive(e.target.checked)}
+        />
+        <span>息屏或切后台时保持跨端在线（常驻通知保活）</span>
+      </label>
+    </div>
+  )
+}
+
 const executor = makeExecutor(window.YiyuMobile)
+
 export function MobileDeviceLink({ config, onConnect }: { config?: SyncConfig; onConnect(): void }) {
   const connection = useDeviceLink(config, fetchTransport, executor)
-  return <DeviceLinkDesk {...connection} connected={Boolean(config)} executor={executor} onConnect={onConnect}/>
+  const view = useLinkView(connection.client)
+
+  useLayoutEffect(() => {
+    if (!config || !window.YiyuMobile?.syncLinkNativeConfig) return
+    const peers = Object.fromEntries(
+      view.peers
+        .filter(peer => peer.identity?.publicKey)
+        .map(peer => [
+          peer.id,
+          {
+            name: peer.name,
+            publicKey: peer.identity!.publicKey,
+            platform: peer.identity!.platform,
+            actions: peer.identity!.actions,
+          },
+        ]),
+    )
+    window.YiyuMobile.syncLinkNativeConfig(JSON.stringify({ ...config, peers }))
+  }, [config, view.peers])
+
+  return (
+    <DeviceLinkDesk
+      {...connection}
+      connected={Boolean(config)}
+      executor={executor}
+      onConnect={onConnect}
+      settingsExtra={<AndroidLinkSettings />}
+    />
+  )
 }

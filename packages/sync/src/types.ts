@@ -81,6 +81,7 @@ export type Transport = (
   path: string,
   token: string,
   body: unknown,
+  options?: { timeoutMs?: number },
 ) => Promise<unknown>
 export function stableJson(value: unknown): string {
   return (

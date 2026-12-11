@@ -56,3 +56,47 @@ export async function requestModel(
     }
   })
 }
+
+export type DeviceLinkPlanResult =
+  | { mode: 'none' }
+  | { mode: 'notifications'; app?: string; query?: string }
+  | { mode: 'device_run'; device?: string; action: 'find_file' | 'open_app' | 'open_url' | 'browser_query' | 'assist'; goal: string }
+
+export async function requestLinkPlan(
+  prompt: string,
+  peers: { id: string; name: string; platform: string; actions: readonly string[] }[],
+  notificationsCount: number,
+  signal?: AbortSignal,
+): Promise<DeviceLinkPlanResult> {
+  const native = window.YiyuMobile
+  if (!native?.linkPlan || signal?.aborted) return { mode: 'none' }
+  const privacy = new PrivacySession([])
+  const cleanPrompt = privacy.sanitize(prompt).text
+  const req = JSON.stringify({ prompt: cleanPrompt, peers, notifications: Array.from({ length: notificationsCount }, () => 1) })
+  return new Promise(resolve => {
+    const id = crypto.randomUUID()
+    const finish = (raw?: string) => {
+      clearTimeout(timer)
+      window.removeEventListener('yiyu-link-plan-result', listener)
+      signal?.removeEventListener('abort', onAbort)
+      if (!raw) { resolve({ mode: 'none' }); return }
+      try {
+        const parsed = JSON.parse(privacy.restore(raw)) as DeviceLinkPlanResult
+        if (parsed?.mode === 'notifications' || (parsed?.mode === 'device_run' && parsed.action && parsed.goal)) {
+          resolve(parsed)
+          return
+        }
+      } catch { }
+      resolve({ mode: 'none' })
+    }
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; content: string; success: boolean }>).detail
+      if (detail?.id === id) finish(detail.success ? detail.content : undefined)
+    }
+    const onAbort = () => finish()
+    const timer = setTimeout(() => finish(), 12_000)
+    window.addEventListener('yiyu-link-plan-result', listener)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try { native.linkPlan!(id, req) } catch { finish() }
+  })
+}
