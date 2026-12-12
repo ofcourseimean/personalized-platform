@@ -62,8 +62,8 @@ export function describeElement(element, options) {
 
   async function discover() {
     if (self.origin !== options.site || element !== document.documentElement) return null
-    const selector = 'a[href],button,input,select,[role="button"],[role="tab"],[role="menuitem"],[role="combobox"],[role="option"],[role="checkbox"],[role="radio"]'
-    const controls = [[], [], [], []], regions = []
+    const selector = 'a[href],button,input,select,[role="button"],[role="tab"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="combobox"],[role="option"],[role="checkbox"],[role="radio"],[role="gridcell"]'
+    const controls = [[], [], [], [], []], regions = []
     const page = document.scrollingElement
     const directions = scrollDirections(page, true)
     const pages = directions.length ? [{ node: page, directions, page: true }] : []
@@ -79,7 +79,9 @@ export function describeElement(element, options) {
       if (node.matches(selector)) {
         const info = describe(node)
         if (info) {
-          const rank = (viewportArea(node) ? 0 : 2) + (node.matches('a[href]') ? 1 : 0)
+          const inViewport = viewportArea(node) > 0
+          const dialog = node.closest('dialog[open],[role="dialog"][aria-modal="true"]')
+          const rank = inViewport && dialog ? 0 : (inViewport ? 1 : 3) + (node.matches('a[href]') ? 1 : 0)
           if (controls[rank].length < options.limit) controls[rank].push({ node, info, rank })
         }
       }
@@ -111,6 +113,11 @@ export function describeElement(element, options) {
     const labelled=(element.getAttribute('aria-labelledby')??'').split(/\s+/).slice(0,4).map(id=>(element.getRootNode().getElementById?.(id) ?? document.getElementById(id))?.textContent??'').join(' ')
     const name=clean(element.getAttribute('aria-label') || labelled.trim() || element.labels?.[0]?.innerText || (tag==='input'?element.getAttribute('placeholder'):element.innerText) || element.getAttribute('title'))
     const hint=`${name} ${element.getAttribute('name')??''} ${element.getAttribute('autocomplete')??''}`
+    const role=element.getAttribute('role')??''
+    const intent = /查看|浏览|收件|未读|已读|通知|公告|课程|作业|日程|动态|关注|直播|下一|上一|更多|展开|收起|搜索|查询|筛选|排序|时间|日期|全部|最新|最早|刷新|类别|类型|分组|学期|学年|页码|view|inbox|unread|next|previous|more|expand|collapse|search|filter|sort|date|refresh|categor(?:y|ies)|semester|group/i
+    const filter = /搜索|查找|查询|筛选|过滤|排序|起始|开始|结束|截止|日期|月份|类别|类型|分组|学期|学年|页码|search|query|filter|keyword|sort|start|end|date|month|categor(?:y|ies)|semester|group/i
+    const form=element.form ?? element.closest('form')
+    const inReadForm = !form || form.method.toLowerCase()==='get' && !form.querySelector('input[type="password"]')
     if(/账号|账户|切换用户|选择用户|切换身份|account|username|credential|current-password|new-password|profile/i.test(hint))return null
     if (/password|passwd|密码|验证码|otp|one-time|credit|银行卡|身份证|token|secret|登录|登入|sign.?in|log.?in|发送|提交|保存|删除|清空|购买|支付|转账|授权|同意|退出|注销|订阅|退订|修改|编辑|上传|转发|回复|标为|标记|subscribe|send|submit|save|delete|remove|purchase|pay|logout|sign.?out|upload|reply|forward|mark.?as|edit/i.test(hint) || element.closest('[contenteditable="true"]')) return null
     const download = /下载|download/i.test(hint)
@@ -123,25 +130,31 @@ export function describeElement(element, options) {
       } catch {return null}
     }
     if (download) return null
-    const role=element.getAttribute('role')??'',options=role==='option'&&element.closest('[role="listbox"]')
-    if(tag==='input'&&['checkbox','radio'].includes(type)||['checkbox','radio'].includes(role)){
-      const form=element.closest('form')
-      if(!/(?:筛选|过滤|只看|filter)/i.test(hint)||form&&(form.method.toLowerCase()!=='get'||form.querySelector('input[type="password"]')))return null
+    const widget=element.closest('[role="listbox"],[role="menu"],[role="tablist"],[role="radiogroup"],[role="grid"],[role="group"],fieldset')
+    const widgetLabel=widget ? `${widget.getAttribute('aria-label')??''} ${widget.querySelector('legend')?.textContent??''}` : ''
+    const options=role==='option'&&widget?.getAttribute('role')==='listbox'
+    const selectiveMenu=['menuitemradio','menuitemcheckbox'].includes(role)&&widget?.getAttribute('role')==='menu'&&filter.test(widgetLabel)
+    if(tag==='input'&&['checkbox','radio'].includes(type)||['checkbox','radio'].includes(role)||selectiveMenu){
+      if(!filter.test(`${hint} ${widgetLabel}`)&&!/(?:只看)/i.test(hint)||!inReadForm)return null
       return {name,operation:'invoke',checked:tag==='input'?element.checked:element.getAttribute('aria-checked')==='true'}
     }
-    if (tag==='button' || ['button','tab','menuitem','combobox','option'].includes(role) || ['button','submit'].includes(type)) {
-      const dismiss=element.closest('[role="dialog"],dialog')&&/^(?:关闭|取消|返回|close|cancel|back)$/i.test(name)
-      if (!options&&!dismiss&&!/(?:查看|浏览|收件|未读|已读|通知|公告|课程|作业|日程|动态|关注|直播|下一|上一|更多|展开|收起|搜索|查询|筛选|排序|时间|日期|全部|最新|最早|刷新|view|inbox|unread|next|previous|more|expand|collapse|search|filter|sort|date|refresh)/i.test(name)) return null
-      const form=element.closest('form')
-      if (form && (form.method.toLowerCase()!=='get' || form.querySelector('input[type="password"]'))) return null
-      return {name,operation:'invoke'}
-    }
     if ((tag==='input' && ['','text','search','date','month'].includes(type)) || tag==='select') {
-      const form=element.closest('form')
-      if (form?.querySelector('input[type="password"]') || form && form.method.toLowerCase()!=='get') return null
-      if (type!=='search'&&role!=='searchbox'&&!/(?:搜索|查找|查询|筛选|排序|起始|开始|结束|截止|日期|月份|search|query|filter|keyword|sort|start|end|date|month)/i.test(hint)) return null
-      if(tag==='select') return {name,operation:'select',options:Array.from(element.options).slice(0,20).map(option=>clean(option.textContent))}
-      return {name:name||(type==='search'||role==='searchbox'?'搜索':''),operation:type==='search' || role==='searchbox' || /搜索|search|查找|查询/i.test(hint)?'search':'fill',...(['date','month'].includes(type)?{format:type}:{})}
+      const searchable=type==='search'||role==='searchbox'||/搜索|查找|查询|search/i.test(hint)
+      if(!inReadForm||!(searchable||filter.test(`${hint} ${widgetLabel}`)||['date','month'].includes(type)))return null
+      if(tag==='select') {
+        const choices = Array.from(element.options).filter(option => !option.matches(':disabled') && !option.hidden && option.value).slice(0,20).map(option=>clean(option.textContent))
+        if (!choices.length || new Set(choices).size !== choices.length) return null
+        return {name:name||'筛选选项',operation:'select',options:choices}
+      }
+      return {name:name||(searchable?'搜索':role==='combobox'?'筛选选项':'日期'),operation:searchable?'search':'fill',...(['date','month'].includes(type)?{format:type}:{})}
+    }
+    if (tag==='button' || ['button','tab','menuitem','combobox','option','gridcell'].includes(role) || ['button','submit'].includes(type)) {
+      const dismiss=element.closest('[role="dialog"],dialog')&&/^(?:关闭|取消|返回|close|cancel|back)$/i.test(name)
+      const calendar=widget?.getAttribute('role')==='grid'&&/(?:日期|日历|date|calendar)/i.test(widgetLabel)
+        && /^\d{4}(?:[-/]\d{1,2}[-/]\d{1,2}|年\d{1,2}月\d{1,2}日)$/u.test(name)
+      const safeTab=role==='tab'&&widget?.getAttribute('role')==='tablist'&&intent.test(widgetLabel)
+      if (!inReadForm||(!options&&!dismiss&&!calendar&&!safeTab&&!intent.test(name))) return null
+      return {name:calendar?`日期 ${name}`:!intent.test(name)&&(options||safeTab)?`选项 ${name}`:name,operation:'invoke'}
     }
     return null
   }

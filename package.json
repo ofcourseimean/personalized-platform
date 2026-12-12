@@ -10,6 +10,7 @@
     "hub:start": "pnpm --filter @yiyu/sync-hub start",
     "hub:test": "pnpm --filter @yiyu/sync-hub test",
     "tauri:dev": "pnpm --filter @yiyu/desktop tauri:dev",
+    "agent:benchmark": "node scripts/agent-benchmark.mjs",
     "test": "pnpm --filter @yiyu/desktop test",
     "verify:quick": "node scripts/project-gates.mjs quick",
     "verify:ui": "node scripts/project-gates.mjs ui",

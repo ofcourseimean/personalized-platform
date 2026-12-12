@@ -38,18 +38,25 @@ public class PetService extends Service {
     }
     private final PetContacts contacts = new PetContacts();
     static void visibilityChanged() { PetService service = current; if (service != null && service.pet != null) service.pet.post(service::refreshVisibility); }
-    private final VoiceEvents.Listener voice = event -> { if (pet != null) render(); };
+    private final VoiceEvents.Listener voice = event -> activityChanged();
+    private final PhoneTaskStatus.Listener phoneStatus = event -> activityChanged();
     private WindowManager.LayoutParams position;
     private PetGeometry.Area area;
     private SharedPreferences preferences;
     private String pose = "right-edge";
     private boolean resting, shown = true, dragging, observing;
+    private boolean desktopHome, touching;
+    private int wanderStep;
     private int dragX, dragY;
     private String dragPose;
     private ValueAnimator docking;
+    private ValueAnimator wandering;
+    private PetGeometry.Placement anchor;
+    private final Runnable wander = this::wander;
     private AlertDialog menu;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (prefs, key) -> {
         if (pet != null && ("style".equals(key) || "scale".equals(key) || "motion".equals(key))) { closeChat(); layout(); }
+        if ("wander".equals(key)) activityChanged();
     };
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { refreshVisibility(); }
@@ -67,13 +74,13 @@ public class PetService extends Service {
             .setSmallIcon(android.R.drawable.ic_menu_info_details).setContentIntent(open).addAction(new Notification.Action.Builder(null, "收起小鱼", stop).build()).setOngoing(true).build();
         if (Build.VERSION.SDK_INT >= 34) startForeground(18, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(18, notification);
-        current = this; VoiceEvents.add(voice);
+        current = this; VoiceEvents.add(voice); PhoneTaskStatus.add(phoneStatus);
         windows = getSystemService(WindowManager.class); preferences = PetPreferences.get(this);
         pose = preferences.getString("pose", "right-edge"); resting = preferences.getBoolean("resting", false);
         position = new WindowManager.LayoutParams(dp(108), dp(135), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
         position.gravity = Gravity.TOP | Gravity.LEFT;
-        pet = new PetView(this, this::toggleChat, this::openMenu, this::drag);
+        pet = new PetView(this, this::toggleChat, this::openMenu, this::drag, this::touch);
         layout();
         try { windows.addView(pet, position); }
         catch (RuntimeException error) { Toast.makeText(this, "无法显示小鱼，请检查悬浮权限", Toast.LENGTH_LONG).show(); stopSelf(); return START_NOT_STICKY; }
@@ -95,6 +102,7 @@ public class PetService extends Service {
         return new PetGeometry.Area(dp(8), dp(28), metrics.widthPixels - dp(8), metrics.heightPixels - dp(48));
     }
     private void layout() {
+        stopWandering();
         if (docking != null) docking.cancel();
         if (contacts.attached()) pose = "float";
         contacts.clearAttachment();
@@ -105,21 +113,81 @@ public class PetService extends Service {
         int width = Math.max(1, Math.min(dp(base * preferences.getFloat("scale", 1)), Math.min(area.width(), Math.round(area.height() * .32f * .8f))));
         position.width = width; position.height = Math.max(1, Math.min(area.height(), Math.round(width * 4f / 3f)));
         PetGeometry.Placement restored = PetGeometry.restore(area, position.width, position.height, preferences.getFloat("nx", 1), preferences.getFloat("ny", .4f), pose);
-        position.x = restored.x; position.y = restored.y; dragging = false; updateWindow(); render(); DesktopSenseService.refresh();
+        position.x = restored.x; position.y = restored.y; dragging = false; rememberAnchor(); updateWindow(); activityChanged(); DesktopSenseService.refresh();
     }
-    private void render() { if (pet != null) pet.render(preferences.getString("style", "figurine"), pose, preferences.getBoolean("motion", true), resting, shown); }
+    private void render() {
+        if (pet == null) return;
+        PhoneTaskService task = PhoneTaskService.get();
+        String taskPhase = task != null && task.active() ? PhoneTaskStatus.snapshot().optString("phase", "") : "";
+        pet.render(preferences.getString("style", "figurine"), pose, preferences.getBoolean("motion", true), resting, shown, taskPhase);
+    }
+    private void activityChanged() {
+        if (pet == null) return;
+        render();
+        if (canWander()) scheduleWandering(); else stopWandering();
+    }
+    private boolean canWander() {
+        PhoneTaskService task = PhoneTaskService.get();
+        return pet != null && pet.isAttachedToWindow() && anchor != null && PetAmbientMotion.allowed(
+            MainActivity.foreground || desktopHome, shown && !resting && !touching && !dragging && (menu == null || !menu.isShowing()),
+            !VoiceService.running() && (task == null || !task.active()),
+            preferences.getBoolean("motion", true) && ValueAnimator.areAnimatorsEnabled(), preferences.getBoolean("wander", false),
+            contacts.attached() || docking != null && docking.isRunning(), pose, preferences.getString("style", "figurine"));
+    }
+    private void touch(boolean touching) { this.touching = touching; activityChanged(); }
+    private void rememberAnchor() {
+        anchor = new PetGeometry.Placement(position.x, position.y, pose);
+        wanderStep = 0;
+    }
+    private void scheduleWandering() {
+        pet.removeCallbacks(wander);
+        if (wandering == null && canWander()) pet.postDelayed(wander, 18_000);
+    }
+    private void stopWandering() {
+        if (pet != null) pet.removeCallbacks(wander);
+        if (wandering != null) {
+            ValueAnimator current = wandering;
+            wandering = null;
+            current.removeAllListeners();
+            current.cancel();
+        }
+    }
+    private void wander() {
+        if (!canWander()) return;
+        PetGeometry.Placement target = PetAmbientMotion.destination(area, position.width, position.height, anchor, wanderStep++, dp(32));
+        int fromX = position.x, fromY = position.y;
+        if (target.x == fromX && target.y == fromY) { scheduleWandering(); return; }
+        wandering = ValueAnimator.ofFloat(0, 1);
+        wandering.setDuration(900);
+        wandering.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        wandering.addUpdateListener(animation -> {
+            if (!canWander()) { stopWandering(); return; }
+            float fraction = (float) animation.getAnimatedValue();
+            position.x = fromX + Math.round((target.x - fromX) * fraction);
+            position.y = fromY + Math.round((target.y - fromY) * fraction);
+            updateWindow();
+        });
+        wandering.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) { wandering = null; scheduleWandering(); }
+        });
+        wandering.start();
+    }
     private void updateWindow() { if (pet != null && pet.isAttachedToWindow()) { try { windows.updateViewLayout(pet, position); } catch (IllegalArgumentException ignored) { } } }
     private void persistPosition() { PetPreferences.position(this, area, position.width, position.height, position.x, position.y, contacts.attached() ? "float" : pose); }
     private void updateContacts(boolean home, PetSurfaceGeometry.Surface[] surfaces) {
         if (pet == null || area == null) return;
         home = home && shown && DesktopSense.active(this);
+        if (desktopHome != home) {
+            desktopHome = home;
+            activityChanged();
+        }
         PetGeometry.Placement next = contacts.update(home, surfaces, area, position.width, position.height, position.x, position.y, dp(36));
         if (!home) pet.contact(false);
         if (dragging) return;
         if (next != null) {
             if (docking != null) docking.cancel();
             position.x = next.x; position.y = next.y; pose = next.pose;
-            updateWindow(); render(); // No widget bounds or attachment saved to preferences.
+            rememberAnchor(); updateWindow(); activityChanged(); // No widget bounds or attachment saved to preferences.
         }
         pet.contact(false);
     }
@@ -143,30 +211,36 @@ public class PetService extends Service {
         final PetGeometry.Placement target = next;
         pet.action("perch".equals(pose) ? "sit" : pose.endsWith("edge") ? "edge" : "land");
         final int fromX = position.x, fromY = position.y;
-        if (!preferences.getBoolean("motion", true)) { position.x = next.x; position.y = next.y; updateWindow(); persistPosition(); return; }
+        if (!preferences.getBoolean("motion", true) || !ValueAnimator.areAnimatorsEnabled()) {
+            position.x = next.x; position.y = next.y; rememberAnchor(); updateWindow(); persistPosition(); activityChanged(); return;
+        }
         docking = ValueAnimator.ofFloat(0, 1); docking.setDuration(230); docking.setInterpolator(new android.view.animation.DecelerateInterpolator());
         docking.addUpdateListener(animation -> { float progress = (float) animation.getAnimatedValue(); position.x = fromX + Math.round((target.x - fromX) * progress); position.y = fromY + Math.round((target.y - fromY) * progress); updateWindow(); });
-        docking.addListener(new android.animation.AnimatorListenerAdapter() { @Override public void onAnimationEnd(android.animation.Animator animation) { persistPosition(); } }); docking.start();
+        docking.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) { docking = null; rememberAnchor(); persistPosition(); activityChanged(); }
+        }); docking.start();
     }
     private void setPose(String next) {
+        stopWandering();
         if (docking != null) docking.cancel();
         contacts.clearAttachment();
         pose = next;
         if ("left-edge".equals(next)) position.x = area.left;
         if ("right-edge".equals(next)) position.x = area.right - position.width;
         if ("bottom-edge".equals(next)) position.y = area.bottom - position.height;
-        persistPosition(); updateWindow(); render(); pet.action("perch".equals(next) ? "sit" : "stand");
+        rememberAnchor(); persistPosition(); updateWindow(); activityChanged(); pet.action("perch".equals(next) ? "sit" : "stand");
     }
     private void refreshVisibility() {
         shown = getSystemService(PowerManager.class).isInteractive() && !getSystemService(KeyguardManager.class).isKeyguardLocked();
         if (!shown) { closeChat(); if (menu != null) menu.dismiss(); DesktopSense.clear(); }
-        if (pet != null) { pet.setVisibility(shown ? View.VISIBLE : View.GONE); render(); }
+        if (pet != null) { pet.setVisibility(shown ? View.VISIBLE : View.GONE); activityChanged(); }
         if (shown) DesktopSenseService.refresh();
     }
     private void openMenu() {
         if (!shown || pet == null) return;
+        stopWandering();
         PhoneTaskService phone = PhoneTaskService.get();
-        String[] actions = { VoiceService.running() ? "结束语音" : "和小鱼说话", "打个招呼", "自由放置", "靠左边", "靠右边", "放在底部", "坐在这里", resting ? "醒一醒" : "歇一会儿", "打开一隅", "收起小鱼", phone != null && phone.active() ? "结束手机代办" : "手机代办" };
+        String[] actions = { VoiceService.running() ? "结束语音" : "和小鱼说话", "打个招呼", "自由放置", "靠左边", "靠右边", "放在底部", "坐在这里", resting ? "醒一醒" : "歇一会儿", "打开一隅", "收起小鱼", phone != null && phone.active() ? "结束手机代办" : "手机代办", preferences.getBoolean("wander", false) ? "关闭轻轻走动" : "允许轻轻走动" };
         menu = new AlertDialog.Builder(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Light_Dialog_Alert)).setTitle("小鱼 · 留在你喜欢的位置").setItems(actions, (dialog, which) -> {
             if (which == 0) toggleChat();
             else if (which == 1) {
@@ -175,12 +249,14 @@ public class PetService extends Service {
                 else { setPose("float"); pet.greet(); }
             }
             else if (which <= 6) setPose(new String[]{"", "", "float", "left-edge", "right-edge", "bottom-edge", "perch"}[which]);
-            else if (which == 7) { resting = !resting; if (resting) stopService(new Intent(this, VoiceService.class)); preferences.edit().putBoolean("resting", resting).apply(); render(); }
+            else if (which == 7) { resting = !resting; if (resting) stopService(new Intent(this, VoiceService.class)); preferences.edit().putBoolean("resting", resting).apply(); activityChanged(); }
             else if (which == 8) startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             else if (which == 9) stopSelf();
-            else if (phone != null && phone.active()) phone.stop("手机代办已停止。", true);
-            else startActivity(PhoneTaskActivity.intent(this, "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            else if (which == 10 && phone != null && phone.active()) phone.stop("手机代办已停止。", true);
+            else if (which == 10) startActivity(PhoneTaskActivity.intent(this, "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            else preferences.edit().putBoolean("wander", !preferences.getBoolean("wander", false)).apply();
         }).create();
+        menu.setOnDismissListener(dialog -> { menu = null; activityChanged(); });
         if (menu.getWindow() != null) menu.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         try { menu.show(); } catch (RuntimeException ignored) { menu = null; }
     }
@@ -194,8 +270,10 @@ public class PetService extends Service {
     @Override public void onConfigurationChanged(Configuration config) { super.onConfigurationChanged(config); closeChat(); if (menu != null) menu.dismiss(); if (pet != null) layout(); }
     @Override public void onDestroy() {
         if (current == this) current = null;
+        shown = false;
         DesktopSense.clear();
-        VoiceEvents.remove(voice); stopService(new Intent(this, VoiceService.class));
+        VoiceEvents.remove(voice); PhoneTaskStatus.remove(phoneStatus); stopService(new Intent(this, VoiceService.class));
+        stopWandering();
         if (observing) unregisterReceiver(screen);
         if (preferences != null) preferences.unregisterOnSharedPreferenceChangeListener(changed);
         if (docking != null) docking.cancel(); if (menu != null) menu.dismiss(); closeChat();

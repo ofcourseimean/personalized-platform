@@ -51,11 +51,15 @@ export interface SyncState {
   v: 1
   config: SyncConfig
   cursor: number
+  cursorOperationId?: string
+  more?: boolean
   operations: Operation[]
   pending: Envelope[]
   baseline: Records
   selected: Record<string, string>
+  application?: { records: Records; selected: Record<string, string> }
 }
+export type SyncProgress = { status: 'caught-up' | 'exchanging' | 'awaiting-application'; pages: number; cursor: number }
 export interface Exchange {
   space: string
   cursor: number

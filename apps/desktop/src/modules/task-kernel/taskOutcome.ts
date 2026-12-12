@@ -14,6 +14,7 @@ export class TaskBusinessFailure extends Error {}
 export class TaskAccessDenied extends TaskBusinessFailure {}
 export class TaskArgumentError extends TaskBusinessFailure {}
 export class TaskDuplicateRead extends TaskArgumentError {}
+export class TaskDeliveryReviewRequired extends Error {}
 
 export interface DeviceTaskReceipt {
   phase?: unknown

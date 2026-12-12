@@ -1,3 +1,4 @@
+import { clearCommittedDraft, flushChapter, writeDraft } from './chapterWrites'
 import type { JSONContent } from '@tiptap/react'
 import { create } from 'zustand'
 import type { LibraryData } from '../domain/models'
@@ -325,8 +326,8 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
   saveChapter: async (chapterId, content, plainText) => {
     const current = get().data
     const chapter = current.chapters[chapterId]
-    if (!chapter) return
-    set({ saveStatus: 'saving' })
+    if (!chapter || current.works.some(work=>work.id===chapter.workId && work.locked)) return false
+    const draft = get().recoveryDrafts[chapterId]
     const revision = chapter.revision + 1
     const now = new Date().toISOString()
     const shouldSnapshot = revision === 1 || revision % 10 === 0
@@ -334,27 +335,37 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       ? retainVersions([...chapter.versions, { id: id('version'), revision, content, plainText, wordCount: countChineseWords(plainText), reason: 'automatic' as const, pinned: false, createdAt: now }])
       : chapter.versions
     const data = { ...current, chapters: { ...current.chapters, [chapterId]: { ...chapter, content, plainText, wordCount: countChineseWords(plainText), revision, versions, updatedAt: now } } }
-    try {
-      await persist(data)
-      await libraryRepository.clearDraft(chapterId)
-      set({ data, saveStatus: 'saved' })
-      set((state) => { const recoveryDrafts = { ...state.recoveryDrafts }; delete recoveryDrafts[chapterId]; return { recoveryDrafts } })
-    } catch {
-      set({ saveStatus: 'error' })
+    // Publish the revision before the first await. All subsequent edits and
+    // other modules build on that revision. A save callback never restores a snapshot.
+    set({ data })
+    if (!await queueLibrarySave(data,set)) return false
+    if (draft && get().recoveryDrafts[chapterId] === draft && get().data.chapters[chapterId]?.revision === revision) {
+      try {
+        await clearCommittedDraft(chapterId,get)
+        set((state) => {
+          if (state.recoveryDrafts[chapterId] !== draft) return {}
+          const recoveryDrafts = { ...state.recoveryDrafts }
+          delete recoveryDrafts[chapterId]
+          return { recoveryDrafts }
+        })
+      } catch { /* Keep the draft if cleanup failed. The chapter was committed. */ }
     }
+    return true
   },
 
   createManualVersion: async (chapterId) => {
+    if (!await flushChapter(chapterId)) throw new Error('当前编辑尚未保存，无法固定版本。')
     const current = get().data
     const chapter = current.chapters[chapterId]
     if (!chapter) return
     const version = { id: id('version'), revision: chapter.revision, content: chapter.content, plainText: chapter.plainText, wordCount: chapter.wordCount, reason: 'manual' as const, label: `手动版本 ${chapter.versions.length + 1}`, pinned: true, createdAt: new Date().toISOString() }
     const data = { ...current, chapters: { ...current.chapters, [chapterId]: { ...chapter, versions: [...chapter.versions, version] } } }
-    await persist(data)
-    set({ data, saveStatus: 'saved' })
+    set({ data })
+    if (!await queueLibrarySave(data,set)) throw new Error('固定版本保存失败。')
   },
 
   restoreVersion: async (chapterId, versionId) => {
+    if (!await flushChapter(chapterId)) throw new Error('当前编辑尚未保存，无法恢复旧版本。')
     const current = get().data
     const chapter = current.chapters[chapterId]
     const source = chapter?.versions.find((version) => version.id === versionId)
@@ -469,10 +480,10 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
 
   saveRecoveryDraft: async (chapterId, content, plainText) => {
     const work = get().data.works.find((item) => item.id === get().data.chapters[chapterId]?.workId)
-    if (work?.encrypted) { await persist(get().data); return }
+    if (!work || work.encrypted) return
     const draft: RecoveryDraft = { chapterId, content, plainText, updatedAt: new Date().toISOString() }
     set((state) => ({ recoveryDrafts: { ...state.recoveryDrafts, [chapterId]: draft } }))
-    await libraryRepository.saveDraft(draft)
+    await writeDraft(() => libraryRepository.saveDraft(draft))
   },
 
   restoreRecoveryDraft: (chapterId) => {
@@ -484,7 +495,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
   },
 
   discardRecoveryDraft: async (chapterId) => {
-    await libraryRepository.clearDraft(chapterId)
+    await writeDraft(() => libraryRepository.clearDraft(chapterId))
     set((state) => { const recoveryDrafts = { ...state.recoveryDrafts }; delete recoveryDrafts[chapterId]; return { recoveryDrafts } })
   },
 }))

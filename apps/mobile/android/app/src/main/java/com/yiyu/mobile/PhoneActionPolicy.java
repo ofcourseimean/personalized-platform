@@ -39,7 +39,7 @@ final class PhoneActionPolicy {
     static Decision decide(String action, String label, String viewId, boolean editable, boolean checkable, String value, String goal) {
         if (privateField(label + " " + viewId)) return Decision.HANDOFF;
         if ("back".equals(action)) return Decision.CONFIRM;
-        if ("scroll_down".equals(action) || "scroll_up".equals(action)) return Decision.ALLOW;
+        if ("scroll_down".equals(action) || "scroll_up".equals(action) || "scroll_left".equals(action) || "scroll_right".equals(action)) return Decision.ALLOW;
         if ("fill".equals(action)) {
             if (!editable || value.isEmpty() || value.length() > 160 || !goal.contains(value) || !outbound(value, 160).equals(value)) return Decision.HANDOFF;
             return (label + " " + viewId).toLowerCase(Locale.ROOT).matches(".*(?:搜索|查找|search|query).*" ) ? Decision.ALLOW : Decision.CONFIRM;

@@ -66,6 +66,7 @@ final class LinkReceivedFiles {
             if (!row.optBoolean("saved")) publish(context, uri, offer);
             try { recordPublication(context, cfg, rows, row, offer); }
             catch (Exception unavailable) { Log.w("YiyuLink", "File saved; receipt will be recovered"); }
+            store(context, cfg, "pending").edit().remove(offer.id()).apply();
             schedule(context, 0);
             return openableUri(context, uri);
         }
@@ -84,7 +85,8 @@ final class LinkReceivedFiles {
     private static LinkFileOffer offer(JSONObject row) throws Exception { return LinkFileOffer.parse(row.getJSONObject("route"), row.getJSONObject("payload")); }
 
     private static void requireActive(Context context, JSONObject cfg, LinkFileOffer offer) throws IOException {
-        if (offer.expires() <= System.currentTimeMillis() || !LinkBackgroundClient.fileConfigActive(context, cfg, offer)) throw new IOException("transfer authorization ended");
+        if (offer.expires() <= System.currentTimeMillis() || LinkFileInbox.cancelled(context, cfg, offer.id(), offer.from())
+                || !LinkBackgroundClient.fileConfigActive(context, cfg, offer)) throw new IOException("transfer authorization ended");
     }
 
     private static Uri allocate(Context context, LinkFileOffer offer) throws IOException {

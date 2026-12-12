@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTask } from '../../../domain/models'
 import { createSeedLibrary } from '../../../domain/seed'
@@ -8,6 +8,8 @@ import { useLibraryStore } from '../../../state/useLibraryStore'
 import { createAgentTaskFromDraft } from '../agent/taskPlan'
 import { createCompanionToolRegistry } from '../agent/tools'
 import { AgentTaskRuntime } from './AgentTaskRuntime'
+import { openAgentTaskWorkspace } from './taskWorkspaceEvent'
+import { projectLibrary, mergeLibrary } from '../../device-sync/libraryProjection'
 
 const mocks = vi.hoisted(() => ({ emit: vi.fn(), save: vi.fn(), browser: vi.fn(), generate: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ emitTo: mocks.emit }))
@@ -166,4 +168,45 @@ it('runs an expanded read suffix without replaying its persisted write prefix', 
     { id: task.steps[0].id, status: 'completed' }, { toolName: 'todo.list', status: 'completed' }, { toolName: 'assignment.list', status: 'completed' },
   ] })
   expect(useLibraryStore.getState().data.planner.todos.filter(item => item.title === '保留这一次写入')).toHaveLength(1)
+})
+
+it('requires workspace review before using private web evidence and keeps the resulting todo on this device', async () => {
+  const text = '虚构站点结果，仅用于本机私密待办'
+  const task = createAgentTaskFromDraft({
+    title: '查网页并加待办', goal: '将核验过的结果留在本机待办',
+    steps: [
+      { title: '查看网页', action: 'browser.query', text: '查看已授权站点的测试状态' },
+      { title: '核对待办交接', action: 'result.deliver', source: '{{steps.0.browserResult}}', deliveryKind: 'todo' },
+    ],
+  })
+  installTasks([task])
+  mocks.browser.mockImplementation(async (_step, _signal, _guard, collect) => {
+    collect({ text, assertAuthority: () => {} })
+    return { verified: true, browserResult: 'local' }
+  })
+  render(<AgentTaskRuntime />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(readTasks()[0]).toMatchObject({ status: 'paused', currentStep: 1, steps: [
+    { status: 'completed', result: { browserResult: 'local' } }, { confirmationRequired: true },
+  ] })
+  expect(JSON.stringify(readTasks())).not.toContain(text)
+  expect(useLibraryStore.getState().data.planner.todos).toEqual([])
+  await act(async () => { await useLibraryStore.getState().confirmAgentTaskStep(task.id) })
+  expect(readTasks()[0].status).toBe('paused')
+  act(() => openAgentTaskWorkspace(task.id))
+  expect(screen.getByText(text)).toBeTruthy()
+  fireEvent.change(screen.getByRole('textbox', { name: '本机待办标题' }), { target: { value: '现场核验' } })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '保存到本机待办' }))
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  const { data } = useLibraryStore.getState()
+  expect(data.planner.todos).toMatchObject([{ title: '现场核验', note: text, taskPrivateNote: true }])
+  expect(readTasks()[0].status).toBe('completed')
+  expect(JSON.stringify(readTasks())).not.toContain(text)
+  expect(JSON.stringify(mocks.emit.mock.calls)).not.toContain(text)
+  expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain(text)
+  const projection = projectLibrary(data)
+  expect(JSON.stringify(projection)).not.toContain(text)
+  expect(mergeLibrary(data, projection).planner.todos).toEqual(data.planner.todos)
 })

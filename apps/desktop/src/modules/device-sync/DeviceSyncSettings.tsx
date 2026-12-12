@@ -11,7 +11,7 @@ import { DeviceSyncConnectionForm, type DeviceConnectionInput } from './DeviceSy
 
 interface Device { id: string; name: string; revoked: number }
 export function DeviceSyncSettings() {
-  const { state, busy, error, configError, lastSync } = useDeviceSync()
+  const { state, busy, error, configError, lastSync, syncStatus } = useDeviceSync()
   const [invitation, setInvitation] = useState('')
   const [recovery, setRecovery] = useState('')
   const [message, setMessage] = useState('')
@@ -38,11 +38,12 @@ export function DeviceSyncSettings() {
     return joined
   }
   const conflictKeys = state ? conflicts(state) : []
+  const progress = syncStatus === 'awaiting-application' ? '已收到修改，等待本机应用' : syncStatus === 'exchanging' || state?.more ? '还有修改待交换，将继续同步' : lastSync ? `最近同步 ${new Date(lastSync).toLocaleTimeString('zh-CN')}` : '等待首次同步'
   return <section className="settings-section device-sync">
     <div className="settings-title"><MonitorSmartphone /><div><h2>让一隅，随你同行</h2><p>连接自己的云端，让手机与电脑加密接续日常。</p></div><span className="sync-badge">多端预览</span></div>
     <div className="sync-intro"><span className="sync-intro-icon"><Cloud size={20} /></span><div><strong>{state ? state.config.name : '云端连接'}</strong><p>{state ? `当前服务：${state.config.url}` : '使用云服务器上的一隅服务，无需另留一台常开电脑。已有设备连接过？使用它的邀请即可。'}</p></div><span className={`sync-connection${state ? error ? ' is-error' : ' is-connected' : ''}`}><i aria-hidden="true" />{state ? error ? '连接待检查' : '已连接' : '尚未连接'}</span></div>
     {state ? <>
-      <div className="sync-status" role="status"><div><small>同步状态</small><strong>{busy ? '正在交换修改…' : error ? '暂不可用 · 本机仍可使用' : lastSync ? `最近同步 ${new Date(lastSync).toLocaleTimeString('zh-CN')}` : '等待首次同步'}</strong></div><div><small>待发送</small><strong>{state.pending.length}<span>项修改</span></strong></div><div><small>待核对</small><strong>{conflictKeys.length}<span>项分歧</span></strong></div></div>
+      <div className="sync-status" role="status"><div><small>同步状态</small><strong>{busy ? '正在交换修改…' : error ? '暂不可用 · 本机仍可使用' : progress}</strong></div><div><small>待发送</small><strong>{state.pending.length}<span>项修改</span></strong></div><div><small>待核对</small><strong>{conflictKeys.length}<span>项分歧</span></strong></div></div>
       <div className="sync-actions"><button className="primary-button" disabled={working || busy} onClick={() => void syncNow()}><RefreshCw size={14} className={busy ? 'sync-spinning' : undefined} />现在同步</button><button disabled={working} onClick={() => void action(async () => setInvitation(await createDeviceInvite()))}><Link2 size={14} />邀请另一台设备</button><button disabled={working} onClick={() => void action(loadDevices)}><MonitorSmartphone size={14} />设备列表</button><button type="button" onClick={openDeviceLinkDesk}>设备联动</button></div>
       {invitation && <div className="sync-secret"><strong>十分钟有效，仅能使用一次</strong><p>含同步密钥，请私下传给自己的设备，不要发到聊天、网盘公共链接或截图分享。</p><textarea readOnly value={invitation} aria-label="设备邀请" /><button onClick={() => setInvitation('')}>收起邀请</button></div>}
       {devices.length > 0 && <div className="sync-device-list"><h3>已配对设备</h3>{devices.map(device => <div className="sync-device" key={device.id}><MonitorSmartphone size={16} /><span>{device.name}{device.id === state.config.device ? ' · 此设备' : ''}{device.revoked ? ' · 已撤销' : ''}</span>{device.id !== state.config.device && !device.revoked && <button className="sync-danger" disabled={working} onClick={() => {

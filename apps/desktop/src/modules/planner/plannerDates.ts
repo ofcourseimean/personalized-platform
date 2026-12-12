@@ -11,8 +11,8 @@ export const isTodoCompletedOn = (todo: TodoItem, date: string) => {
 }
 
 export function recurringTodoOccursOn(todo: TodoItem, date: string, holidayDates: string[] = []) {
-  if (isTodoHoliday(holidayDates, date)) return false
   if (!todo.repeat || todo.repeat === 'none') return todo.dueDate === date
+  if (isTodoHoliday(holidayDates, date) || date < formatLocalDate(new Date(todo.createdAt))) return false
   if (todo.repeat === 'quota') return date >= formatLocalDate(new Date(todo.createdAt))
   const day = dayNumber(date)
   if (todo.repeat === 'daily') return true
@@ -64,7 +64,7 @@ export function quotaTodoProgress(todo: TodoItem, date = formatLocalDate()) {
 }
 
 export function termWeek(date: string, term: PlannerData['term']) {
-  const days = Math.floor((dateFromKey(date).getTime() - dateFromKey(term.startDate).getTime()) / 86_400_000)
+  const days = Math.floor((Date.parse(date) - Date.parse(term.startDate)) / 86_400_000)
   const week = Math.floor(days / 7) + 1
   return week >= 1 && week <= term.totalWeeks ? week : undefined
 }
@@ -74,6 +74,7 @@ export function courseIncludesWeek(course: Course, week: number) {
   if (!value || value.includes('全周')) return true
   if (value.includes('单周') && week % 2 === 0) return false
   if (value.includes('双周') && week % 2 === 1) return false
+  if (/^(单周|双周)$/.test(value)) return true
   const ranges = [...value.matchAll(/(\d+)\s*[-~至]\s*(\d+)/g)]
   if (ranges.some((match) => week >= Number(match[1]) && week <= Number(match[2]))) return true
   const withoutRanges = value.replace(/\d+\s*[-~至]\s*\d+/g, '')

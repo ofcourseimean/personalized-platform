@@ -5,9 +5,11 @@ import {
   readPairing,
   saveEnrollment,
   saveState,
+  stableJson,
   SyncClient,
   validateRecords,
   type Records,
+  type SyncProgress,
   type SyncState,
 } from '@yiyu/sync'
 import { mobileConfigHandoff } from './configHandoff'
@@ -18,6 +20,7 @@ let error = ''
 let configError = ''
 let busy = false
 let lastSync = ''
+let syncStatus: SyncProgress['status'] | undefined
 let editHolds = 0
 let applying = false
 let pendingWrites = 0
@@ -31,6 +34,7 @@ let snapshot = {
   busy,
   applying,
   lastSync,
+  syncStatus,
 }
 function emit() {
   snapshot = {
@@ -41,6 +45,7 @@ function emit() {
     busy,
     applying,
     lastSync,
+    syncStatus,
   }
   for (const listener of listeners) listener()
 }
@@ -84,7 +89,7 @@ function install(state: SyncState) {
       if (
         editHolds ||
         pendingWrites ||
-        JSON.stringify(records) !== JSON.stringify(client?.state.baseline)
+        stableJson(records) !== stableJson(client?.state.baseline)
       )
         return false
       validateRecords(next)
@@ -139,7 +144,7 @@ export async function changeRecords(change: (current: Records) => Records) {
       await local('readwrite', next)
       records = next
       emit()
-      if (client) await client.capture(next)
+      if (client) await client.capture(() => records)
       emit()
     } finally {
       pendingWrites--
@@ -192,10 +197,11 @@ export async function sync() {
   emit()
   try {
     await writes
-    await client.sync()
-    lastSync = new Date().toISOString()
+    const progress = await client.sync()
+    syncStatus = progress.status
+    if (progress.status === 'caught-up') lastSync = new Date().toISOString()
     try { await mobileConfigHandoff(client.state.config)?.tick(); configError = '' }
-    catch { configError = '资料已同步；配置交接暂未完成，请检查交接状态，并确认中枢已更新。' }
+    catch { configError = '配置交接暂未完成，请检查交接状态，并确认中枢已更新。' }
   } catch (cause) {
     error = cause instanceof Error ? cause.message : '连接暂不可用；本机资料保留。'
   } finally {

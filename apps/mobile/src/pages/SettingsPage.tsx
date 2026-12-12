@@ -15,7 +15,7 @@ export function SettingsPage({
   snapshot: ReturnType<typeof getSnapshot>
   action: Action
 }) {
-  const { state, lastSync } = snapshot
+  const { state, lastSync, syncStatus } = snapshot
   const [invitation, setInvitation] = useState(''),
     [apiKey, setApiKey] = useState(''),
     [message, setMessage] = useState('')
@@ -40,7 +40,7 @@ export function SettingsPage({
             <ConfigHandoffPanel client={mobileConfigHandoff(state.config)}/>
             {snapshot.configError && <p className="footnote" role="status">{snapshot.configError}</p>}
             <p className="footnote">
-              {lastSync ? `最近同步 ${new Date(lastSync).toLocaleTimeString()}` : '等待同步'} ·{' '}
+              {syncStatus === 'awaiting-application' ? '已收到修改，等待本机应用' : syncStatus === 'exchanging' || state.more ? '还有修改待交换' : lastSync ? `最近同步 ${new Date(lastSync).toLocaleTimeString()}` : '等待同步'} ·{' '}
               {state.pending.length} 项待发送
             </p>
             {conflicts(state)

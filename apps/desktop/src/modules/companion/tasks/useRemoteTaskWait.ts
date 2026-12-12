@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react'
+import { FILE_TTL } from '@yiyu/sync'
 import type { AgentTask } from '../../../domain/models'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { getActiveDeviceLink } from '../../device-link/runtime'
 import { projectVerifiedDeviceReceipt, TaskStepBlocked, verifyTaskToolOutcome } from '../../task-kernel/taskOutcome'
+import { deliveryReceipt } from './resultDelivery'
 
 export function useRemoteTaskWait(tasks: AgentTask[]) {
   const cancelled = useRef(new Set<string>())
@@ -12,7 +14,7 @@ export function useRemoteTaskWait(tasks: AgentTask[]) {
       const step = task.steps[task.currentStep]
       if ((task.status === 'paused' || task.status === 'cancelled') && step?.remoteTaskId && step.blocked === 'waiting') {
         if (task.status === 'cancelled' && cancelled.current.has(step.remoteTaskId)) return []
-        return [{ id: task.id, remoteTaskId: step.remoteTaskId, cancelled: task.status === 'cancelled' }]
+        return [{ task, remoteTaskId: step.remoteTaskId, cancelled: task.status === 'cancelled', delivery: step.delivery }]
       }
       return []
     })
@@ -25,7 +27,34 @@ export function useRemoteTaskWait(tasks: AgentTask[]) {
       if (client?.getSnapshot().ready) {
         for (const request of remoteTasks) {
           if (disposed) return
-          const { id, remoteTaskId } = request
+          const { task: pendingTask, remoteTaskId, delivery } = request
+          const id = pendingTask.id
+          if (delivery) {
+            if (client.getSnapshot().me !== delivery.sender) continue
+            const row = await client.row(remoteTaskId).catch(() => undefined)
+            if (disposed) return
+            const settle = useLibraryStore.getState().settleAgentTaskWait
+            if (!row) {
+              if (Date.now() > delivery.expires - FILE_TTL + 30_000) void settle(id, remoteTaskId, { error: '无法核对原文件传输记录。', uncertain: true })
+              continue
+            }
+            const matched = row.payload.type === 'file' && row.route.id === delivery.transferId && row.route.from === delivery.sender && row.route.to === delivery.recipient
+            if (!matched) {
+              void settle(id, remoteTaskId, { error: '原文件传输身份无法核对。', uncertain: true })
+              continue
+            }
+            if (request.cancelled) {
+              if (row.transfer === 'verified' || cancelled.current.has(remoteTaskId)) continue
+              try {
+                await client.files.cancel(remoteTaskId)
+                cancelled.current.add(remoteTaskId)
+              } catch { /* The next connected pass can send the cancellation. */ }
+              continue
+            }
+            const receipt = deliveryReceipt(pendingTask, { id: row.route.id, from: row.route.from, to: row.route.to, transfer: row.transfer, expires: row.route.expires, file: true })
+            if (receipt) void settle(id, remoteTaskId, receipt)
+            continue
+          }
           if (request.cancelled) {
             if (cancelled.current.has(remoteTaskId)) continue
             try {

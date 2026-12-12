@@ -1,35 +1,46 @@
 import { open, seal } from './crypto'
+import { addToHistory, historyOf, sortedHeads } from './history'
 import { type Operation, type Records, type SyncState, stableJson, validateOperation } from './types'
 
 export function heads(state: SyncState, key: string): Operation[] {
-  const operations = state.operations.filter(item => item.key === key)
-  const parents = new Set(operations.flatMap(item => item.parents))
-  return operations.filter(item => !parents.has(item.id)).sort((a, b) => a.id.localeCompare(b.id))
+  return sortedHeads(historyOf(state).headsByKey.get(key))
 }
 export function conflicts(state: SyncState): string[] {
-  return [...new Set(state.operations.map(item => item.key))].filter(key => heads(state, key).length > 1)
+  return [...historyOf(state).headsByKey].filter(([, versions]) => versions.size > 1).map(([key]) => key)
 }
 export function materialize(state: SyncState): Records {
   const records: Records = {}
-  for (const key of new Set(state.operations.map(item => item.key))) {
-    const choices = heads(state, key)
-    const choice = choices.find(item => item.id === state.selected[key]) ?? choices[0]
+  for (const [key, versions] of historyOf(state).headsByKey) {
+    const choice = versions.get(state.selected[key]) ?? sortedHeads(versions)[0]
     if (choice?.value) records[key] = choice.value
   }
   return records
 }
+export function planApplication(state: SyncState) {
+  const records: Records = {}, selected = { ...state.selected }
+  for (const [key, versions] of historyOf(state).headsByKey) {
+    if (versions.size === 1) {
+      const only = versions.values().next().value!
+      selected[key] = only.id
+      if (only.value) records[key] = only.value
+    } else if (state.baseline[key]) {
+      records[key] = state.baseline[key]
+    }
+  }
+  return { records, selected }
+}
 function insert(state: SyncState, operation: Operation) {
   validateOperation(operation)
-  const existing = state.operations.find(item => item.id === operation.id)
+  const history = historyOf(state)
+  const existing = history.byId.get(operation.id)
   if (existing) {
     if (stableJson(existing) !== stableJson(operation)) throw new Error('同步操作标识冲突；已停止同步。')
     return
   }
   for (const parent of operation.parents) {
-    const found = state.operations.find(item => item.id === parent)
-    if (!found || found.key !== operation.key) throw new Error('同步历史不完整；已停止，未跳过记录。')
+    if (history.byId.get(parent)?.key !== operation.key) throw new Error('同步历史不完整；已停止，未跳过记录。')
   }
-  state.operations.push(operation)
+  addToHistory(history, operation)
 }
 async function append(state: SyncState, key: string, value: Operation['value'], parents: string[]) {
   const operation: Operation = { v: 1, id: crypto.randomUUID(), device: state.config.device, key, value, parents, at: new Date().toISOString() }
@@ -39,14 +50,17 @@ async function append(state: SyncState, key: string, value: Operation['value'], 
   state.pending.push(envelope)
 }
 /** Capture only committed local changes. The caller persists this state before sending. */
-export async function capture(state: SyncState, records: Records): Promise<void> {
+export async function capture(state: SyncState, records: Records): Promise<boolean> {
+  let changed = false
   for (const key of new Set([...Object.keys(state.baseline), ...Object.keys(records)])) {
-    if (stableJson(records[key]) === stableJson(state.baseline[key])) continue
+    if (records[key] === state.baseline[key] || stableJson(records[key]) === stableJson(state.baseline[key])) continue
+    changed = true
     // Parent is the version actually displayed/edited, not a newer remote head.
-    const parent = state.operations.find(item => item.id === state.selected[key] && item.key === key)
-    await append(state, key, records[key] ?? null, parent ? [parent.id] : [])
+    const parent = historyOf(state).byId.get(state.selected[key])
+    await append(state, key, records[key] ?? null, parent?.key === key ? [parent.id] : [])
   }
-  state.baseline = structuredClone(records)
+  if (changed) state.baseline = structuredClone(records)
+  return changed
 }
 export async function receive(state: SyncState, envelope: Parameters<typeof open>[0]): Promise<void> {
   insert(state, await open(envelope, state.config.key, state.config.space))

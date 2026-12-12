@@ -19,6 +19,7 @@ final class PetView extends FrameLayout {
     private final WebView web;
     private final Runnable click, menu;
     private final Drag drag;
+    private final java.util.function.Consumer<Boolean> touch;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final int slop;
     private float startX, startY;
@@ -27,8 +28,8 @@ final class PetView extends FrameLayout {
     private JSONObject state;
     private boolean nearContact;
     private final Runnable longPress = () -> { longPressed = true; performLongClick(); };
-    PetView(Context context, Runnable click, Runnable menu, Drag drag) {
-        super(context); this.click = click; this.menu = menu; this.drag = drag;
+    PetView(Context context, Runnable click, Runnable menu, Drag drag, java.util.function.Consumer<Boolean> touch) {
+        super(context); this.click = click; this.menu = menu; this.drag = drag; this.touch = touch;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         setContentDescription("小鱼，轻点开始或结束语音，拖动放置，长按打开伙伴菜单");
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES); setClickable(true); setLongClickable(true);
@@ -49,9 +50,19 @@ final class PetView extends FrameLayout {
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         web.loadUrl("https://appassets.androidplatform.net/assets/web/pet.html");
     }
-    void render(String style, String pose, boolean motion, boolean resting, boolean visible) {
+    void render(String style, String pose, boolean motion, boolean resting, boolean visible, String taskPhase) {
+        String phase = VoiceEvents.phase;
+        String status = switch (phase) {
+            case "listening" -> "正在听";
+            case "thinking" -> "处理中";
+            case "speaking" -> "正在回复";
+            case "error" -> "语音异常";
+            default -> "working".equals(taskPhase) ? "代办中" : "waiting".equals(taskPhase) ? "待你操作" : "";
+        };
+        setContentDescription("小鱼" + (status.isEmpty() ? "" : "，" + status) + "，轻点开始或结束语音，拖动放置，长按打开伙伴菜单");
         state = new JSONObject();
-        try { state.put("style", style).put("pose", pose).put("motion", motion).put("resting", resting).put("visible", visible).put("phase", VoiceEvents.phase); } catch (org.json.JSONException ignored) { }
+        try { state.put("style", style).put("pose", pose).put("motion", motion).put("resting", resting)
+            .put("visible", visible).put("phase", phase).put("status", status); } catch (org.json.JSONException ignored) { }
         if (visible) web.onResume();
         publish();
         if (!visible) web.onPause();
@@ -80,6 +91,7 @@ final class PetView extends FrameLayout {
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            touch.accept(true);
             startX = event.getRawX(); startY = event.getRawY(); dragging = false; longPressed = false;
             handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout()); return true;
         }
@@ -91,6 +103,7 @@ final class PetView extends FrameLayout {
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             handler.removeCallbacks(longPress);
+            touch.accept(false);
             if (dragging && !longPressed) drag.move(dx, dy, true, action == MotionEvent.ACTION_CANCEL);
             else if (!longPressed && action == MotionEvent.ACTION_UP) performClick();
             return true;

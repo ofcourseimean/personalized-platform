@@ -204,6 +204,9 @@ function makeExecutor(bridge?: MobileNative): DeviceExecutor {
     retainNativeFileOffer: bridge?.linkRetainFileOffer
       ? envelope => { bridge.linkRetainFileOffer!(JSON.stringify(envelope)) }
       : undefined,
+    cancelNativeFile: bridge?.linkCancelFile
+      ? row => { bridge.linkCancelFile!(JSON.stringify(row.route)) }
+      : undefined,
     save: bridge?.linkStage && (bridge?.linkAutoSave || bridge?.linkSave || bridge?.linkCommitReceivedFile)
       ? async (name, blob, row) => {
           const id = crypto.randomUUID()

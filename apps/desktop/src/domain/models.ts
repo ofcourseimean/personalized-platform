@@ -233,7 +233,7 @@ export interface CompanionCharacterPackage {
 export type AgentTaskStatus = 'queued' | 'preparing' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 export type AgentTaskStepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
 export type AgentTaskFailurePolicy = 'retry' | 'replan' | 'ask' | 'stop'
-export type AgentTaskAction = 'browser.query' | 'app.open' | 'speech.say' | 'wait' | 'wait_until' | 'screen.record_start' | 'screen.record_stop' | 'tool.call'
+export type AgentTaskAction = 'browser.query' | 'result.deliver' | 'app.open' | 'speech.say' | 'wait' | 'wait_until' | 'screen.record_start' | 'screen.record_stop' | 'tool.call'
 export interface AgentTaskCondition {
   toolName: string
   arguments: Record<string, unknown>
@@ -261,6 +261,7 @@ export interface AgentTaskStep {
   confirmed?: boolean
   confirmationRequired?: boolean
   replanned?: boolean
+  retryCount?: number
   startedAt?: string
   completedAt?: string
   error?: string
@@ -270,6 +271,8 @@ export interface AgentTaskStep {
   waitUntil?: number
   condition?: AgentTaskCondition
   conditionCheck?: { deadline: number; attempts: number }
+  deliveryKind?: 'todo' | 'device'
+  delivery?: { transferId: string; sender: string; recipient: string; expires: number }
 }
 export interface AgentTaskArtifact {
   id: string
@@ -422,6 +425,7 @@ export interface TodoItem {
   id: string
   title: string
   note: string
+  taskPrivateNote?: true
   dueDate?: string
   priority: 'low' | 'medium' | 'high'
   repeat?: 'none' | 'daily' | 'weekly' | 'weekdays' | 'quota'

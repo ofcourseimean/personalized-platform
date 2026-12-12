@@ -1,3 +1,5 @@
+import { localTerm } from '../planning/localTerm'
+import { courseOccursOn, termWeek } from '../../../desktop/src/modules/planner/plannerDates'
 import { useState } from 'react'
 import type { Records } from '@yiyu/sync'
 import type { Assignment } from '../../../desktop/src/domain/assignments/types'
@@ -24,7 +26,7 @@ export function HomePage({
   const clock = useLocalClock()
   const [editing, setEditing] = useState<'diary' | 'todos'>()
   const date = today(),
-    todos = rows<TodoItem>(records, 'todos').filter((todo) => todoVisible(todo, date))
+    todos = rows<TodoItem>(records, 'todos').filter((todo) => todoVisible(todo, date) && (!todo.dueDate || (todo.repeat && todo.repeat !== 'none') || todo.dueDate <= date))
   const assignments = assignmentOverview(rows<Assignment>(records, 'assignments'))
   const appointments = rows<CalendarEvent>(records, 'calendar')
     .filter((item) => item.date === date)
@@ -32,7 +34,8 @@ export function HomePage({
   const now = clock.toTimeString().slice(0, 5)
   const next = appointments.find((item) => !item.time || item.time >= now)
   const pending = [...assignments.weekly, ...assignments.once]
-  const courses = rows<Course>(records, 'courses').filter(course => course.day === (clock.getDay() || 7)).sort((a, b) => a.period - b.period)
+  const term = localTerm()
+  const courses = rows<Course>(records, 'courses').filter(course => term ? courseOccursOn(course,date,term) : course.day === (clock.getDay() || 7)).sort((a, b) => a.period - b.period)
   const diary = records['diary/' + date]?.deletedAt ? undefined : records['diary/' + date]
   const unfinished = todos.filter(todo => !isTodoCompletedOn(todo, date))
   return (
@@ -53,7 +56,7 @@ export function HomePage({
         <span className="muted">{next?.note || '查看完整课表与日历，不猜测尚未同步的教学周'}</span>
         <ArrowUpRight size={20} />
       </button>
-      {!!courses.length && <div className="canvas-courses" aria-label="今天的课程"><header><span>今日课节</span><button className="text-button" onClick={() => go('courses')}>整周 ↗</button></header><div>{courses.map(course => <button key={course.id} onClick={() => go('courses', 'courses/' + course.id)}><small>0{course.period}</small><strong>{course.title}</strong><span>{course.location || '教室待定'}</span></button>)}</div><p className="footnote">按星期呈现；教学周请在课表内核对。</p></div>}
+      {!!courses.length && <div className="canvas-courses" aria-label="今天的课程"><header><span>今日课节</span><button className="text-button" onClick={() => go('courses')}>整周 ↗</button></header><div>{courses.map(course => <button key={course.id} onClick={() => go('courses', 'courses/' + course.id)}><small>0{course.period}</small><strong>{course.title}</strong><span>{course.location || '教室待定'}</span></button>)}</div><p className="footnote">{term ? '本机学期 · 第 ' + termWeek(date,term) + ' 周' : '按星期呈现，可在课表中设置本机学期。'}</p></div>}
       {!!pending.length && <><header className="section-heading">
         <h2>{pending.length ? '还有 ' + pending.length + ' 份作业待交' : '本周的作业'}</h2>
         <button className="text-button" onClick={() => go('assignments')}>

@@ -8,7 +8,8 @@ import { AgentPermissionEngine } from '../agent/permission'
 import { buildAgentAccess } from '../agent/context'
 import { TaskActionConfirmationRequired, TaskActionRegistry, taskReadIsRetryable } from '../agent/taskActionRegistry'
 import { uncertainTaskStep } from '../../../domain/agentTaskState'
-import { TaskBusinessFailure, TaskStepBlocked } from '../../task-kernel/taskOutcome'
+import { TaskBusinessFailure, TaskDeliveryReviewRequired, TaskStepBlocked } from '../../task-kernel/taskOutcome'
+import { browserResultIndex } from '../../task-kernel/taskDelivery'
 import { TaskRun, taskAbortError } from './taskRun'
 import { createCompanionToolRegistry } from '../agent/tools'
 import { createLiveCompanionApplicationServices } from '../liveApplicationServices'
@@ -18,6 +19,8 @@ import { runBrowserStep } from './browserStep'
 import { runConditionWait } from './conditionWait'
 import { tryReplanningTask } from './replanTask'
 import { taskArtifactFromResult } from '../../task-kernel/taskArtifacts'
+import { keepTaskResult } from './taskResultMemory'
+import { runResultDelivery } from './resultDelivery'
 
 const isTauri = () => '__TAURI_INTERNALS__' in window
 
@@ -84,7 +87,11 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       return
     }
     if (step.action === 'wait_until') return runConditionWait(run, step, index, createTaskActions())
-    if (step.action === 'browser.query') return runBrowserStep(step, signal, () => { run.current() })
+    if (step.action === 'browser.query') {
+      const handoff = run.current().steps.some(item => item.action === 'result.deliver' && browserResultIndex(item.source) === index)
+      return runBrowserStep(step, signal, () => { run.current() }, handoff ? result => keepTaskResult(task.id, step.id, result) : undefined)
+    }
+    if (step.action === 'result.deliver') return runResultDelivery(run, index)
     if (step.action === 'tool.call') {
       return createTaskActions().execute(step, run.current(), index, { signal, beforeDispatch: markDispatch })
     }
@@ -168,12 +175,21 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
         }
         if (step.failurePolicy !== 'retry' || !taskReadIsRetryable(definition)
           || error instanceof TaskActionConfirmationRequired || error instanceof TaskBusinessFailure || error instanceof TaskStepBlocked) throw error
+        const retries = step.retryCount ?? 0
+        if (retries >= 2) throw error
+        const waitUntil = Date.now() + (retries === 0 ? 700 : 2000)
         run.current()
-        await waitFor(700, signal)
-        run.current()
-        result = await runStep(step, index)
+        if (!recording) {
+          await run.step(index, { status: 'pending', retryCount: retries + 1, waitUntil }, { status: 'queued', runId: undefined })
+          throw abortError()
+        }
+        await run.step(index, { retryCount: retries + 1 })
+        await waitFor(Math.max(0, waitUntil - Date.now()), signal)
+        index--
+        continue
       }
       const current = run.current()
+      if (current.steps[index].status === 'completed') continue
       const artifact = taskArtifactFromResult(step, result)
       const artifacts = artifact ? [...current.artifacts, artifact] : current.artifacts
       await run.step(index, {
@@ -195,21 +211,21 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
     const index = latest.currentStep
     const step = latest.steps[index]
     const message = error instanceof Error ? error.message : '任务执行失败'
-    if (error instanceof TaskActionConfirmationRequired) {
+    if (error instanceof TaskActionConfirmationRequired || error instanceof TaskDeliveryReviewRequired && !step?.delivery) {
       await run.step(index, {
         status: 'pending', startedAt: undefined, confirmed: undefined, confirmationRequired: true,
         dispatchPending: undefined, error: message,
       }, { status: 'paused', runId: undefined, error: `等待确认：${message}` })
       return
     }
-    const blocked = error instanceof TaskStepBlocked ? error.phase
+    const blocked = step?.delivery ? 'waiting' : error instanceof TaskStepBlocked ? error.phase
       : step?.dispatchPending && !(error instanceof TaskBusinessFailure) ? 'uncertain' : undefined
     if (blocked || step?.failurePolicy === 'ask' || step?.failurePolicy === 'replan') {
       const reason = blocked && !(error instanceof TaskStepBlocked) ? uncertainTaskStep : message
       await run.step(index, {
         status: 'pending', startedAt: undefined, confirmed: undefined, confirmationRequired: undefined,
         dispatchPending: undefined, blocked, error: reason,
-        remoteTaskId: error instanceof TaskStepBlocked ? error.remoteTaskId : undefined,
+        remoteTaskId: step?.delivery?.transferId ?? (error instanceof TaskStepBlocked ? error.remoteTaskId : undefined),
       }, { status: 'paused', runId: undefined, error: reason })
     } else {
       await run.step(index, {

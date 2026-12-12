@@ -21,6 +21,11 @@ export class BrowserReadBudget {
   private site?: string
   private readonly tabs = new Map<string, Set<number>>()
   private reads = 0
+  nextSite(origin: string) {
+    if (this.uncertain) throw new Error('上一步可能已执行，当前只能核验。')
+    this.site = browserOrigin(origin)
+    this.tabs.clear()
+  }
   allows(tool: AgentToolDefinition) {
     if (this.uncertain && !verificationTools.has(tool.name)) return false
     if (!this.isolated || tool.name === 'app.capabilities' || tool.name === 'browser.status') return true

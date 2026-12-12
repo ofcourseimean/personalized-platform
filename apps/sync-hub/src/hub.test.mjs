@@ -126,9 +126,26 @@ test('online backup includes WAL, restores exact identities, and never overwrite
     assert.throws(() => restoreHub(file, directory))
     const target = join(directory, 'restored')
     assert.deepEqual(restoreHub(file, target), inspectHub(file))
+    assert.deepEqual(restoreHub(join(directory, 'hub.sqlite'), join(directory, 'restored-live')), { devices: 1, operations: 1 })
     restored = new HubStore(join(target, 'hub.sqlite'))
     assert.equal(restored.space, store.space)
     assert.equal(restored.authenticate(owner.token).id, owner.device)
     assert.deepEqual(restored.exchange(restored.authenticate(owner.token), 0, []).entries[0].envelope, envelope)
   } finally { restored?.close(); store.close(); rmSync(directory, { recursive: true }) }
+})
+
+test('refuses a recovery snapshot with a gap in operation sequence', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'yiyu-hub-gap-'))
+  const source = join(directory, 'hub.sqlite')
+  const store = new HubStore(source)
+  try {
+    const owner = store.enroll(store.initialize(), 'test owner')
+    const device = store.authenticate(owner.token)
+    const envelope = () => ({ id: randomUUID(), device: owner.device, iv: 'AAAAAAAAAAAAAAAA', body: 'A'.repeat(24) })
+    store.exchange(device, 0, [envelope(), envelope(), envelope()])
+    store.db.prepare('DELETE FROM operations WHERE seq=2').run()
+    assert.throws(() => inspectHub(source), /历史不连续/)
+    await assert.rejects(backupHub(directory, join(directory, 'invalid.sqlite')), /历史不连续/)
+    assert.throws(() => restoreHub(source, join(directory, 'broken')), /历史不连续/)
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }) }
 })

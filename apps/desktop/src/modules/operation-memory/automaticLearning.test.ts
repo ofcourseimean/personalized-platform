@@ -83,3 +83,20 @@ it('does not train on partial remote receipts, pending actions or unverified pag
   expect(deriveOperation('查看待办', trace(['todo.list'], [{ phase: 'failed' }]), definitions)).toBeUndefined()
   expect(deriveOperation('检查邮箱', trace(['browser.tabs', 'browser.act']), definitions)).toBeUndefined()
 })
+
+it('backs off automatic advice after two failed runs of that revision without counting unrelated calls',()=>{
+  let current=learned({pattern:'web.read_page',source:'automatic',runs:[]})
+  const services={getOperation:()=>current,recordMethodFailure(id:string,revision:number,toolCount:number){
+    current={...current,runs:[...current.runs,{id,revision,toolCount,status:'error',reason:'execution_failed',at:''}]}
+  }}
+  const advise=()=>automaticMethodHint('查资料',[{id:current.id}],services)
+  const first=advise()!
+  first.recordFailure('todo.list',1)
+  first.recordFailure('web.read_page',2)
+  first.recordFailure('web.read_page',3)
+  expect(current.runs).toHaveLength(1)
+  advise()!.recordFailure('web.read_page',1)
+  expect(advise()).toBeUndefined()
+  current={...current,revision:current.revision+1}
+  expect(advise()).toBeDefined()
+})

@@ -40,6 +40,7 @@ async function setup(overrides?: {
   onBTask?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['autoExecuteTask']>
   onBReply?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['replyNotification']>
   onASave?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['saveReceivedFile']>
+  onBSave?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['saveReceivedFile']>
   bCrypto?: LinkCryptoProvider
 }) {
   const store = new HubStore(':memory:')
@@ -82,6 +83,7 @@ async function setup(overrides?: {
     crypto: overrides?.bCrypto,
     autoExecuteTask: overrides?.onBTask,
     replyNotification: overrides?.onBReply,
+    saveReceivedFile: overrides?.onBSave,
   }
   const cOpts = {
     config: { ...other, url, key, name: '另一台电脑' } satisfies SyncConfig,
@@ -280,6 +282,45 @@ describe('paired device links (DEC123)', () => {
       expect((await reordered.row(id))?.transfer).toBe('verified')
       expect(await (await reordered.files.file(id))?.text()).toBe('ordered after status')
     })
+  })
+
+  it('preserves a completed disk write when cancellation arrives during publication', async () => {
+    let started!: () => void
+    let release!: () => void
+    const writing = new Promise<void>(resolve => { started = resolve })
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const { A, B, mobile } = await setup({
+      onBSave: async () => { started(); await hold; return 'content://media/external/downloads/7' },
+    })
+    const id = await A.offer(mobile.device, new File(['bytes'], '报告.pdf'))
+    await A.files.transfer(id); await A.tick(); await B.tick()
+    const transfer = B.files.transfer(id)
+    await writing
+    const cancel = B.files.cancel(id)
+    release()
+    await Promise.all([transfer, cancel])
+    expect(await B.row(id)).toMatchObject({ transfer: 'verified', savedPath: 'content://media/external/downloads/7' })
+    await B.tick(); await A.tick()
+    expect((await A.row(id))?.transfer).toBe('verified')
+  })
+
+  it('durably retracts an offline offer and clears expired transient files', async () => {
+    const { A, mobile, aOffline } = await setup()
+    aOffline(true)
+    const id = await A.offer(mobile.device, new File(['private'], '待发.txt'))
+    await A.files.cancel(id)
+    expect((await A.row(id))?.transfer).toBe('cancelled')
+    expect(await A.vault.get(`outbox/${id}`)).toBeUndefined()
+    expect(await A.vault.get(`source/${id}`)).toBeUndefined()
+    const expired = await A.offer(mobile.device, new File(['stale'], '过期.txt'))
+    await A.update(expired, row => ({ ...row, route: { ...row.route, expires: Date.now() - 1000 } }))
+    await A.vault.set(`part/${expired}/0`, { body: 'ciphertext', iv: 'unused' })
+    A.stop()
+    const restart = new DeviceLinkClient(A.options, A.vault)
+    cleanups.push(async () => restart.stop())
+    await restart.tick()
+    expect(await restart.vault.get(`source/${expired}`)).toBeUndefined()
+    expect(await restart.vault.get(`part/${expired}/0`)).toBeUndefined()
   })
 
   it('prevents duplicate execution of cancelled tasks', async () => {

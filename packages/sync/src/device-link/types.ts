@@ -57,6 +57,7 @@ export type DeviceLinkRow = {
   replyTo?: string
   replyStatus?: DeviceLinkReplyStatus
   transfer?: 'offered' | 'uploading' | 'uploaded' | 'downloading' | 'paused' | 'verified' | 'cancelled' | 'rejected'
+  fileNoticePending?: 'uploaded' | 'verified' | 'cancelled' | 'rejected'
   progress?: number
   savedPath?: string
   owner?: string
@@ -78,6 +79,7 @@ export type DeviceLinkOptions = {
   /** A local native store owns landed files and sends their durable receipts. */
   readNativeFileReceipts?: () => readonly NativeFileReceipt[]
   retainNativeFileOffer?: (envelope: LinkEnvelope) => void
+  cancelNativeFile?: (row: DeviceLinkRow) => void
   autoExecuteTask?: AutoExecuteTask
   cancelNativeTask?: (id: string, from: string) => void
   replyNotification?: (request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string) => Promise<{ ok: boolean; note: string }>

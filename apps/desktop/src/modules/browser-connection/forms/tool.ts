@@ -21,6 +21,7 @@ export function formReply(result: unknown) {
 
 export function createFormTool(goal: string): AgentTool {
   let used = false
+  let previews = 0
   return {
     definition: {
       name:'browser.review_form', scope:'web', capability:'external', risk:'medium',
@@ -29,8 +30,7 @@ export function createFormTool(goal: string): AgentTool {
         properties:{origin:{type:'string'},tabId:{type:'number'},observationId:{type:'string',minLength:1}}},
     },
     async execute({origin,tabId,observationId}, services, {signal}) {
-      if (used || !services.browserFormTarget || typeof origin!=='string'||typeof tabId!=='number'||typeof observationId!=='string') return {status:'unavailable'}
-      used = true
+      if (used || previews >= 2 || !services.browserFormTarget || typeof origin!=='string'||typeof tabId!=='number'||typeof observationId!=='string') return {status:'unavailable'}
       const ref = {origin,tabId,observationId}
       const check = services.browserFormTarget
       const controller = new AbortController()
@@ -44,9 +44,11 @@ export function createFormTool(goal: string): AgentTool {
         const {epoch:expectedEpoch} = await configureManagedBrowser()
         check(ref)
         if (controller.signal.aborted) return {status:'cancelled'}
+        previews++
         const preview = await browserNative<FormPreview>('managed_browser_form',{expectedEpoch,request:{kind:'preview',...ref}})
         check(ref)
         if (preview.origin!==origin || new URL(preview.destination).origin!==origin || controller.signal.aborted) return {status:'unavailable'}
+        used = true
         const approved = await requestReview(preview,goal,controller.signal)
         if (!approved || controller.signal.aborted) return {status:'cancelled'}
         check(ref)
@@ -56,7 +58,10 @@ export function createFormTool(goal: string): AgentTool {
         return {status:['verified','submitted'].includes(receipt.status) ? receipt.status : 'uncertain'}
       } catch (error) {
         const code = (error as {browserCode?:string} | null)?.browserCode
-        if (code==='BROWSER_STALE') return {status:'changed'}
+        const recoverable = !used && !committing && previews < 2 && !controller.signal.aborted
+        if (code==='BROWSER_STALE') return {status:'changed', ...(recoverable?{recoverable:true}:{})}
+        if (code==='BROWSER_FORM_UNAVAILABLE') return {status:'unavailable',...(recoverable?{recoverable:true}:{})}
+        if (code==='BROWSER_ACTION_BLOCKED') return {status:'unavailable'}
         if (code==='BROWSER_ARGUMENT' && committing) return {status:'invalid'}
         return {status:committing ? 'uncertain' : 'unavailable'}
       } finally {

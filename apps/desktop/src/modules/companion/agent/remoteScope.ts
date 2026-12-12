@@ -46,11 +46,15 @@ type RemoteReceipt = {
   phase: 'completed' | 'failed' | 'waiting' | 'uncertain' | 'submitted' | 'cancelled'
   answer: string
 }
-export function remoteReceipt(result: { text: string; session: AgentSession; execution: { phase: string } }): RemoteReceipt {
+export function remoteReceipt(result: { text: string; session: AgentSession; execution: { phase: string }; browserOutcome?: 'verified' | 'partial' | 'uncertain' | 'needs_user'; browserActionUncertain?: boolean }): RemoteReceipt {
   const answer = result.text.trim()
   const events = result.session.events.filter(event => event.type === 'tool_result')
   const last = events.at(-1)
   if (!answer) return { phase: 'uncertain', answer: '目标电脑没有返回可核验的结果。' }
+  if (result.browserActionUncertain) return { phase: 'uncertain', answer }
+  if (result.browserOutcome === 'verified') return { phase: 'completed', answer }
+  if (result.browserOutcome === 'partial' || result.browserOutcome === 'needs_user') return { phase: 'waiting', answer }
+  if (result.browserOutcome === 'uncertain') return { phase: 'uncertain', answer }
   if (result.execution.phase !== 'verified' && events.some(event => browserResultUncertain(event.name, event.result))) {
     return { phase: 'uncertain', answer: '先前的网页操作可能已经执行，但尚未核实结果。请核对页面后再决定是否继续。' }
   }

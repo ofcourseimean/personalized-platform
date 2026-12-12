@@ -21,7 +21,7 @@ export function projectLibrary(data: LibraryData): Records {
   const add = (collection: Collection, values: unknown[]) => {
     for (const item of values) {
       const value = item as Record<string, unknown>
-      if (eligible(value, blocked)) put(records, collection, value)
+      if (eligible(value, blocked) && (collection !== 'todos' || value.taskPrivateNote !== true)) put(records, collection, value)
     }
   }
   for (const [collection, field] of Object.entries(root)) add(collection as Collection, data[field as typeof root[keyof typeof root]])
@@ -41,8 +41,9 @@ export function mergeLibrary(data: LibraryData, records: Records): LibraryData {
       return [String(collection === 'diary' ? value.date : value.id), value]
     }))
     const incoming = Object.entries(records).filter(([key]) => key.startsWith(`${collection}/`)).map(([, value]) => value)
-    const kept = [...existing.values()].filter(value => !eligible(value, blocked))
-    return [...kept, ...incoming.filter(value => eligible(value, blocked)).map(value => {
+    const localOnly = (value?: Record<string, unknown>) => collection === 'todos' && value?.taskPrivateNote === true
+    const kept = [...existing.values()].filter(value => !eligible(value, blocked) || localOnly(value))
+    return [...kept, ...incoming.filter(value => eligible(value, blocked) && !localOnly(existing.get(String(value.id)))).map(value => {
       const previous = existing.get(String(collection === 'diary' ? value.date : value.id)) ?? {}
       // Incoming records replace their syncable projection, including omitted
       // optional fields. Only device-local fields (assets, versions, etc.) survive.

@@ -29,7 +29,9 @@ export class ProgressMemory {
 
   context(last: string) {
     const history = this.recent.length ? '\n近期动作：' + this.recent.join(' → ') : ''
-    const facts = this.evidence.size ? '\n各窗口已核对的资料：' + JSON.stringify([...this.evidence]) : ''
+    const facts = this.evidence.size ? '\n可供跨窗口填写的本机引用：' + JSON.stringify(
+      [...this.evidence].map(([source, items]) => ({ source, factIds: items.map(item => item.id) })),
+    ) : ''
     return last + history + facts
   }
   switched(from: number, to: number, quote?: string) {
@@ -59,10 +61,10 @@ export class ProgressMemory {
   }
 }
 
-export function waitForWindowChange(signal: AbortSignal) {
+export function waitForWindowChange(signal: AbortSignal, duration = 750) {
   return new Promise<void>((resolve, reject) => {
     const cancel = () => { clearTimeout(timer); reject(new DOMException('已暂停', 'AbortError')) }
-    const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, 750)
+    const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, duration)
     if (signal.aborted) cancel()
     else signal.addEventListener('abort', cancel, { once: true })
   })

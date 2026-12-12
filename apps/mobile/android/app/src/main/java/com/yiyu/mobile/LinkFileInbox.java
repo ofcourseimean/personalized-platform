@@ -23,6 +23,8 @@ final class LinkFileInbox {
         String id = env.optString("id");
         if (!LinkFileOffer.id(id) || env.optInt("v") != 1 || !cfg.optString("device").equals(env.optString("to"))
                 || !LinkFileOffer.id(env.optString("from")) || env.optLong("expires") <= System.currentTimeMillis()) return false;
+        if (cancelled(context, cfg, id, env.optString("from"))) return true;
+        prune(context, cfg, queue);
         if (queue.contains(id)) return true;
         return queue.getAll().size() < MAX_PENDING && queue.edit().putString(id, env.toString()).commit();
     }
@@ -35,9 +37,48 @@ final class LinkFileInbox {
         } catch (Exception malformed) { return false; }
     }
 
+    static boolean cancelFromForeground(Context context, String route) {
+        if (route == null || route.length() > 512) return false;
+        try {
+            JSONObject cfg = LinkBackgroundClient.readConfig(context), value = new JSONObject(route);
+            return cfg != null && cfg.optString("device").equals(value.optString("to"))
+                && cancel(context, cfg, value.optString("id"), value.optString("from"), value.optLong("expires"));
+        } catch (Exception malformed) { return false; }
+    }
+
+    static boolean cancel(Context context, JSONObject cfg, String file, String from, long expires) {
+        if (!LinkFileOffer.id(file) || !LinkFileOffer.id(from)) return false;
+        SharedPreferences cancelled = LinkReceivedFiles.store(context, cfg, "cancelled");
+        return cancelled.edit().putLong(from + "/" + file, expires).commit();
+    }
+
+    static boolean cancelled(Context context, JSONObject cfg, String file, String from) {
+        return LinkReceivedFiles.store(context, cfg, "cancelled").getLong(from + "/" + file, 0) > System.currentTimeMillis();
+    }
+
+    private static void prune(Context context, JSONObject cfg, SharedPreferences queue) {
+        long now = System.currentTimeMillis();
+        SharedPreferences.Editor edit = queue.edit();
+        queue.getAll().forEach((id, value) -> {
+            try {
+                JSONObject envelope = new JSONObject((String) value);
+                if (envelope.optLong("expires") > now && !cancelled(context, cfg, id, envelope.optString("from"))) return;
+            } catch (Exception ignored) { }
+            edit.remove(id);
+        });
+        edit.apply();
+        SharedPreferences cancelled = LinkReceivedFiles.store(context, cfg, "cancelled");
+        SharedPreferences.Editor removeExpired = cancelled.edit();
+        cancelled.getAll().forEach((id, value) -> {
+            if (!(value instanceof Long timestamp) || timestamp <= now) removeExpired.remove(id);
+        });
+        removeExpired.apply();
+    }
+
     static void poll(Context context, JSONObject cfg) {
         if (MainActivity.foreground || Thread.currentThread().isInterrupted()) return;
         SharedPreferences queue = LinkReceivedFiles.store(context, cfg, "pending");
+        prune(context, cfg, queue);
         ArrayList<JSONObject> active = new ArrayList<>();
         long now = System.currentTimeMillis();
         queue.getAll().forEach((id, raw) -> {
@@ -97,6 +138,6 @@ final class LinkFileInbox {
 
     private static boolean allowed(Context context, JSONObject cfg, LinkFileOffer offer) {
         return !MainActivity.foreground && !Thread.currentThread().isInterrupted() && offer.expires() > System.currentTimeMillis()
-            && LinkBackgroundClient.fileConfigActive(context, cfg, offer);
+            && !cancelled(context, cfg, offer.id(), offer.from()) && LinkBackgroundClient.fileConfigActive(context, cfg, offer);
     }
 }

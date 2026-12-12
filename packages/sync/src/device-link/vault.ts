@@ -4,6 +4,7 @@ export interface LinkVault {
   setAll(values: Record<string, unknown>): Promise<void>
   change<T>(key: string, update: (old: T | undefined) => T | undefined): Promise<T | undefined>
   entries<T>(prefix: string): Promise<T[]>
+  entriesWithKeys?<T>(prefix: string): Promise<[string, T][]>
 }
 
 export async function openLinkVault(scope: string): Promise<LinkVault> {
@@ -53,6 +54,16 @@ export async function openLinkVault(scope: string): Promise<LinkVault> {
       const start = path(prefix)
       const request = store.getAll(IDBKeyRange.bound(start, `${start}\uffff`))
       request.onsuccess = () => done(request.result)
+    }),
+    entriesWithKeys: <T>(prefix: string) => run<[string, T][]>('readonly', (store, done) => {
+      const start = path(prefix), entries: [string, T][] = []
+      const request = store.openCursor(IDBKeyRange.bound(start, `${start}\uffff`))
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) { done(entries); return }
+        entries.push([String(cursor.key).slice(scope.length + 1), cursor.value])
+        cursor.continue()
+      }
     }),
   }
 }

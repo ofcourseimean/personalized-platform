@@ -14,6 +14,7 @@ export interface MobileNative {
   linkCommitReceivedFile?(id: string, route: string, payload: string): string
   linkReceivedFiles?(space: string, device: string): string
   linkRetainFileOffer?(envelope: string): boolean
+  linkCancelFile?(route: string): boolean
   linkOpenSaved?(target: string): boolean
   linkPublicKey?(): string
   linkSeal?(peerId: string, peerPublicKey: string, aadB64: string, dataB64: string): string

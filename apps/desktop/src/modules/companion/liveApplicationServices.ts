@@ -1,3 +1,6 @@
+import { validAssignmentDate } from '../../domain/assignments/dates'
+import { isTodoCompletedOn, recurringTodoOccursOn } from '../planner/plannerDates'
+import { flushChapter } from '../../state/chapterWrites'
 import type { JSONContent } from '@tiptap/react'
 import type { CourseDay, CoursePeriod, LibraryData, MoodKind, MoodPeriod } from '../../domain/models'
 import { moodKinds } from '../../domain/moods'
@@ -16,7 +19,7 @@ import { createOperationServices } from '../operation-memory/services'
 import { createBrowserServices } from '../browser-connection/services'
 import type { BrowserTaskGoal } from '../browser-connection/taskGoal'
 
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
+
 const clockTime = /^([01]\d|2[0-3]):[0-5]\d$/
 const today = () => {
   const now = new Date(); const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
@@ -25,7 +28,7 @@ const today = () => {
 
 const cleanOptional = (value?: string) => value?.trim() || undefined
 const requireDate = (value: string, label = '日期') => {
-  if (!isoDate.test(value)) throw new Error(`${label}必须使用 YYYY-MM-DD`)
+  if (!validAssignmentDate(value)) throw new Error(`${label}必须使用 YYYY-MM-DD`)
   return value
 }
 const requireClock = (value?: string) => {
@@ -53,7 +56,7 @@ export function createLiveCompanionApplicationServices(
     ...createBrowserServices(browserGoal, signal, chosenBrowserTask),
     createTodo: (title, dueDate) => {
       const date = dueDate ?? today()
-      if (!isoDate.test(date)) throw new Error('待办日期必须使用 YYYY-MM-DD')
+      if (!validAssignmentDate(date)) throw new Error('待办日期必须使用 YYYY-MM-DD')
       useLibraryStore.getState().addTodo({ title, repeat: 'none', dueDate: date, repeatDays: undefined, quotaPeriod: undefined, quotaTarget: undefined })
       return { created: true, title: title.trim(), dueDate: date }
     },
@@ -76,7 +79,9 @@ export function createLiveCompanionApplicationServices(
       const current = useLibraryStore.getState()
       const todo = current.data.planner.todos.find((item) => item.id === id)
       if (!todo) throw new Error('找不到这条待办')
-      const isCompleted = !todo.repeat || todo.repeat === 'none' ? todo.completed : (todo.completedDates ?? []).includes(date)
+      if (todo.repeat && todo.repeat !== 'none' && !recurringTodoOccursOn(todo,date,current.data.planner.holidayDates)) throw new Error('当天没有这项重复待办')
+      const isCompleted = isTodoCompletedOn(todo,date)
+      if (todo.repeat === 'quota' && isCompleted !== completed) throw new Error('次数型待办请在待办页面逐次打卡或撤销')
       if (isCompleted !== completed) current.toggleTodoForDate(id, date)
       return { updated: true, id, date, completed }
     },
@@ -88,7 +93,7 @@ export function createLiveCompanionApplicationServices(
       return { updated: true, date, holiday }
     },
     createCalendarEvent: (title, date, time) => {
-      if (!isoDate.test(date)) throw new Error('日历日期必须使用 YYYY-MM-DD')
+      if (!validAssignmentDate(date)) throw new Error('日历日期必须使用 YYYY-MM-DD')
       if (time && !clockTime.test(time)) throw new Error('事务时间必须使用 HH:mm')
       useLibraryStore.getState().addCalendarEvent({ title, date, time })
       return { created: true, title: title.trim(), date, time }
@@ -106,7 +111,7 @@ export function createLiveCompanionApplicationServices(
       return { updated: true, id }
     },
     appendDiary: (date, title, content) => {
-      if (!isoDate.test(date)) throw new Error('日记日期必须使用 YYYY-MM-DD')
+      if (!validAssignmentDate(date)) throw new Error('日记日期必须使用 YYYY-MM-DD')
       const current = useLibraryStore.getState()
       const existing = current.data.planner.diaryEntries.find((entry) => entry.date === date)
       const appended = [existing?.content.trim(), content.trim()].filter(Boolean).join('\n\n')
@@ -163,12 +168,13 @@ export function createLiveCompanionApplicationServices(
       return { updated: true, id, title: title.trim() }
     },
     appendChapter: async (id, content) => {
+      if (!await flushChapter(id)) throw new Error('当前章节编辑未能保存，已停止追加。')
       const current = useLibraryStore.getState()
       const chapter = current.data.chapters[id]
       if (!chapter || chapter.deletedAt) throw new Error('找不到这个章节')
       const nextText = [chapter.plainText.trim(), content.trim()].filter(Boolean).join('\n\n')
       const nextContent: JSONContent = { ...chapter.content, content: [...(chapter.content.content ?? []), ...paragraphs(content)] }
-      await current.saveChapter(id, nextContent, nextText)
+      if (await current.saveChapter(id, nextContent, nextText) === false) throw new Error('章节保存未获确认，请先核对内容。')
       return { updated: true, id, appendedCharacters: content.trim().length }
     },
     createRecord: ({ type, name, description, time }) => {

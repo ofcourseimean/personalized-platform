@@ -1,3 +1,4 @@
+import { useSaveBeforeExit } from './state/useSaveBeforeExit'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { AppShell } from './app/AppShell'
 import { ErrorBoundary } from './app/ErrorBoundary'
@@ -38,6 +39,8 @@ export default function App() {
 function MainApp() {
   const hydrate = useLibraryStore((state) => state.hydrate)
   const ready = useLibraryStore((state) => state.ready)
+  const storageAvailable = useLibraryStore(state=>state.health?.storage !== 'unavailable')
+  useSaveBeforeExit(ready && storageAvailable)
   const theme = useLibraryStore((state) => state.data.settings.theme)
   const refreshVaultLocks = useLibraryStore((state) => state.refreshVaultLocks)
   const lockAllWorks = useLibraryStore((state) => state.lockAllWorks)

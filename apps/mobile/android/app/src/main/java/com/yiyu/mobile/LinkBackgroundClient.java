@@ -279,6 +279,9 @@ final class LinkBackgroundClient {
                 try { LinkFileOffer.parse(env, payload); }
                 catch (Exception malformed) { return true; }
                 return LinkBufferedInbox.retain(context, cfg, env) && LinkFileInbox.retain(context, cfg, env);
+            } else if ("file_status".equals(type) && "cancelled".equals(payload.optString("state"))) {
+                return LinkFileInbox.cancel(context, cfg, payload.optString("file"), from, expires)
+                    && LinkBufferedInbox.retain(context, cfg, env);
             } else if ("task".equals(type)) {
                 String action = payload.optString("action");
                 return LinkRemoteTasks.nativeAction(action)

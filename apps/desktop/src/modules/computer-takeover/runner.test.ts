@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TakeoverRunner } from './runner'
-import type { TakeoverDecision } from './model'
+import { TakeoverProposalError, type TakeoverDecision } from './model'
 import { takeoverActionLimit, type TakeoverAction, type TakeoverObservation, type TakeoverProgress } from './types'
 
 const observation: TakeoverObservation = { revision: 1, windowTitle: '测试窗口', controls: [{ id: 'e0', name: '搜索', automationId: 'Search', controlType: 50004, canFill: true, canInvoke: false }], truncated: false }
@@ -47,6 +47,9 @@ describe('bounded takeover loop', () => {
     f.native.observe.mockResolvedValueOnce(observation).mockResolvedValueOnce(dialog).mockResolvedValueOnce(dialog)
     f.native.act.mockRejectedValueOnce(new Error('TAKEOVER_WINDOW_CHANGED_BEFORE_ACTION'))
     await f.runner.start()
+    expect(f.native.act).toHaveBeenCalledTimes(1)
+    expect(f.progress.at(-1)?.phase).toBe('waiting')
+    await f.runner.confirmAction()
     expect(f.native.act.mock.calls.map(([, revision, action]) => [revision, action.elementId])).toEqual([[1, 'e0'], [2, 'e1']])
     expect(f.progress.at(-1)?.actions).toBe(1)
   })
@@ -87,6 +90,16 @@ describe('bounded takeover loop', () => {
     expect(f.progress.at(-1)?.phase).toBe('error')
     expect(f.native.end).toHaveBeenCalled()
   })
+  it('reobserves an unverified fill and stops subsequent actions until the user checks it', async () => {
+    const next: TakeoverDecision = { type: 'action', action: { elementId: 'e1', operation: 'invoke' } }
+    const f = fixture([action, next])
+    f.native.act.mockResolvedValueOnce({ verified: false })
+    await f.runner.start()
+    expect(f.native.act).toHaveBeenCalledTimes(1)
+    expect(f.native.observe).toHaveBeenCalledTimes(2)
+    expect(f.decide.mock.calls[1][1]).toContain('只观察当前窗口')
+    expect(f.progress.at(-1)?.message).toContain('尚未确认')
+  })
   it('requires separate confirmation for exactly the pending control', async () => {
     const f = fixture(); f.native.act.mockRejectedValueOnce(new Error('TAKEOVER_ACTION_CONFIRMATION_REQUIRED'))
     await f.runner.start()
@@ -113,6 +126,15 @@ describe('bounded takeover loop', () => {
     expect(f.native.act).not.toHaveBeenCalled()
     expect(f.progress.at(-1)?.phase).toBe('error')
   })
+  it('uses a fresh observation for a single malformed proposal without premature dispatch', async () => {
+    const f = fixture()
+    f.decide.mockRejectedValueOnce(new TakeoverProposalError('上一轮引用无效'))
+    const fresh = { ...observation, revision: 8 }
+    f.native.observe.mockResolvedValueOnce(observation).mockResolvedValue(fresh)
+    await f.runner.start()
+    expect(f.native.act).toHaveBeenCalledExactlyOnceWith('s1', 8, action.type === 'action' ? action.action : {}, false)
+    expect(f.decide.mock.calls[1][1]).toContain('根据新观察')
+  })
   it('cannot revive a stopped runner by clicking old continue/confirm controls', async () => {
     const f = fixture(); await f.runner.stop(); await f.runner.resume(); await f.runner.confirmAction()
     expect(f.native.begin).not.toHaveBeenCalled(); expect(f.native.act).not.toHaveBeenCalled()
@@ -127,7 +149,7 @@ describe('bounded takeover loop', () => {
   })
 })
 
-it('uses fresh controls across two windows and carries only the selected result', async () => {
+it('requires review for direct model text across windows and shares only an opaque fact reference', async () => {
   const windows = [{ index: 0, title: '资料' }, { index: 1, title: '搜索' }]
   const first = { ...observation, windows, windowIndex: 0 }
   const second = { ...observation, windows, windowIndex: 1, revision: 3, controls: [{ ...observation.controls[0], id: 'e7' }] }
@@ -139,14 +161,19 @@ it('uses fresh controls across two windows and carries only the selected result'
   f.native.observe.mockResolvedValueOnce(first).mockResolvedValue(second)
   const switchWindow = vi.fn(async () => ({ windowIndex: 1, foreground: false }))
   const visual = vi.fn()
+  const progress: TakeoverProgress[] = []
   const runner = new TakeoverRunner({
     windowId:'w1', scope: { additionalWindowIds: ['w2'], foreground: false }, control: true,
-    native: { ...f.native, switchWindow, visual }, progress: () => {}, assertAllowed: f.assertAllowed, decide: f.decide,
+    native: { ...f.native, switchWindow, visual }, progress: value => progress.push(value), assertAllowed: f.assertAllowed, decide: f.decide,
   })
   await runner.start()
   expect(switchWindow).toHaveBeenCalledExactlyOnceWith('s1', 1, 1)
-  expect(f.native.act).toHaveBeenCalledExactlyOnceWith('s1', 3, { elementId: 'e7', operation: 'fill', text: '42' }, false)
-  expect(f.decide).toHaveBeenNthCalledWith(2, second, expect.stringContaining('报告编号 42'), expect.any(AbortSignal))
+  expect(f.native.act).not.toHaveBeenCalled()
+  expect(progress.at(-1)).toMatchObject({ phase: 'waiting', pending: { text: '42' }, target: '搜索' })
+  expect(f.decide).toHaveBeenNthCalledWith(2, second, expect.stringContaining('fact-1'), expect.any(AbortSignal))
+  expect(f.decide.mock.calls[1][1]).not.toContain('报告编号 42')
+  await runner.confirmAction()
+  expect(f.native.act).toHaveBeenCalledExactlyOnceWith('s1', 3, { elementId: 'e7', operation: 'fill', text: '42' }, true)
   expect(visual).not.toHaveBeenCalled()
 })
 
@@ -202,7 +229,7 @@ it('bounds model waits without dispatching any input',async()=>{
   vi.useFakeTimers()
   const f=fixture(Array(4).fill({type:'wait'}))
   const run=f.runner.start()
-  await vi.advanceTimersByTimeAsync(3000)
+  await vi.advanceTimersByTimeAsync(5000)
   await run
   expect(f.native.observe).toHaveBeenCalledTimes(4)
   expect(f.native.act).not.toHaveBeenCalled()

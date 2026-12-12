@@ -34,6 +34,19 @@ it('recognizes common filter widgets, date fields and safe dialog dismissal with
   expect(describeElement(document.querySelectorAll('button')[1])).toBeNull()
   expect(describeElement(document.querySelector('[role=menuitem]')!)).toBeNull()
 })
+it('finds combobox input, scoped category options and calendar choices without unlocking hidden or form controls',()=>{
+  document.body.innerHTML=`<div role="dialog" aria-modal="true"><input role="combobox" aria-label="课程类别" value="PRIVATE-FILTER">
+    <div role="listbox"><div role="option" aria-label="基础课"></div><div hidden role="option" aria-label="隐藏课"></div></div>
+    <div role="menu" aria-label="筛选类别"><div role="menuitemradio" aria-label="公开课" aria-checked="true"></div></div>
+    <div role="grid" aria-label="选择日期"><button role="gridcell" aria-label="2026年12月12日"></button></div>
+    <form method="post"><input role="combobox" aria-label="筛选类别"></form></div>`
+  expect(describeElement(document.querySelector('input')!)).toEqual({name:'课程类别',operation:'fill'})
+  expect(describeElement(document.querySelector('[role=option]')!)).toEqual({name:'选项 基础课',operation:'invoke'})
+  expect(describeElement(document.querySelector('[hidden]')!)).toBeNull()
+  expect(describeElement(document.querySelector('[role=menuitemradio]')!)).toMatchObject({operation:'invoke',checked:true})
+  expect(describeElement(document.querySelector('[role=gridcell]')!)).toEqual({name:'日期 2026年12月12日',operation:'invoke'})
+  expect(describeElement(document.querySelector('form input')!)).toBeNull()
+})
 it('only exposes explicit filter checkboxes/radios, not arbitrary choices or account forms',()=>{
   document.body.innerHTML='<input type="checkbox" aria-label="只看未读"><div role="checkbox" aria-label="筛选状态" aria-checked="true"></div><input type="checkbox" aria-label="订阅邮件"><form method="post"><input type="radio" aria-label="筛选通知"></form>'
   expect(describeElement(document.querySelector('input')!)).toMatchObject({operation:'invoke',checked:false})

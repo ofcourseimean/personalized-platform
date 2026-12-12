@@ -1,13 +1,19 @@
 import type { AgentTask, AgentTaskStep } from '../../../domain/models'
 import { assertPriorTaskReferences, referenceText, visitTaskArguments } from '../../task-kernel/taskReferences'
+import { browserResultIndex } from '../../task-kernel/taskDelivery'
 import type { AgentPermissionEngine } from './permission'
 import { resolveAuthorizedTaskArguments, taskReadCanPlan } from './taskActionRegistry'
 import { taskReadFingerprint, validateTaskArgumentTemplate } from './taskArguments'
 import { validateArguments } from './toolRegistry'
 import type { AgentContextSnapshot, AgentModelProvider, AgentToolDefinition } from './types'
 
-export const taskReplanLimit = 2
-const maxEditedSteps = 4
+// More room only after real progress. A failing loop cannot earn extra proposals.
+export function taskReplanLimit(task: AgentTask, index:number) {
+  const reads = task.steps.slice(0,index).filter(step=>step.action==='tool.call' &&
+    step.status==='completed' && !step.blocked && !step.dispatchPending && step.result!==undefined)
+  return Math.min(5,2+Math.floor(reads.length/3))
+}
+const maxEditedSteps = 6
 const proposalTool: AgentToolDefinition = {
   name: 'task.replace_read_steps',
   description: '在失败位置替换有限个未完成只读步骤。已经完成的步骤和其他原始步骤保持不变。',
@@ -61,6 +67,11 @@ function availableResultPaths(result: unknown) {
 }
 
 function shiftTaskStep(step: AgentTaskStep, first: number, last: number, delta: number) {
+  if (step.action === 'result.deliver') {
+    const source = browserResultIndex(step.source)
+    if (source === undefined || source >= first && source < last) throw new Error('此次调整会改变原有交接的结果来源。')
+    return source >= last ? { ...step, source: `{{steps.${source + delta}.browserResult}}` } : step
+  }
   if (step.action !== 'tool.call' && step.action !== 'wait_until') return step
   const args = visitTaskArguments(step.condition?.arguments ?? step.arguments, reference => {
     if (reference.index === undefined || (reference.index >= first && reference.index < last)) {
@@ -86,7 +97,7 @@ export async function proposeReadSuffix(input: ReplanInput): Promise<AgentTaskSt
       { role: 'user', content: JSON.stringify({
         goal: task.goal,
         failed: { index, tool: original.toolName, reason: input.failure },
-        remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32, replans: Math.max(0, taskReplanLimit - (task.replanCount ?? 0)) },
+        remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32, replans: Math.max(0, taskReplanLimit(task,index) - (task.replanCount ?? 0)) },
         completed: task.steps.slice(0, index).flatMap((step, i) => step.status === 'completed' && !step.blocked && !step.dispatchPending
           ? [{ index: i, tool: step.toolName ?? step.action, fields: availableResultPaths(step.result),
             ...(task.artifacts.filter(artifact => artifact.stepId === step.id).length === 1 ? { artifact: 'artifact.path' } : {}) }] : []),
@@ -102,10 +113,11 @@ export async function proposeReadSuffix(input: ReplanInput): Promise<AgentTaskSt
   const proposed = args?.steps as { title: string; toolName: string; arguments: Record<string, unknown> }[] | undefined
   if (!Number.isSafeInteger(count) || count < 1 || count > window.count || !proposed?.length || proposed.length > maxEditedSteps
     || task.steps.length - count + proposed.length > 32) throw new Error('替代步骤超出了本轮预算。')
+  const replacedScopes = new Set(task.steps.slice(index,index+count).map(step=>lookup(step.toolName!)?.scope))
   const replacement = proposed.map((step, offset): AgentTaskStep => {
     const tool = candidates.find(item => item.name === step.toolName)
     const title = step.title.trim()
-    if (!tool || !title || title.length > 100 || JSON.stringify(step.arguments).length > 20_000
+    if (!tool || !replacedScopes.has(tool.scope) || !title || title.length > 100 || JSON.stringify(step.arguments).length > 20_000
       || !validateTaskArgumentTemplate(tool, step.arguments)) throw new Error('替代步骤的工具或参数不符合要求。')
     return {
       id: offset === 0 ? original.id : `task-step-${crypto.randomUUID()}`,

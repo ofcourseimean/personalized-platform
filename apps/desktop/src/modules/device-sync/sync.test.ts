@@ -114,8 +114,57 @@ describe('durable clients', () => {
   it('retains remote changes while editor is busy and applies on next pass', async () => {
     const env = setup(), state = fresh(), a = env.device(state), b = env.device(fresh(state.config.key))
     a.edit(todo('hello')); await a.client.sync()
-    b.busy(true); await b.client.sync(); expect(b.read()).toEqual({})
-    b.busy(false); await b.client.sync(); expect(b.read()).toEqual(todo('hello'))
+    b.busy(true); expect((await b.client.sync()).status).toBe('awaiting-application'); expect(b.read()).toEqual({})
+    b.busy(false); expect((await b.client.sync()).status).toBe('caught-up'); expect(b.read()).toEqual(todo('hello'))
+  })
+  it('evaluates queued desktop capture against the committed snapshot when the job runs', async () => {
+    const env = setup(), source = fresh(), a = env.device(source), b = env.device(fresh(source.config.key))
+    a.edit(todo('base')); await a.client.sync(); await b.client.sync()
+    const old = b.read()
+    a.edit({ ...old, 'todos/remote': { ...todo('from another device')['todos/task-1'], id: 'remote' } })
+    await a.client.sync(); await b.client.sync()
+    await b.client.capture(b.read)
+    expect(b.read()).toHaveProperty('todos/remote')
+    expect(b.client.state.pending).toHaveLength(0)
+    expect(env.log).toHaveLength(2)
+  })
+  it('keeps a partial 64-page run distinct from mature history application', async () => {
+    const env = setup(), source = fresh(), a = env.device(source), b = env.device(fresh(source.config.key))
+    const records = Object.fromEntries(Array.from({ length: 260 }, (_, index) => {
+      const id = `long-${index}`
+      return [`todos/${id}`, { ...todo(id)['todos/task-1'], id }]
+    }))
+    a.edit(records)
+    expect(await a.client.sync()).toEqual({ status: 'exchanging', pages: 64, cursor: 256 })
+    expect(a.durable().pending).toHaveLength(4)
+    expect((await a.client.sync()).status).toBe('caught-up')
+    expect(await b.client.sync()).toEqual({ status: 'exchanging', pages: 64, cursor: 256 })
+    expect(b.read()).toEqual({})
+    expect(await b.client.sync()).toEqual({ status: 'caught-up', pages: 1, cursor: 260 })
+    expect(b.read()).toEqual(records)
+  })
+  it('recognizes an already saved application after the following journal write failed', async () => {
+    const env = setup(), source = fresh(), a = env.device(source), initial = fresh(source.config.key)
+    a.edit(todo('received')); await a.client.sync()
+    let local: Records = {}, saved = initial, loseReceipt = true
+    const adapter = {
+      read: () => local,
+      apply: async (value: Records) => { local = value; return true },
+      persist: async (value: SyncState) => {
+        if (loseReceipt && !value.application && value.baseline['todos/task-1']) throw Error('journal unavailable')
+        saved = structuredClone(value)
+      },
+      transport: (async () => ({ space, cursor: 1, more: false, entries: saved.cursor ? [] : [{ seq: 1, envelope: env.log[0] }] })) as Transport,
+    }
+    const interrupted = new SyncClient(initial, adapter)
+    await expect(interrupted.sync()).rejects.toThrow('journal unavailable')
+    expect(local).toEqual(todo('received'))
+    expect(saved.application?.records).toEqual(local)
+    loseReceipt = false
+    const resumed = new SyncClient(saved, adapter)
+    await expect(resumed.sync()).resolves.toMatchObject({ status: 'caught-up' })
+    expect(resumed.state.operations).toHaveLength(1)
+    expect(resumed.state.pending).toHaveLength(0)
   })
 })
 

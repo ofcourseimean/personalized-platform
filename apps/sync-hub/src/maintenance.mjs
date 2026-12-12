@@ -4,9 +4,8 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
-  copyFileSync,
   chmodSync,
-  constants,
+  unlinkSync,
 } from 'node:fs'
 import { resolve, join, dirname } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -17,11 +16,15 @@ export function inspectHub(file) {
   try {
     if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok')
       throw Error('数据库完整性检查失败。')
-    const meta = db.prepare("SELECT key FROM meta WHERE key IN ('space','owner')").all()
-    if (meta.length !== 2) throw Error('不是已初始化的一隅中枢。')
+    const meta = Object.fromEntries(db.prepare("SELECT key,value FROM meta WHERE key IN ('space','owner')").all().map(row => [row.key, row.value]))
+    if (!/^[a-f0-9-]{36}$/.test(meta.space) || !/^[a-f0-9]{64}$/.test(meta.owner)) throw Error('不是已初始化的一隅中枢。')
+    const { operations, first, last } = db.prepare('SELECT count(*) AS operations, min(seq) AS first, coalesce(max(seq),0) AS last FROM operations').get()
+    if (operations !== last || (operations && first !== 1) || db.prepare('SELECT 1 FROM operations LEFT JOIN devices ON operations.device=devices.id WHERE devices.id IS NULL LIMIT 1').get()) {
+      throw Error('同步历史不连续或缺少设备身份；无法确认备份可恢复。')
+    }
     return {
       devices: db.prepare('SELECT count(*) AS n FROM devices WHERE revoked=0').get().n,
-      operations: db.prepare('SELECT count(*) AS n FROM operations').get().n,
+      operations,
     }
   } finally {
     db.close()
@@ -38,6 +41,9 @@ export async function backupHub(data, destination) {
   try {
     await backup(db, target)
     return inspectHub(target)
+  } catch (error) {
+    unlinkSync(target)
+    throw error
   } finally {
     db.close()
   }
@@ -48,7 +54,11 @@ export function restoreHub(source, destination) {
   if (existsSync(directory)) throw Error('恢复只允许新目录；不会覆盖已有中枢。')
   mkdirSync(directory, { mode: 0o700 })
   const target = join(directory, 'hub.sqlite')
-  copyFileSync(resolve(source), target, constants.COPYFILE_EXCL)
+  const db = new DatabaseSync(resolve(source), { readOnly: true })
+  try {
+    // Include committed WAL pages if the input is itself an active database.
+    db.prepare('VACUUM INTO ?').run(target)
+  } finally { db.close() }
   chmodSync(target, 0o600)
   return inspectHub(target)
 }

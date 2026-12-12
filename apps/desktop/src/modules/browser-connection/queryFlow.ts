@@ -32,6 +32,7 @@ export class BrowserQueryFlow {
   private checkedUncertainAction=false
   private staleRecoveries=0
   private loadingRecoveries=0
+  private tabRecoveries=0
   constructor(task: BrowserTaskGoal, message: string) { this.task = task; this.message = message }
   get initialCall(): AgentToolCall | undefined {
     if (this.task.clarification || this.task.creator || this.task.objective === 'followed_live' || this.task.origins.length !== 1) return
@@ -60,6 +61,10 @@ export class BrowserQueryFlow {
     }
     if (code === 'BROWSER_PAGE_PENDING' && call.name === 'browser.ensure_page') {
       return { nextCall: this.call('browser.tabs', { origin: this.task.origins[0] }) }
+    }
+    if (code === 'BROWSER_TAB_CHANGED' && ['browser.read_page','browser.observe','browser.extract','browser.verify'].includes(call.name)) {
+      if (this.observationOnly || this.tabRecoveries++ >= 1) return { reply: '目标标签页已经变化，当前结果无法核对。' }
+      return { nextCall: this.call('browser.tabs', { origin: this.task.origins[0] }), instruction: '原标签页已变化，将重新核对同站标签身份。已发出的动作不会重发。' }
     }
     if (call.name === 'browser.collect' || call.name === 'browser.read_content') {
       this.requiresVerification = true

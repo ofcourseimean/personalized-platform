@@ -18,4 +18,8 @@ final class PhoneTaskEvidence {
         // A number close to zero may be a sentinel or a layout adjustment.
         return direction > 0 ? delta > 1 : delta < -1;
     }
+
+    static boolean horizontal(String operation) { return "scroll_left".equals(operation) || "scroll_right".equals(operation); }
+
+    static int scrollDirection(String operation) { return "scroll_down".equals(operation) || "scroll_right".equals(operation) ? 1 : -1; }
 }

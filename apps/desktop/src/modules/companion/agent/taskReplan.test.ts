@@ -4,7 +4,7 @@ import type { AgentTaskStep } from '../../../domain/models'
 import { buildAgentAccess, buildAgentContext } from './context'
 import { AgentPermissionEngine } from './permission'
 import { createAgentTaskFromDraft, type AgentTaskStepDraft } from './taskPlan'
-import { proposeReadSuffix } from './taskReplan'
+import { proposeReadSuffix, taskReplanLimit } from './taskReplan'
 import { taskReadFingerprint } from './taskArguments'
 import { createCompanionToolRegistry } from './tools'
 import type { AgentModelRequest, AgentModelResponse } from './types'
@@ -74,4 +74,19 @@ describe('read suffix replanning', () => {
     const protectedWrite = { title: '写入', action: 'tool.call' as const, toolName: 'todo.create', arguments: { title: '{{steps.0.0.title}}' } }
     await expect(proposeReadSuffix(fixture([proposal], [protectedWrite]))).rejects.toThrow('依赖')
   })
+})
+
+it('earns bounded replans only from completed reads with results',()=>{
+  const {task}=fixture([])
+  task.steps=Array.from({length:12},(_,i)=>({...task.steps[0],id:String(i),status:'completed',result:[]}))
+  expect(taskReplanLimit(task,0)).toBe(2)
+  expect(taskReplanLimit(task,3)).toBe(3)
+  task.steps[1].dispatchPending=true
+  expect(taskReplanLimit(task,3)).toBe(2)
+  expect(taskReplanLimit(task,12)).toBe(5)
+})
+
+it('cannot borrow a scope from a later step outside the actual replacement',async()=>{
+  const input=fixture([read('calendar.list_events')],[{title:'日历',action:'tool.call',toolName:'calendar.list_events',arguments:{}}])
+  await expect(proposeReadSuffix(input)).rejects.toThrow('工具或参数')
 })

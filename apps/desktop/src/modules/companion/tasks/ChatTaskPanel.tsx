@@ -10,6 +10,7 @@ export function ChatTaskPanel({ task, expanded, detailRef, onDismiss }: {
   const control = (action: 'pause' | 'resume' | 'confirm' | 'cancel') => void emitTo('main', 'companion:task-control', { id: task.id, action })
   return <div ref={detailRef} tabIndex={-1} className="desktop-task-detail">
     {expanded && <div className="desktop-task-detail-heading"><span>任务详情</span><button onClick={onDismiss}>收起详情</button></div>}
-    <AgentTaskCard compact expanded={expanded} task={task} onPause={() => control('pause')} onResume={() => control('resume')} onConfirm={() => control('confirm')} onCancel={() => control('cancel')} />
+    <AgentTaskCard compact expanded={expanded} task={task} onPause={() => control('pause')} onResume={() => control('resume')} onConfirm={() => control('confirm')} onCancel={() => control('cancel')}
+      onReviewDelivery={() => void emitTo('main', 'companion:task-workspace', task.id)} />
   </div>
 }

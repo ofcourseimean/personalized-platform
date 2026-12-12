@@ -9,6 +9,7 @@ final class PhoneTaskScroll implements AutoCloseable {
     private final AccessibilityNodeInfo source;
     private final String owner;
     private final int window, direction;
+    private final boolean horizontal;
     final PhoneTaskSnapshot.Control target;
     private final String before;
     int firstVisible = -1;
@@ -17,11 +18,12 @@ final class PhoneTaskScroll implements AutoCloseable {
     PhoneTaskScroll(AccessibilityNodeInfo source, PhoneTaskSnapshot screen, PhoneTaskSnapshot.Control target, String action) {
         this.source = AccessibilityNodeInfo.obtain(source);
         owner = screen.owner; window = screen.window; this.target = target;
-        direction = "scroll_down".equals(action) ? 1 : -1;
+        direction = PhoneTaskEvidence.scrollDirection(action);
+        horizontal = PhoneTaskEvidence.horizontal(action);
         before = screen.surfaceKey(target);
     }
 
-    static boolean isScroll(String action) { return "scroll_up".equals(action) || "scroll_down".equals(action); }
+    static boolean isScroll(String action) { return PhoneTaskEvidence.horizontal(action) || "scroll_up".equals(action) || "scroll_down".equals(action); }
 
     void onEvent(AccessibilityEvent event) {
         if (event.getWindowId() != window || !owner.equals(PhoneTaskSnapshot.value(event.getPackageName()))) return;
@@ -32,7 +34,7 @@ final class PhoneTaskScroll implements AutoCloseable {
             matchingEvent = true;
             firstVisible = event.getFromIndex();
             if (Build.VERSION.SDK_INT >= 28) {
-                int delta = event.getScrollDeltaY();
+                int delta = horizontal ? event.getScrollDeltaX() : event.getScrollDeltaY();
                 directedEvent |= delta > 1 || delta < -1;
                 moved |= PhoneTaskEvidence.directedScroll(direction, delta);
             }

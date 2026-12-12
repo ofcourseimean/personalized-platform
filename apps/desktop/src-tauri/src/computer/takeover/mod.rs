@@ -177,6 +177,9 @@ pub fn execute(runtime: &ComputerRuntime, policy: &ComputerPolicy, request: Requ
         if *revision != session.revision { return Err("TAKEOVER_STALE_OBSERVATION".into()); }
         if !matches!(operation.as_str(), "fill" | "invoke" | "select" | "expand" | "collapse" | "scroll_down" | "scroll_up")
             || (operation != "fill" && !text.is_empty()) { return Err("TAKEOVER_OPERATION_INVALID".into()); }
+        if operation == "fill" && session.windows.len() > 1 && !confirmed {
+            return Err("TAKEOVER_ACTION_CONFIRMATION_REQUIRED:请核对多窗口任务中的填写内容和控件".into());
+        }
         policy::validate_text(text)?;
     }
     let window = &session.windows[session.active];
@@ -256,7 +259,9 @@ pub fn execute(runtime: &ComputerRuntime, policy: &ComputerPolicy, request: Requ
             if operation == "fill" && (!actual.can_fill || actual.control_type != 50004) { return Err("TAKEOVER_FILL_UNSUPPORTED".into()); }
             if operation == "invoke" && !actual.can_invoke { return Err("TAKEOVER_INVOKE_UNSUPPORTED".into()); }
             if operation == "invoke" && !policy::auto_invoke(&actual.name) && !confirmed { return Err("TAKEOVER_ACTION_CONFIRMATION_REQUIRED:请确认这个按钮的实际作用".into()); }
-            if operation == "fill" && !policy::auto_fill(&actual.name, &actual.automation_id) && !confirmed { return Err("TAKEOVER_ACTION_CONFIRMATION_REQUIRED:普通输入框的用途需你确认".into()); }
+            if operation == "fill" && (dialog || !policy::auto_fill(&actual.name, &actual.automation_id)) && !confirmed {
+                return Err("TAKEOVER_ACTION_CONFIRMATION_REQUIRED:请核对填写内容和当前窗口".into());
+            }
             match operation.as_str() {
                 "select" if expected.selected != actual.selected || actual.selected.is_none() => return Err("TAKEOVER_ELEMENT_CHANGED".into()),
                 "select" if actual.control_type != 50019 && !confirmed => return Err("TAKEOVER_ACTION_CONFIRMATION_REQUIRED:请确认要选择的项目".into()),

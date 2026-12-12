@@ -23,6 +23,15 @@ it('never guesses ambiguous values or exposes forms for read-only requests',()=>
   for(const goal of ['不要提交','如何上传文件','看看提交记录','查询预约','支付并提交','上传了吗？']) expect(requestsForm(goal)).toBe(false)
 })
 
+it('distinguishes a polite request to review a form from questions about submission', () => {
+  for (const goal of ['去测试学堂提交报名表，类别：访客，可以吗？', '可以帮我在学堂填写这个表单吗？', '麻烦到已授权的学堂上传实验报告']) {
+    expect(requestsForm(goal), goal).toBe(true)
+  }
+  for (const goal of ['查看测试学堂的表单提交时间，可以吗？', '提交时间和类别是什么？', '帮我了解这个表单的提交要求', '帮我不提交这个表单', '表单我已经提交了，请查一下状态']) {
+    expect(requestsForm(goal), goal).toBe(false)
+  }
+})
+
 it('only reads a selected file on explicit confirmation',async()=>{
   const finish=vi.fn()
   const {container,unmount}=render(<FormReview goal="提交附件" finish={finish} preview={{...preview,

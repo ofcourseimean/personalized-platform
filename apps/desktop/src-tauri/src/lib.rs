@@ -1,4 +1,5 @@
 mod commands;
+mod save_exit;
 mod device_sync;
 mod device_link;
 mod config_handoff;
@@ -88,7 +89,7 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
                     let _ = window.set_focus();
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => { if !save_exit::request(app) { app.exit(0); } },
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
@@ -125,6 +126,7 @@ pub fn run() {
             });
         })
         .manage(BackgroundWakeRuntime::new())
+        .manage(save_exit::ExitGuard::default())
         .manage(DeviceLinkBackgroundRuntime::new())
         .manage(device_link::DeviceLinkRuntime::default())
         .manage(computer::ComputerRuntime::default())
@@ -143,6 +145,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            save_exit::library_exit_state,
             device_sync::device_sync_request,
             device_link::device_link_open_app,
             device_link::device_link_open_url,
@@ -278,7 +281,8 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 } else if should_exit_with_window(window.label(), background_enabled) {
-                    window.app_handle().exit(0);
+                    if save_exit::request(window.app_handle()) { api.prevent_close(); }
+                    else { window.app_handle().exit(0); }
                 }
             }
         })

@@ -4,6 +4,7 @@ import { bilibiliCreatorSites } from '../../../domain/browser'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { sendCompanionTurn } from '../../companion/companionConversation'
 import { forgetBrowserTurn } from '../taskSession'
+import { cancelBrowserHandoff, receiveBrowserHandoff, resumeAfterLogin } from './handoff'
 import type { AgentModelRequest } from '../../companion/agent/types'
 
 const calls = vi.hoisted(() => ({ review: vi.fn(), native: vi.fn(), generate: vi.fn() }))
@@ -25,7 +26,7 @@ beforeEach(() => {
   data.companion.browser = { enabled: true, backend: 'managed', sites: ['https://www.bilibili.com', ...bilibiliCreatorSites], semanticRouting: true }
   useLibraryStore.setState({ data })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { cancelBrowserHandoff();vi.unstubAllGlobals() })
 
 it('sends the exact screenshot request to the native browser and renders the verified post locally', async () => {
   calls.native.mockImplementation(async (command, args) => {
@@ -150,7 +151,7 @@ it('recovers a missing excerpt, locates the matching private control and reads i
   expect(turn).toBe(4)
 })
 
-it.each(['verified','cancelled','revoked','uncertain','stale','invented'])('requires a local review before one form submission (%s)', async mode => {
+it.each(['verified','cancelled','revoked','uncertain','stale','invented','recover'])('requires a local review before one form submission (%s)', async mode => {
   const origin = 'https://lesson.example.com'
   const data = useLibraryStore.getState().data
   useLibraryStore.setState({data:{...data,companion:{...data.companion,permissions:{...data.companion.permissions,writeActions:true}}}})
@@ -161,11 +162,15 @@ it.each(['verified','cancelled','revoked','uncertain','stale','invented'])('requ
     if (mode==='revoked') useLibraryStore.getState().setCompanionBrowser({interactionSites:[]})
     return mode==='cancelled' ? undefined : {values:{'field-1':'本机输入值'}}
   })
+  let previewRequests=0
   calls.native.mockImplementation(async (command,args) => {
     if (command==='managed_browser_configure') return {epoch:7}
     const req=args.request
     if (command==='managed_browser_form') {
-      if (req.kind==='preview') return {origin,previewId:'preview',destination:origin+'/submit'}
+      if (req.kind==='preview') {
+        if (++previewRequests===1 && mode==='recover') throw new Error('BROWSER_FORM_UNAVAILABLE:')
+        return {origin,previewId:'preview',destination:origin+'/submit'}
+      }
       if (mode==='uncertain') throw new Error('offline')
       return {status:'verified', evidence:'私密回执'}
     }
@@ -174,7 +179,7 @@ it.each(['verified','cancelled','revoked','uncertain','stale','invented'])('requ
   })
   calls.generate.mockImplementation(async () => mode==='invented'?{type:'text',text:'报名成功'}:{
     type:'tool_call',call:{id:'review',name:'browser.review_form',arguments:{origin,tabId:3,observationId:mode==='stale'?'old':'observed'}}})
-  const turn = sendCompanionTurn('去测试学堂提交报名表单')
+  const turn = sendCompanionTurn('去测试学堂提交报名表单，类别：访客，可以吗？')
   if (mode==='revoked') {
     await expect(turn).rejects.toThrow('设置已改变')
     expect(calls.review).toHaveBeenCalledOnce()
@@ -182,10 +187,84 @@ it.each(['verified','cancelled','revoked','uncertain','stale','invented'])('requ
     return
   }
   const reply = await turn
-  expect(reply).toContain(mode==='verified'?'业务回执编号':mode==='uncertain'?'避免重复提交':'没有提交')
+  expect(reply).toContain(['verified','recover'].includes(mode)?'业务回执编号':mode==='uncertain'?'避免重复提交':'没有提交')
   expect(calls.generate.mock.calls[0][0].tools.some((tool:{name:string})=>tool.name==='browser.review_form')).toBe(true)
   const commits=calls.native.mock.calls.filter(([name,args])=>name==='managed_browser_form' && args.request.kind==='commit')
-  expect(commits).toHaveLength(['verified','uncertain'].includes(mode)?1:0)
+  expect(commits).toHaveLength(['verified','uncertain','recover'].includes(mode)?1:0)
+  if (mode==='recover') {
+    expect(previewRequests).toBe(2)
+    expect(calls.review).toHaveBeenCalledOnce()
+  }
   if (commits.length) expect(commits[0][1]).toEqual({expectedEpoch:7,request:{kind:'commit',origin,tabId:3,previewId:'preview',confirmed:true,values:{'field-1':'本机输入值'}}})
   expect(JSON.stringify([calls.generate.mock.calls,useLibraryStore.getState().data,reply])).not.toMatch(/本机输入值|私密回执/u)
+})
+
+it.each(['verified', 'uncertain', 'login'] as const)('advances explicitly named sites after verification and preserves a partial result on interruption (%s)', async mode => {
+  const first = 'https://first.example.com', second = 'https://second.example.com', third = 'https://third.example.com'
+  useLibraryStore.getState().setCompanionBrowser({ sites: [first, second, third], interactionSites: [first, second, third], semanticRouting: false })
+  const destinations: string[] = []
+  const actor = crypto.randomUUID()
+  let acted = false, loggedIn = false
+  calls.native.mockImplementation(async (command, args) => {
+    if (command === 'managed_browser_configure') return { epoch: 7 }
+    const { origin, kind, tabId } = args.request
+    if (kind === 'ensure') destinations.push(origin)
+    if (kind === 'act') { acted = true; throw new Error('BROWSER_ACTION_UNKNOWN') }
+    const firstSite = origin === first
+    const data = kind === 'ensure' ? [{ tabId: firstSite ? 1 : 2, url: origin+'/results' }] : {
+      origin, tabId, observationId: `obs-${origin}`, url: origin+'/results', loading: false, truncated: false,
+      text: firstSite ? '通知 2 第一站私人正文' : mode === 'uncertain' ? '待核对' : '通知 3 第二站私人正文',
+      controls: !firstSite && mode === 'uncertain' ? [{ id: actor, operation: 'invoke', name: '展开通知' }] : [],
+      ...(!firstSite && mode === 'login' && !loggedIn ? { loginState: 'managed_login' } : {}),
+    }
+    return { privateBrowser: true, verified: true, origin, data }
+  })
+  calls.generate.mockImplementation(async (request: AgentModelRequest) => {
+    expect(JSON.stringify(request)).not.toMatch(/第一站私人正文|第二站私人正文/u)
+    const last = JSON.parse(request.messages.findLast(item => item.role === 'tool')?.content ?? '{}')
+    const view = last.data?.data
+    if (acted) return { type: 'text', text: '未核验模型结果' }
+    const { origin, tabId, observationId } = view
+    if (origin === second) expect(JSON.stringify(request)).not.toContain('通知 2')
+    if (origin === second && mode === 'uncertain') return { type: 'tool_call', call: { id: 'act', name: 'browser.act', arguments: { origin, tabId, observationId, operation: 'invoke', elementId: actor } } }
+    const count = origin === first ? 2 : 3
+    return { type: 'tool_call', call: { id: 'verify-'+count, name: 'browser.verify', arguments: { origin, tabId, observationId, quotes: ['通知 '+count], answer: `当前页面有${count}条通知。` } } }
+  })
+  const result = await sendCompanionTurn(`请对比 ${first}/results 和 ${second}/results 的通知数量`)
+  expect(destinations, result).toEqual([first, second])
+  expect(result).toContain('2条通知')
+  if (mode === 'verified') expect(result).toContain('3条通知')
+  else if (mode === 'login') {
+    expect(result).toContain('需要登录')
+    let continuation: Promise<string> | undefined
+    const unsubscribe = receiveBrowserHandoff('main', goal => { continuation = sendCompanionTurn(goal, { resumeBrowserTask:true });return true })
+    try {
+      loggedIn = true
+      expect(resumeAfterLogin(second, 7)).toBe(true)
+      expect(await continuation).toContain('3条通知')
+      expect(destinations).toEqual([first, second, second])
+    } finally { unsubscribe() }
+  }
+  else {
+    expect(result).toContain('second.example.com仍待核对')
+    expect(result).not.toContain('未核验模型结果')
+    expect(calls.native.mock.calls.filter(([,args]) => args.request?.kind==='act')).toHaveLength(1)
+  }
+})
+
+it.each(['发给我的平板', '添加到待办'] as const)('prepares the trusted two-step browser delivery after a direct chat request (%s)', async destination => {
+  const origin = 'https://lesson.example.com'
+  const state = useLibraryStore.getState().data
+  useLibraryStore.setState({data:{...state,companion:{...state.companion,permissions:{...state.companion.permissions,writeActions:true}}}})
+  useLibraryStore.getState().setCompanionBrowser({ sites:[origin],interactionSites:[origin],semanticRouting:false })
+  const requestPermission = vi.fn(async () => true)
+  const reply = await sendCompanionTurn(`请查 ${origin}/notices 的通知，然后把查询结果${destination}，可以吗？`,{requestPermission})
+  expect(reply).toContain('请在任务卡核对结果并确认交接')
+  expect(calls.native).not.toHaveBeenCalled()
+  expect(calls.generate).not.toHaveBeenCalled()
+  expect(JSON.stringify(useLibraryStore.getState().data.companion.agentAudit)).not.toContain(`${origin}/notices`)
+  expect(requestPermission).toHaveBeenCalledWith(expect.objectContaining({call:expect.objectContaining({name:'task.create', arguments:expect.objectContaining({steps:[
+    expect.objectContaining({action:'browser.query',text:`请查 ${origin}/notices 的通知`}),
+    expect.objectContaining({action:'result.deliver',deliveryKind:destination.includes('平板')?'device':'todo',source:'{{steps.0.browserResult}}'}),
+  ]})})}))
 })

@@ -166,6 +166,8 @@ final class PhoneTaskSnapshot {
                 return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input);
             case "scroll_up": return scroll(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId(), AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
             case "scroll_down": return scroll(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId(), AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+            case "scroll_left": return node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId());
+            case "scroll_right": return node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId());
             default: return false;
         }
     }
@@ -190,6 +192,8 @@ final class PhoneTaskSnapshot {
         if (has(node, AccessibilityNodeInfo.ACTION_COLLAPSE)) result.add("collapse");
         if (has(node, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) || has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId())) result.add("scroll_up");
         if (has(node, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) || has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId())) result.add("scroll_down");
+        if (has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId())) result.add("scroll_left");
+        if (has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId())) result.add("scroll_right");
         return result;
     }
 

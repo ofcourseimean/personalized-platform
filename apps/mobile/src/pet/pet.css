@@ -40,6 +40,21 @@ body,
   inset: 20% 0 0;
   opacity: .2;
 }
+.pet-status {
+  position: absolute;
+  inset-inline: 2px;
+  bottom: 1px;
+  width: fit-content;
+  max-width: calc(100% - 4px);
+  margin-inline: auto;
+  padding: 2px 3px;
+  border-radius: 8px;
+  background: #f2f5ef;
+  color: #31483f;
+  font: 600 9px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .ink-mark {
   position: relative;
   width: 22px;

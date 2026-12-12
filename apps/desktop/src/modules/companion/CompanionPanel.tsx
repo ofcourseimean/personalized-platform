@@ -13,6 +13,7 @@ import type { CompanionMessage } from '../../domain/models'
 import type { PrivacyReviewRequest } from '../privacy'
 import { PrivacyReviewCard } from './PrivacyReviewCard'
 import { AgentTaskCard } from './tasks/AgentTaskCard'
+import { openAgentTaskWorkspace } from './tasks/taskWorkspaceEvent'
 import { conversationMessages } from './conversationMessages'
 import { isLegacyBrowserSummary } from './browserHistorySummary'
 import { ConversationPrivacyToggle } from './ConversationPrivacyToggle'
@@ -102,6 +103,7 @@ export function CompanionPanel() {
       <div className="companion-panel-identity"><span className={`companion-avatar ${data.companion.expression} hair-${data.companion.appearance.hair} outfit-${data.companion.appearance.outfit}`}>隅</span><span><strong>{data.companion.name}</strong><small>{context.activeChapter?.title ?? context.activeWork?.title ?? '未授权任何创作上下文'}</small></span></div>
       <div className="companion-panel-actions">
         <ConversationPrivacyToggle disabled={busy} />
+        <button onClick={() => openAgentTaskWorkspace(task?.id)}>任务工作区</button>
         {savedMessages.length + transientMessages.length > 0 && <button aria-label="清空伙伴对话" onClick={() => {
           if (!privateSession && !window.confirm('清空普通会话？删除会同步到已配对设备；仅本机会话保留。')) return
           clearLiveStatusTarget(privateSession ? 'main:private' : 'main:ordinary')
@@ -116,7 +118,8 @@ export function CompanionPanel() {
       <option value="">跟随当前任务</option>
       {tasks.slice().reverse().map(item => <option key={item.id} value={item.id}>{item.schedule ? '定时 · ' : ''}{item.title}</option>)}
     </select>}
-    {task && <AgentTaskCard task={task} onPause={() => pauseAgentTask(task.id)} onResume={() => resumeAgentTask(task.id)} onConfirm={() => confirmAgentTaskStep(task.id)} onCancel={() => cancelAgentTask(task.id)} />}
+    {task && <AgentTaskCard task={task} onPause={() => pauseAgentTask(task.id)} onResume={() => resumeAgentTask(task.id)} onConfirm={() => confirmAgentTaskStep(task.id)} onCancel={() => cancelAgentTask(task.id)}
+      onReviewDelivery={() => openAgentTaskWorkspace(task.id)} />}
     <div className="companion-messages">
       {conversationMessages(savedMessages.slice(-8), transientMessages).map(message => <div className={message.role} key={message.id}>
         <div className="companion-message-meta">

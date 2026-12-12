@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import { connect, conflicts, invite, loadState, readPairing, recover, saveEnrollment, saveState, SyncClient, type SyncState } from '@yiyu/sync'
+import { connect, conflicts, invite, loadState, readPairing, recover, saveEnrollment, saveState, stableJson, SyncClient, type SyncProgress, type SyncState } from '@yiyu/sync'
 import { libraryRepository } from '../../infrastructure/libraryRepository'
+import { hasUncommittedEdits } from '../../state/chapterWrites'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { mergeLibrary, projectLibrary } from './libraryProjection'
 import { desktopConfigHandoff, stopDesktopConfigHandoff } from './config/nativeAdapter'
@@ -8,7 +9,7 @@ import type { SyncConfig } from '@yiyu/sync'
 import { transport } from './transport'
 
 export { transport }
-interface DeviceSyncView { state: SyncState | null; busy: boolean; error: string; configError?: string; lastSync?: string }
+interface DeviceSyncView { state: SyncState | null; busy: boolean; error: string; configError?: string; lastSync?: string; syncStatus?: SyncProgress['status'] }
 export const useDeviceSync = create<DeviceSyncView>(() => ({ state: null, busy: false, error: '' }))
 let client: SyncClient | null = null
 let started: Promise<void> | undefined
@@ -17,20 +18,21 @@ let paused = false
 let captureTimer: ReturnType<typeof setTimeout> | undefined
 const fail = (error: unknown) => { useDeviceSync.setState({ error: error instanceof Error ? error.message : '同步暂不可用；本机资料保留。' }) }
 const libraryScope = () => useLibraryStore.getState().health?.libraryPath ?? 'browser-preview'
+const committedRecords = () => projectLibrary(libraryRepository.committedData ?? useLibraryStore.getState().data)
 export function isDeviceSyncActive(config: SyncConfig) {
   return !!client && !paused && client.state.config.device === config.device && client.state.config.space === config.space && client.state.config.url === config.url && config.libraryScope === libraryScope()
 }
 function install(state: SyncState) {
   client = new SyncClient(state, {
-    read: () => projectLibrary(libraryRepository.committedData ?? useLibraryStore.getState().data),
+    read: committedRecords,
     persist: async value => { await saveState(value); useDeviceSync.setState({ state: value }) },
     transport,
     apply: async records => {
       const store = useLibraryStore.getState()
       const focused = document.activeElement?.matches('input,textarea,[contenteditable="true"]')
-      if (focused || store.saveStatus === 'saving' || store.saveStatus === 'error') return false
+      if (focused || hasUncommittedEdits() || store.saveStatus === 'saving' || store.saveStatus === 'error') return false
       // Capture jobs queued while a request was in flight must run first.
-      if (JSON.stringify(projectLibrary(store.data)) !== JSON.stringify(client?.state.baseline)) return false
+      if (stableJson(projectLibrary(store.data)) !== stableJson(client?.state.baseline)) return false
       const data = mergeLibrary(store.data, records)
       if (JSON.stringify(data) === JSON.stringify(store.data)) return true
       useLibraryStore.setState({ data, saveStatus: 'saving' })
@@ -38,7 +40,10 @@ function install(state: SyncState) {
         await libraryRepository.save(data, 'sync')
         if (useLibraryStore.getState().data === data) useLibraryStore.setState({ saveStatus: 'saved' })
         return true
-      } catch (error) { useLibraryStore.setState({ saveStatus: 'error' }); throw error }
+      } catch (error) {
+        if (useLibraryStore.getState().data === data) useLibraryStore.setState({ data: store.data, saveStatus: store.saveStatus })
+        throw error
+      }
     },
   })
   useDeviceSync.setState({ state })
@@ -50,22 +55,26 @@ export function startDeviceSync() {
     if (state && state.config.libraryScope !== libraryScope()) {
       useDeviceSync.setState({ state, error: '本机资料库位置已变化，已停止同步，避免把另一份资料传入原中枢。请先保留恢复包，再断开并重新连接。' })
     } else if (state) install(state)
-    libraryRepository.onCommitted(data => {
+    libraryRepository.onCommitted(() => {
       if (!client || paused) return
+      const owner = client
       clearTimeout(captureTimer)
-      captureTimer = setTimeout(() => { if (client && !paused) void client.capture(projectLibrary(data)).catch(fail) }, 2000)
+      captureTimer = setTimeout(() => {
+        if (owner === client && !paused && isDeviceSyncActive(owner.state.config)) void owner.capture(committedRecords).catch(fail)
+      }, 2000)
     })
   })().catch(fail)
   return started
 }
 export async function syncNow() {
   if (inFlight || !client || paused) return inFlight
+  clearTimeout(captureTimer)
   useDeviceSync.setState({ busy: true, error: '' })
-  inFlight = client.sync().then(async () => {
-    useDeviceSync.setState({ lastSync: new Date().toISOString() })
+  inFlight = client.sync().then(async progress => {
+    useDeviceSync.setState({ syncStatus: progress.status, ...(progress.status === 'caught-up' ? { lastSync: new Date().toISOString() } : {}) })
     if (client) {
       try { await desktopConfigHandoff(client.state.config)?.tick(); useDeviceSync.setState({ configError: '' }) }
-      catch { useDeviceSync.setState({ configError: '资料已同步；配置交接暂未完成，请在配置交接中检查，并确认中枢已更新。' }) }
+      catch { useDeviceSync.setState({ configError: '配置交接暂未完成，请在配置交接中检查，并确认中枢已更新。' }) }
     }
   }).catch(fail).finally(() => { inFlight = undefined; useDeviceSync.setState({ busy: false }) })
   return inFlight
@@ -101,7 +110,7 @@ export async function disconnectDevice() {
     await client?.idle()
     await saveState(null)
     client = null
-    useDeviceSync.setState({ state: null, error: '', lastSync: undefined })
+    useDeviceSync.setState({ state: null, error: '', lastSync: undefined, syncStatus: undefined })
   } finally { paused = false }
 }
 export function conflictKeys() { return client ? conflicts(client.state) : [] }

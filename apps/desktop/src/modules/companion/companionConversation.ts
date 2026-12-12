@@ -1,5 +1,5 @@
 import { createFormTool } from '../browser-connection/forms/tool'
-import { requestsForm } from '../browser-connection/forms/model'
+import { classifyFormIntent } from '../browser-connection/forms/intent'
 import type { CompanionMessage, CompanionVideoState } from '../../domain/models'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { needsLiveStatusTarget } from '../../domain/liveStatusIntent'
@@ -17,8 +17,9 @@ import { prepareOperationTurn, finishOperationTurn, offerOperationTraining } fro
 import type { OperationSelection } from '../../domain/operations/types'
 import { prepareBrowserTurn, rememberBrowserTurn, forgetBrowserTurn } from '../browser-connection/taskSession'
 import { routeBrowserTurn } from '../browser-connection/semanticSiteRouting'
+import { parseBrowserDelivery, prepareBrowserDelivery } from '../browser-connection/deliveryPlan'
 import { createLiveCompanionApplicationServices } from './liveApplicationServices'
-import { armBrowserHandoff,cancelBrowserHandoff } from '../browser-connection/managed/handoff'
+import { armBrowserHandoff,cancelBrowserHandoff,takeBrowserHandoffPlan } from '../browser-connection/managed/handoff'
 import { privateConversation } from './conversationPrivacy'
 import { inConversationLane } from './conversationLane'
 import { clearLiveStatusTarget, continueLiveStatusTurn, rememberLiveStatusTarget } from './liveStatusSession'
@@ -43,6 +44,8 @@ export interface CompanionTurnOptions {
 }
 
 export async function sendCompanionTurn(message: string, options: CompanionTurnOptions = {}) {
+  const channel=options.conversationChannel??'main'
+  const resuming = options.resumeBrowserTask ? takeBrowserHandoffPlan(channel,message) : undefined
   cancelBrowserHandoff()
   const operation = options.operation ? prepareOperationTurn(options.operation) : undefined
   const userText = operation?.message ?? message.trim()
@@ -50,38 +53,42 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const store = useLibraryStore.getState()
   const { data, temporaryCompanionWorkIds } = store
   const privateSession = privateConversation()
-  const channel=options.conversationChannel??'main'
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
   if (operation) clearLiveStatusTarget(taskChannel)
   const scheduled = !operation && !options.resumeBrowserTask && isScheduledRequest(userText)
   const folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
   const resolvedText = operation || scheduled ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
-  const prepared=operation||scheduled?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
+  const prepared=operation||scheduled||resuming?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
   const clean=prepared?.message??userText
   if (!privateSession && !folderFlow) new PrivacySession([]).sanitize(clean)
-  const taskText = operation?.goal ?? clean
+  const requestedDelivery = !operation && !scheduled && !folderFlow && !options.resumeBrowserTask ? parseBrowserDelivery(clean) : undefined
+  const taskText = operation?.goal ?? requestedDelivery?.query ?? clean
   const access = buildAgentAccess(data, temporaryCompanionWorkIds)
   const allTools = createCompanionToolRegistry(options.onVisualState)
   const registry = scheduled ? scheduledRegistry(allTools) : allTools
   const localAction = resolveDirectAction(taskText, registry.definitions(), data.companion.name)
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
   const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
-  const pendingRoute = !scheduled && !prepared?.chosenTask && !operation && !folderFlow && !localAction
+  const pendingRoute = !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
     ? routeBrowserTurn(taskText, data, fullContext.localTime, {
         signal: options.signal,
         requestPrivacyReview: options.requestPrivacyReview,
         onStart: () => options.onStatus?.({ phase: 'thinking' }),
       })
     : undefined
-  const chosenSite = prepared?.chosenTask ?? (pendingRoute ? await pendingRoute : undefined)
+  const chosenSite = resuming ?? prepared?.chosenTask ?? (pendingRoute ? await pendingRoute : undefined)
   const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled ? '' : taskText, chosenSite)
-  const formTurn = !operation && !scheduled && !folderFlow && !options.resumeBrowserTask
-    && services.browserTaskGoal?.objective === 'page' && !services.browserTaskGoal.creator && requestsForm(userText)
+  const browserDelivery = requestedDelivery ? prepareBrowserDelivery(requestedDelivery, services.browserTaskGoal) : undefined
+  const formGoal = prepared?.chosenTask || prepared?.resolvedFromClarification ? taskText : userText
+  const formIntent = classifyFormIntent(stripCompanionAddress(formGoal, data.companion.name))
+  const formTurn = !browserDelivery && !operation && !scheduled && !folderFlow && !options.resumeBrowserTask
+    && services.browserTaskGoal?.objective === 'page' && !services.browserTaskGoal.creator && !services.browserTaskGoal.stages
+    && (formIntent === 'review' || (formIntent === 'possible' && services.browserTaskGoal.intent === 'review_form'))
   if (formTurn && !services.browserTaskGoal?.clarification) {
     const {browser,permissions} = data.companion
     const task = services.browserTaskGoal!
     if (browser?.backend === 'managed' && task.origins.length === 1 && task.interactionAllowed
-        && (permissions.fullAccess || permissions.writeActions) && !task.downloadAllowed) registry.register(createFormTool(userText))
+        && (permissions.fullAccess || permissions.writeActions) && !task.downloadAllowed) registry.register(createFormTool(formGoal))
     else services.browserTaskGoal = {...task,clarification:'请指定一个已允许页面操作的网站，使用小鱼专用浏览器并开启写入权限。下载和提交请分两次进行。'}
   }
   const privateBrowserQuery = Boolean(services.browserTaskGoal) || operation?.scope === 'browser'
@@ -170,9 +177,10 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       assertAllowed: assertBrowserAllowed,
       operation,
       folderFlow,
+      browserDelivery,
     })
     if (operation) finishOperationTurn(result, options.onOperationReceipt)
-    else if (!formTurn && !scheduled && !folderFlow) offerOperationTraining(clean, result)
+    else if (!formTurn && !scheduled && !folderFlow && !browserDelivery && !services.browserTaskGoal?.stages && !result.browserActionUncertain) offerOperationTraining(clean, result)
     const askingForStreamer = result.execution.phase === 'clarifying' && needsLiveStatusTarget(stripCompanionAddress(clean, data.companion.name))
     if (!operation && !options.signal?.aborted && (askingForStreamer || result.audit.some(entry => entry.toolName === 'web.live_status' || entry.toolName === 'web.search'))) {
       rememberLiveStatusTarget(clean, data.companion.name, taskChannel)
@@ -182,7 +190,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       const role=browserTask.objective==='mail'?'mail':browserTask.objective==='page'&&/(?:通知|公告|门户)/u.test(clean)?'portal':undefined
       if(role)useLibraryStore.getState().setCompanionBrowser({preferredSites:{...useLibraryStore.getState().data.companion.browser?.preferredSites,[role]:browserTask.origins[0]}})
     }
-    if(!formTurn&&!operation&&!options.signal?.aborted&&(!browserTask?.downloadAllowed||result.execution.phase==='clarifying'))rememberBrowserTurn(browserTask,useLibraryStore.getState().data.companion,taskChannel,clean)
+    if((!formTurn || browserTask?.siteChoice)&&!operation&&!browserDelivery&&!browserTask?.stages&&!result.browserActionUncertain&&!options.signal?.aborted&&(!browserTask?.downloadAllowed||result.execution.phase==='clarifying'))rememberBrowserTurn(browserTask,useLibraryStore.getState().data.companion,taskChannel,clean)
     const transientReply = operation || folderFlow || privateBrowserQuery || result.audit.some(entry => entry.toolName.startsWith('browser.') && entry.toolName !== 'browser.status') || !data.settings.trust.retainConversationHistory
     if (transientReply) displayTransient('companion', result.text)
     else if (!options.signal?.aborted) {
@@ -193,7 +201,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     }
     const handoff=services.browserHandoff?.()
     const browserVerified=result.audit.some(item=>['browser.verify','browser.verify_collection'].includes(item.toolName)&&item.resultStatus==='success')
-    if(!formTurn&&handoff&&!browserVerified&&!operation&&!options.signal?.aborted)armBrowserHandoff(channel,clean,handoff.origin,handoff.epoch)
+    if(!formTurn&&handoff&&(!browserVerified||handoff.resumeTask)&&!result.browserActionUncertain&&!operation&&!options.signal?.aborted)armBrowserHandoff(channel,clean,handoff.origin,handoff.epoch,handoff.resumeTask)
     return result.text
   } finally {
     if(options.signal?.aborted){forgetBrowserTurn(taskChannel);clearFolderChoice(taskChannel);clearLiveStatusTarget(taskChannel)}

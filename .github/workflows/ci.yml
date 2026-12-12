@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - feature/multi-device
     tags:
       - 'v*'
 
@@ -31,4 +32,38 @@ jobs:
       - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: pnpm build
       - run: pnpm hub:test
+      - name: Edge isolated fixtures
+        run: |
+          node scripts/managed-browser-form-fixture.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/managed-browser-journey-check.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/browser-observe-fixture.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/managed-browser-lifecycle-fixture.mjs
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm agent:benchmark
       - run: pnpm mobile:build
+      - name: Native Android and phone evidence
+        working-directory: apps/mobile/android
+        run: |
+          javac -d "$RUNNER_TEMP" app/src/main/java/com/yiyu/mobile/{PhoneActionPolicy,PhoneTaskEvidence,PetGeometry,PetAmbientMotion}.java checks/*.java
+          java -cp "$RUNNER_TEMP" com.yiyu.mobile.PhoneTaskEvidenceCheck
+          java -cp "$RUNNER_TEMP" com.yiyu.mobile.PetAmbientMotionCheck
+          bash gradlew --no-daemon assembleDebug lintDebug assembleRelease

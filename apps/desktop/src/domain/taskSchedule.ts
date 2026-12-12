@@ -35,7 +35,7 @@ export function nextOccurrence(task: AgentTask, now = Date.now()): Partial<Agent
     steps: task.steps.map(step => ({
       ...step, status: 'pending', startedAt: undefined, completedAt: undefined, error: undefined,
       result: undefined, confirmed: undefined, confirmationRequired: undefined, dispatchPending: undefined,
-      waitUntil: undefined, blocked: undefined, conditionCheck: undefined,
+      waitUntil: undefined, blocked: undefined, conditionCheck: undefined, retryCount: undefined,
     })),
   }
 }

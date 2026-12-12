@@ -3,6 +3,7 @@ import type { AgentTask, AgentTaskAction, AgentTaskCondition, AgentTaskFailurePo
 import { agentDestinations } from './featureContract'
 import { normalizeTaskCondition } from '../../task-kernel/taskCondition'
 import { assertPriorTaskReferences } from '../../task-kernel/taskReferences'
+import { browserResultIndex } from '../../task-kernel/taskDelivery'
 import { taskReadCanPlan } from './taskActionRegistry'
 import { validateTaskArgumentTemplate } from './taskArguments'
 import type { AgentToolDefinition } from './types'
@@ -19,6 +20,7 @@ export interface AgentTaskStepDraft {
   toolName?: string
   arguments?: Record<string, unknown>
   condition?: AgentTaskCondition
+  deliveryKind?: 'todo' | 'device'
 }
 
 export interface AgentTaskDraft {
@@ -28,7 +30,7 @@ export interface AgentTaskDraft {
   steps: AgentTaskStepDraft[]
 }
 
-const actions = new Set<AgentTaskAction>(['browser.query', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'])
+const actions = new Set<AgentTaskAction>(['browser.query', 'result.deliver', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'])
 const failurePolicies = new Set<AgentTaskFailurePolicy>(['retry', 'replan', 'ask', 'stop'])
 
 function requiredText(value: unknown, label: string, maximum: number) {
@@ -64,6 +66,18 @@ export function createAgentTaskFromDraft(input: AgentTaskDraft, now = new Date()
     if (step.action === 'browser.query') {
       step.text = requiredText(step.text, '网页查询目标', 300)
       if (recording || /\{\{|https?:\/\/[^\s]*[?#@]|密码|验证码|令牌/iu.test(step.text)) throw new Error('网页查询请使用不含凭据和动态引用的普通目标，并在录屏之外执行。')
+      step.failurePolicy = 'ask'
+    }
+    if (step.action === 'result.deliver') {
+      if (recording || input.schedule !== undefined || !draft.deliveryKind || !['todo', 'device'].includes(draft.deliveryKind)) {
+        throw new Error('结果交接需要选择待办或配对设备，并在非录制、非定时任务中执行。')
+      }
+      const source = browserResultIndex(step.source)
+      if (source === undefined || source >= index || input.steps[source].action !== 'browser.query') {
+        throw new Error('只可交接本任务已有网页查询的结果引用。')
+      }
+      if ((step.destination?.length ?? 0) > 80 || /\{\{|https?:|[\r\n]/u.test(step.destination ?? '')) throw new Error('交接目标应为普通名称。')
+      step.deliveryKind = draft.deliveryKind
       step.failurePolicy = 'ask'
     }
     if (step.action === 'app.open' && (!step.destination || !agentDestinations.includes(step.destination))) throw new Error(`第 ${index + 1} 步缺少受支持的页面目标`)

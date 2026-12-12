@@ -1,3 +1,6 @@
+import { courseOccursOn, isTodoCompletedOn, quotaTodoProgress, recurringTodoOccursOn } from '../../planner/plannerDates'
+import { formatLocalDate } from '../../../domain/localDate'
+import { rankedMemories } from './rankedMemories'
 import type { AgentTask, LibraryData } from '../../../domain/models'
 import type { AgentRitualServices } from './ritualTools'
 import type { PublicReadServices } from '../web/publicReadServices'
@@ -7,6 +10,11 @@ import { matchOperations, operationDraftOf } from '../../../domain/operations/ca
 import { operationParameters } from '../../../domain/operations/method'
 import type { AgentAssignmentServices } from './assignmentTools'
 import { assignmentOccurrences, validAssignmentDate } from '../../../domain/assignments/dates'
+
+function checkRange(from?:string,to?:string) {
+  for (const date of [from,to]) if (date !== undefined && !validAssignmentDate(date)) throw new Error('请使用有效日期 YYYY-MM-DD')
+  if (from && to && from > to) throw new Error('开始日期不能晚于结束日期')
+}
 
 export interface AgentDataAccess {
   workIds: Set<string>
@@ -37,7 +45,7 @@ export interface AgentApplicationServices extends AgentRitualServices, AgentAssi
   getRecord(type: string, id: string): unknown | undefined
   listTodos(date?: string, status?: string): unknown[]
   listCalendarEvents(from?: string, to?: string): unknown[]
-  listCourses(day?: string): unknown[]
+  listCourses(day?: string, date?: string): unknown[]
   searchDiary(query?: string, from?: string, to?: string): unknown[]
   getDiary(date: string): unknown | undefined
   getMoodDay(date: string): unknown[]
@@ -91,6 +99,11 @@ export function createAgentApplicationServices(data: LibraryData, access: AgentD
   return {
     ...writes,
     findOperations(query) { return access.memories ? matchOperations(data.companion.operations ?? [], query) : [] },
+    getMethodForHint(id) {
+      if (!access.memories) return
+      return data.companion.operations?.find(item=>item.id===id && item.enabled &&
+        (item.source!=='automatic' || data.companion.operationLearning?.enabled!==false))
+    },
     getOperation(id) {
       const method = access.memories ? data.companion.operations?.find(item => item.id === id && item.enabled) : undefined
       return method ? { id: method.id, revision: method.revision, ...operationDraftOf(method), parameters: operationParameters(method), source: method.source, pattern: method.pattern } : { found: false }
@@ -162,36 +175,50 @@ export function createAgentApplicationServices(data: LibraryData, access: AgentD
     },
     listTodos(date, status = 'all') {
       if (!access.todos) return []
-      return data.planner.todos.filter((todo) => {
-        const completed = !todo.repeat || todo.repeat === 'none' ? todo.completed : Boolean(date && todo.completedDates?.includes(date))
-        return status === 'all' || (status === 'completed' ? completed : !completed)
-      }).slice(0, 100).map((todo) => ({ ...todo, quotaCompletions: todo.quotaCompletions?.length ?? 0 }))
+      checkRange(date)
+      const day = date ?? formatLocalDate()
+      return data.planner.todos.flatMap(todo => {
+        if (date && !recurringTodoOccursOn(todo,date,data.planner.holidayDates)) return []
+        const completed = isTodoCompletedOn(todo,day)
+        if (status !== 'all' && (status === 'completed') !== completed) return []
+        const progress = todo.repeat === 'quota' ? quotaTodoProgress(todo,day) : undefined
+        return [{ ...todo, note: todo.taskPrivateNote ? '' : todo.note, completed,
+          quotaCompletions: progress?.count ?? 0, quotaTarget: progress?.target }]
+      })
     },
     listCalendarEvents(from, to) {
       if (!access.calendar) return []
+      checkRange(from,to)
       return data.planner.calendarEvents.filter((event) => (!from || event.date >= from) && (!to || event.date <= to)).sort((a, b) => `${a.date} ${a.time ?? ''}`.localeCompare(`${b.date} ${b.time ?? ''}`)).slice(0, 100)
     },
-    listCourses(day) {
+    listCourses(day,date) {
       if (!access.courses) return []
-      const dayNumber = day ? Number(day) : undefined
-      return data.planner.courses.filter((course) => !dayNumber || course.day === dayNumber).map((course) => ({ ...course }))
+      checkRange(date)
+      if (day !== undefined && !/^[1-7]$/.test(day)) throw new Error('星期需在 1 至 7 之间')
+      return data.planner.courses
+        .filter(course => (!day || course.day === Number(day)) && (!date || courseOccursOn(course,date,data.planner.term)))
+        .sort((a,b)=>a.day-b.day || a.period-b.period).map(course=>({...course}))
     },
     searchDiary(query, from, to) {
       if (!access.diary) return []
+      checkRange(from,to)
       const needle = query?.trim().toLocaleLowerCase()
       return data.planner.diaryEntries.filter((entry) => (!from || entry.date >= from) && (!to || entry.date <= to) && (!needle || `${entry.title}\n${entry.content}`.toLocaleLowerCase().includes(needle))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30).map((entry) => ({ date: entry.date, title: entry.title, excerpt: excerpt(entry.content, needle ?? ''), updatedAt: entry.updatedAt }))
     },
     getDiary(date) {
       if (!access.diary) return undefined
+      checkRange(date)
       const entry = data.planner.diaryEntries.find((item) => item.date === date)
       return entry ? { ...entry, content: entry.content.slice(0, 6000) } : undefined
     },
     getMoodDay(date) {
       if (!access.mood) return []
+      checkRange(date)
       return data.planner.moodEntries.filter((entry) => entry.date === date).map((entry) => ({ period: entry.period, points: entry.points, note: entry.note }))
     },
     getMoodSummary(range, referenceDate) {
       if (!access.mood) return { entries: [] }
+      checkRange(referenceDate)
       const reference = new Date(`${referenceDate}T12:00:00`)
       const start = range === 'month' ? new Date(reference.getFullYear(), reference.getMonth(), 1, 12) : new Date(reference)
       if (range === 'week') start.setDate(start.getDate() - ((start.getDay() + 6) % 7))
@@ -205,12 +232,12 @@ export function createAgentApplicationServices(data: LibraryData, access: AgentD
     },
     listDailyQuestions(from, to) {
       if (!access.dailyQuestions) return []
+      checkRange(from,to)
       return data.planner.dailyQuestions.filter((item) => (!from || item.date >= from) && (!to || item.date <= to)).slice(-90)
     },
     searchMemories(query) {
       if (!access.memories) return []
-      const needle = query?.trim().toLocaleLowerCase()
-      return data.companion.memories.filter((item) => item.authorized && (!needle || item.content.toLocaleLowerCase().includes(needle))).slice(-30).map(({ id, content, sourceLabel, updatedAt, confidence }) => ({ id, content, sourceLabel, updatedAt, confidence }))
+      return rankedMemories(data.companion.memories,query,access.workIds)
     },
     listAnswerBookFavorites(query) {
       if (!access.answerBook) return []

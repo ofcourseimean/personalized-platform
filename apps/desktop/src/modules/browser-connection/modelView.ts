@@ -3,7 +3,7 @@ import { attachmentDate } from './attachmentSelection'
 
 // Fixed vocabulary only. A name may contain a private subject/account even
 // after conventional redaction, so never forward its unrecognized remainder.
-const vocabulary=/未读|已读|收件箱|邮件|消息|通知|公告|课程|作业|日程|动态|关注|直播|下一页|上一页|下一|上一|更多|查看|浏览|展开|收起|搜索|查询|查找|关键词|筛选|状态|排序|最新|最早|从新到旧|从旧到新|升序|降序|全部|时间|日期|起始|开始|结束|截止|月份|关闭|取消|返回|向上|向下|课件|资料|下载|附件|列表|详情|目录|刷新|过滤|章节|资源|滚动|一屏|YYYY-MM-DD|YYYY-MM|inbox|unread|search|filter|sort|next|previous|date|start|end|newest|oldest|ascending|descending|all|close|cancel/giu
+const vocabulary=/未读|已读|收件箱|邮件|消息|通知|公告|课程|作业|日程|动态|关注|直播|下一页|上一页|下一|上一|更多|查看|浏览|展开|收起|搜索|查询|查找|关键词|筛选|状态|排序|类别|类型|分组|学期|学年|页码|选项|最新|最早|从新到旧|从旧到新|升序|降序|全部|时间|日期|起始|开始|结束|截止|月份|关闭|取消|返回|向上|向下|课件|资料|下载|附件|列表|详情|目录|刷新|过滤|章节|资源|滚动|一屏|YYYY-MM-DD|YYYY-MM|inbox|unread|search|filter|sort|next|previous|date|start|end|newest|oldest|ascending|descending|all|close|cancel|category|group|semester|option/giu
 const object=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
 export function controlLabel(raw:unknown,index:number){
   if (typeof raw === 'string' && /^(?:返回上一页|向[上下]滚动一屏(?:（区域 [1-9]\d?）)?)$/u.test(raw)) return raw
@@ -27,7 +27,9 @@ function pageView(value:unknown,content=false,goal=''){
     controls:controls.map((value,index)=>{
       const control=object(value),name=String(control.name??''),choices=control.operation==='select'&&name.includes('（')&&name.endsWith('）')?name.slice(name.indexOf('（')+1,-1).split('、').slice(0,20).map((option,index)=>({value:`option:${index}`,label:controlLabel(option,index),matchesRequest:matchesRequest(option,goal)})):undefined
       const documentDate=control.operation==='download'?attachmentDate(name):undefined
-      return {id:control.id,operation:control.operation,name:control.operation==='download'?`附件 ${index+1}`:controlLabel(name,index),matchesRequest:matchesRequest(name,goal),...(documentDate?{documentDate}:{}),...(choices?{choices}:{})}
+      const dateControl = control.operation === 'invoke' && /日期|日期范围|日历|哪天|今天|昨天|明天|上周|本周|下周|本月|下月|\d月/iu.test(goal)
+        && /^日期 \d{4}(?:[-/]\d{1,2}[-/]\d{1,2}|年\d{1,2}月\d{1,2}日)$/u.test(name)
+      return {id:control.id,operation:control.operation,name:control.operation==='download'?`附件 ${index+1}`:dateControl?name:controlLabel(name,index),matchesRequest:matchesRequest(name,goal),...(documentDate?{documentDate}:{}),...(choices?{choices}:{})}
     }),privacyView:content?'reviewed_excerpt':'controls_and_statistics',bodyWithheld:!content}
 }
 function envelopeView(value:unknown,goal:string){

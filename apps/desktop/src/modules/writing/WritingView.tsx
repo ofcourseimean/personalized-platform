@@ -1,3 +1,4 @@
+import { flushChapter, hasPendingChapter, stageEdit } from '../../state/chapterWrites'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -90,11 +91,12 @@ export function WritingView() {
       if (!chapter) return
       const content = currentEditor.getJSON()
       const plainText = currentEditor.getText({ blockSeparator: '\n' })
+      stageEdit({chapterId:chapter.id,content,plainText,save:saveChapter})
       if (recoveryTimer.current) clearTimeout(recoveryTimer.current)
-      recoveryTimer.current = setTimeout(() => { void saveRecoveryDraft(chapter.id, content, plainText) }, 120)
+      recoveryTimer.current = setTimeout(() => { if (hasPendingChapter(chapter.id)) void saveRecoveryDraft(chapter.id, content, plainText).catch(()=>flushChapter(chapter.id)) }, 120)
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => {
-        void saveChapter(chapter.id, content, plainText)
+        void flushChapter(chapter.id)
       }, 650)
       setSlashOpen(currentEditor.getText().endsWith('/'))
     },
@@ -114,7 +116,14 @@ export function WritingView() {
   useEffect(() => {
     setOfferedDraftId(chapterId && draftsRef.current[chapterId] ? chapterId : null)
   }, [chapterId])
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); if (sessionTimer.current) clearTimeout(sessionTimer.current); if (recoveryTimer.current) clearTimeout(recoveryTimer.current) }, [])
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); if (sessionTimer.current) clearTimeout(sessionTimer.current); if (recoveryTimer.current) clearTimeout(recoveryTimer.current); if (chapterId) void flushChapter(chapterId) }, [chapterId])
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !chapter || work?.locked || hasPendingChapter(chapter.id)) return
+    // TipTap normalizes omitted defaults. Compare using its schema for external revisions only.
+    if (chapter.content.type === 'doc' && !editor.state.doc.eq(editor.schema.nodeFromJSON(chapter.content))) {
+      editor.commands.setContent(chapter.content, { emitUpdate: false })
+    }
+  }, [editor, chapter, work?.locked])
   const previewVersion = useMemo(() => chapter?.versions.find((version) => version.id === previewVersionId), [chapter?.versions, previewVersionId])
   const companionEnabled = data.settings.showRightPanel && (data.settings.modules.find((module) => module.id === 'companion')?.enabled ?? false)
 
@@ -154,7 +163,7 @@ export function WritingView() {
     if (recoveryTimer.current) clearTimeout(recoveryTimer.current)
     timer.current = null
     recoveryTimer.current = null
-    await saveChapter(chapter.id, editor.getJSON(), editor.getText({ blockSeparator: '\n' }))
+    if (!await flushChapter(chapter.id)) throw new Error('当前章节保存失败，已停止整书替换。')
     if (useLibraryStore.getState().saveStatus === 'error') throw new Error('当前章节保存失败，已停止整书替换。')
   }
 

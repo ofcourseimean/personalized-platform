@@ -1,3 +1,4 @@
+import { withWriteReceipts } from '../../../state/writeReceipts'
 import type { AgentApplicationServices } from './applicationServices'
 import type { AgentJsonSchemaProperty, AgentToolCall, AgentToolDefinition, AgentToolExecutionContext, AgentToolResult } from './types'
 
@@ -52,7 +53,7 @@ export class AgentToolRegistry {
     const args = validateArguments(tool.definition, call.arguments)
     if (!args) return { success: false, error: { code: 'InvalidArguments', message: `工具 ${call.name} 的参数不符合 schema` } }
     try {
-      return { success: true, data: await tool.execute(args, services, context) }
+      return { success: true, data: await withWriteReceipts(() => tool.execute(args, services, context)) }
     } catch (error) {
       const browserCode=call.name.startsWith('browser.')&&error instanceof Error?(error as Error&{browserCode?:string}).browserCode:undefined
       return { success: false, error: { code: 'ExecutionFailed', message: error instanceof Error ? error.message : '工具执行失败',...(['BROWSER_STALE','BROWSER_ACTION_BLOCKED','BROWSER_ACTION_UNKNOWN','BROWSER_NO_PROGRESS','BROWSER_PAGE_PENDING','BROWSER_BUDGET','BROWSER_ARGUMENT','BROWSER_SITE_PERMISSION'].includes(browserCode??'')?{browserCode}:{}) } }

@@ -37,9 +37,9 @@ export function siteDirectory(settings: BrowserSettings) {
   for (const profile of settings.profiles ?? []) {
     if (!settings.sites.includes(profile.origin)) continue
     const preset = cards.get(profile.origin)
-    const purpose = profile.purpose ?? preset?.purpose
-    const abilities = profile.abilities ?? preset?.abilities
-    if (!purpose || !abilities?.length) continue
+    if (!preset && !profile.label) continue
+    const purpose = profile.purpose ?? preset?.purpose ?? '用户已授权的网站'
+    const abilities = profile.abilities?.length ? profile.abilities : preset?.abilities ?? ['查看当前授权页面']
     cards.set(profile.origin, { ...preset, ...profile, label: profile.label || preset?.label || new URL(profile.origin).hostname, purpose, abilities })
   }
   return [...cards.values()]

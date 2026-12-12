@@ -1,8 +1,9 @@
-import { capture, conflicts, heads, materialize, receive, resolve } from './engine'
-import type { Exchange, Records, SyncState, Transport } from './types'
+import { capture, planApplication, receive, resolve } from './engine'
+import type { Exchange, Records, SyncProgress, SyncState, Transport } from './types'
 import { stableJson } from './types'
 import { serverUrl } from './connection'
 import { open } from './crypto'
+import { historyOf } from './history'
 
 export interface SyncAdapter {
   read(): Records
@@ -29,74 +30,103 @@ export class SyncClient {
     await this.adapter.persist(next)
     this.state = next
   }
-  capture(records: Records) {
+  /** A capture supplier is evaluated inside the queue against the currently committed library. */
+  capture(records: Records | (() => Records)) {
     this.pendingCaptures++
     return this.run(async () => {
       try {
-        const next = structuredClone(this.state)
-        await capture(next, records)
-        await this.commit(next)
+        await this.recoverApplication()
+        await this.captureCurrent(typeof records === 'function' ? records() : records)
       } finally {
         this.pendingCaptures--
       }
     })
   }
-  private async apply() {
-    if (this.pendingCaptures) return
-    const next = structuredClone(this.state)
-    const records = materialize(next)
-    // Keep the visible local copy while two branches need a decision.
-    for (const key of conflicts(next)) {
-      if (next.baseline[key]) records[key] = next.baseline[key]
-      else delete records[key]
-    }
-    if (!(await this.adapter.apply(records))) return
-    next.baseline = records
-    for (const key of new Set(next.operations.map((item) => item.key))) {
-      const versions = heads(next, key)
-      if (versions.length === 1) next.selected[key] = versions[0].id
-    }
-    await this.commit(next)
+  private async captureCurrent(records: Records) {
+    const next = draft(this.state)
+    if (await capture(next, records)) await this.commit(next)
   }
-  sync() {
+  private async recoverApplication() {
+    const application = this.state.application
+    if (!application) return
+    const observed = this.adapter.read()
+    const baseline = { ...this.state.baseline }, selected = { ...this.state.selected }
+    // If app storage committed before the sync journal did, recognize only
+    // values actually present now. Diverging local edits retain their ancestry.
+    for (const key of new Set([...Object.keys(application.records), ...Object.keys(baseline)])) {
+      const value = application.records[key]
+      if (value === observed[key] || stableJson(value) === stableJson(observed[key])) {
+        if (value) baseline[key] = value
+        else delete baseline[key]
+        if (application.selected[key]) selected[key] = application.selected[key]
+      }
+    }
+    await this.commit({ ...this.state, baseline, selected, application: undefined })
+  }
+  private async apply(): Promise<boolean> {
+    if (this.pendingCaptures) return false
+    const application = planApplication(this.state)
+    if (stableJson(application.records) === stableJson(this.state.baseline)) {
+      if (stableJson(application.selected) !== stableJson(this.state.selected)) {
+        await this.commit({ ...this.state, selected: application.selected })
+      }
+      return true
+    }
+    await this.commit({ ...this.state, application })
+    if (this.pendingCaptures || !(await this.adapter.apply(application.records))) {
+      await this.commit({ ...this.state, application: undefined })
+      return false
+    }
+    await this.commit({ ...this.state, baseline: application.records, selected: application.selected, application: undefined })
+    return true
+  }
+  sync(): Promise<SyncProgress> {
     return this.run(async () => {
-      const initial = structuredClone(this.state)
-      await capture(initial, this.adapter.read())
-      await this.commit(initial)
-      let more = true
-      for (let page = 0; page < 64 && (more || this.state.pending.length); page++) {
-        const sending = this.state.pending.slice(0, 4)
+      await this.recoverApplication()
+      await this.captureCurrent(this.adapter.read())
+      let pages = 0, more = true, pending = draft(this.state), dirty = false
+      while (pages < 64 && (more || pending.pending.length)) {
+        const sending = pending.pending.slice(0, 4)
         const response = (await this.adapter.transport(
-          this.state.config.url,
+          pending.config.url,
           '/v1/exchange',
-          this.state.config.token,
-          { after: this.state.cursor, envelopes: sending },
+          pending.config.token,
+          { after: pending.cursor, envelopes: sending },
         )) as Exchange
         if (
-          response.space !== this.state.config.space ||
-          !Array.isArray(response.entries) ||
-          response.entries.length > 4 ||
-          typeof response.more !== 'boolean'
-        )
-          throw new Error('中枢身份或协议不匹配；未应用。')
-        const next = structuredClone(this.state)
+          response?.space !== pending.config.space ||
+          !Array.isArray(response.entries) || response.entries.length > 4 ||
+          typeof response.more !== 'boolean' || (response.more && !response.entries.length) ||
+          response.cursor !== pending.cursor + response.entries.length ||
+          response.entries.some((row, index) => row.seq !== pending.cursor + index + 1)
+        ) throw new Error('中枢身份或同步历史不匹配，未跳过记录。')
         for (const row of response.entries) {
-          if (row.seq !== next.cursor + 1) throw new Error('同步历史不连续；未跳过缺失内容。')
-          await receive(next, row.envelope)
-          next.cursor = row.seq
+          await receive(pending, row.envelope)
+          pending.cursor = row.seq
+          pending.cursorOperationId = row.envelope.id
         }
-        if (response.cursor !== next.cursor) throw new Error('同步游标无效。')
         const acknowledged = new Set(sending.map((item) => item.id))
-        next.pending = next.pending.filter((item) => !acknowledged.has(item.id))
-        await this.commit(next)
+        if (acknowledged.size) pending.pending = pending.pending.filter((item) => !acknowledged.has(item.id))
         more = response.more
+        pages++
+        dirty ||= Boolean(response.entries.length || acknowledged.size || pending.more !== more)
+        pending.more = more
+        if (dirty && pages % 16 === 0) {
+          dirty = false
+          await this.commit(pending)
+          pending = draft(pending)
+        }
       }
-      await this.apply()
+      if (dirty) await this.commit(pending)
+      if (more || pending.pending.length) return { status: 'exchanging', pages, cursor: this.state.cursor }
+      const applied = await this.apply()
+      return { status: applied ? 'caught-up' : 'awaiting-application', pages, cursor: this.state.cursor }
     })
   }
   resolve(key: string, choice: string) {
     return this.run(async () => {
-      const next = structuredClone(this.state)
+      await this.recoverApplication()
+      const next = draft(this.state)
       await resolve(next, key, choice)
       await this.commit(next)
       await this.apply()
@@ -130,15 +160,19 @@ export class SyncClient {
         if (
           cursor &&
           row.seq === cursor &&
-          !this.state.operations.some((item) => stableJson(item) === stableJson(operation))
+          ((this.state.cursorOperationId && operation.id !== this.state.cursorOperationId)
+            || stableJson(historyOf(this.state).byId.get(operation.id)) !== stableJson(operation))
         )
           throw new Error('目标中枢不是已收到的历史，原连接未改变。')
       }
       if (cursor && !proof.entries.length)
         throw new Error('目标中枢备份较旧，未回退同步历史，原连接未改变。')
-      const next = structuredClone(this.state)
-      next.config.url = url
+      const next = { ...this.state, config: { ...this.state.config, url } }
       await this.commit(next)
     })
   }
+}
+
+function draft(state: SyncState): SyncState {
+  return { ...state, operations: [...state.operations], pending: [...state.pending], selected: { ...state.selected } }
 }

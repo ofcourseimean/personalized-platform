@@ -18,6 +18,7 @@ export interface BrowserServices {
   browserFormTarget?(ref: import('./forms/model').FormRef): void
   browserLocate?(request: LocateRequest): ReturnType<BrowserExecution['locate']>
   browserTaskGoal?: BrowserTaskGoal
+  browserNextStage?(origin: string): void
   assertBrowserAuthority?(): void
   authorizeBrowserQueryEgress?():void
   browserStatus?(): Promise<BrowserConnectionStatus>
@@ -28,7 +29,7 @@ export interface BrowserServices {
   browserExtract?(request: PageEvidenceRequest): Promise<{ excerpts: string[]; truncated: boolean }>
   browserVerify?(request:BrowserEvidenceRequest):Promise<unknown>
   browserContent?(request:{origin:string;tabId:number}):Promise<BrowserSnapshot&{contentReview:true}>
-  browserHandoff?():{origin:string;epoch:number}|undefined
+  browserHandoff?():{origin:string;epoch:number;resumeTask?:BrowserTaskGoal}|undefined
   browserCollect?(request:CollectionRequest):Promise<unknown>
   browserVerifyCollection?(request:CollectionEvidence):Promise<unknown>
 }
@@ -40,9 +41,12 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const attachmentDestination = task?.downloadAllowed ? requestedAttachmentDestination(goal, initial.companion.computer) : undefined
   let attachmentReceipt: string | undefined
   const requested = task?.origins ?? []
+  const stages = task?.stages ?? []
+  let stageIndex = 0, stageVerified = false
+  const acceptsOrigin = (origin: string) => stages.length ? stages[stageIndex]?.origin === origin : requested.includes(origin)
   const execution=new BrowserExecution(task,goal)
   let loginUsed = false
-  let handoff:{origin:string;epoch:number}|undefined
+  let handoff:{origin:string;epoch:number;resumeTask?:BrowserTaskGoal}|undefined
   let reads=0,actions=0,contentReads=0,collecting=false,uncertainAction=false,actionInFlight=false
   const deadline=Date.now()+BROWSER_AGENT_LIMITS.elapsedMs
   const collection=new BrowserCollection(request=>services.browserRead!(request),goal,task)
@@ -82,6 +86,17 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       }
     },
     browserHandoff:()=>handoff,
+    browserNextStage(origin) {
+      guard()
+      if (!stageVerified || uncertainAction || actionInFlight || collecting || stages[stageIndex + 1]?.origin !== origin) {
+        throw browserNativeError('BROWSER_SITE_PERMISSION:')
+      }
+      stageIndex++
+      stageVerified = false
+      handoff = undefined
+      execution.clearObservations()
+      collection.clear()
+    },
     browserFormTarget(ref) {
       guard()
       const {permissions,browser} = useLibraryStore.getState().data.companion
@@ -93,18 +108,20 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     },
     browserLocate(request) {
       guard()
-      if (!requested.includes(request.origin)) throw browserNativeError('BROWSER_SITE_PERMISSION:')
+      if (!acceptsOrigin(request.origin)) throw browserNativeError('BROWSER_SITE_PERMISSION:')
       return execution.locate(request)
     },
     async browserExtract(request) {
       guard()
       const expected = execution.observedLocation(request)
-      if (!requested.includes(request.origin) || !expected) throw browserNativeError('BROWSER_STALE:', 'managed_browser_request')
+      if (!acceptsOrigin(request.origin) || !expected) throw browserNativeError('BROWSER_STALE:', 'managed_browser_request')
       const fresh = await services.browserRead!({ kind: 'observe', origin: request.origin, tabId: request.tabId })
       const page = fresh.data as { observationId?: string; url?: string } | undefined
       if (fresh.verified !== true || !page?.observationId || page.url !== expected) throw browserNativeError('BROWSER_STALE:', 'managed_browser_request')
       guard()
-      return execution.extract({ ...request, observationId: page.observationId })
+      const evidence = execution.extract({ ...request, observationId: page.observationId })
+      if (evidence.excerpts.length) stageVerified = true
+      return evidence
     },
     async browserCreatorActivity() {
       guard()
@@ -132,7 +149,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       guard();if(!managed)throw new Error('连续浏览目前只在专用浏览器启用，兼容模式仍可逐页观察')
       if (uncertainAction || actionInFlight) throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
       if(!/(?:全部|所有|查全|多页|翻页|逐页|连续|继续查找|汇总|all\b|pages?\b)/iu.test(goal))throw new Error('本次只要求普通查询，未授权连续翻页；如需汇总请明确范围')
-      if(!requested.includes(request.origin)||!initial.companion.browser?.interactionSites?.includes(request.origin))throw new Error('本次目标尚未允许页面导航与检索')
+      if(!acceptsOrigin(request.origin)||!initial.companion.browser?.interactionSites?.includes(request.origin))throw new Error('本次目标尚未允许页面导航与检索')
       collecting = true
       try {
         const result = await collection.collect(request)
@@ -142,7 +159,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
         collecting = false
       }
     },
-    async browserVerifyCollection(request){guard();const result=await collection.verify(request);guard();return result},
+    async browserVerifyCollection(request){guard();const result=await collection.verify(request);guard();stageVerified = result.goalVerified === true;return result},
     browserTaskGoal: task,
     async browserContent(request){
       guard()
@@ -157,12 +174,14 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     authorizeBrowserQueryEgress(){guard();if(!task?.origins.length||task.clarification||initial.companion.browser?.confirmQueryEgress)throw new Error('本次查询没有自动脱敏发送许可')},
     async browserVerify(request){
       guard();const expected = execution.observedLocation(request)
-      if(!requested.includes(request.origin)||!execution.owns(request))throw new Error('证据不属于本次当前页面')
+      if(!acceptsOrigin(request.origin)||!execution.owns(request))throw new Error('证据不属于本次当前页面')
       const fresh=await services.browserRead!({kind:'observe',origin:request.origin,tabId:request.tabId})
       guard();const page=fresh.data as {observationId?:string;url?:string}
       if(fresh.verified !== true || !expected || page?.url !== expected) throw browserNativeError('BROWSER_STALE:')
       if(!page.observationId)throw new Error('现场页面无法重新核验')
-      return execution.verify({...request,observationId:page.observationId})
+      const result = execution.verify({...request,observationId:page.observationId})
+      stageVerified = result.goalVerified
+      return result
     },
     async browserStatus() {
       if(managed){guard();return configureManagedBrowser()}
@@ -186,7 +205,9 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
         throw Object.assign(new Error(`本轮已达到${limits.actions}次低风险页面动作上限，可核验已有证据。`), { browserCode: 'BROWSER_BUDGET' })
       }
       const origin = browserOrigin(request.origin)
-      if (!requested.includes(origin) || (request.kind === 'followed_live' && (task?.objective !== 'followed_live' || !bilibiliBrowserSites.every(site => requested.includes(site))))) throw new Error(task?.clarification ?? '当前用户请求没有明确这个网站或用途；不可自行遍历其他已授权网站')
+      if (!acceptsOrigin(origin) || (request.kind === 'followed_live' && (task?.objective !== 'followed_live' || !bilibiliBrowserSites.every(site => requested.includes(site))))) {
+        throw Object.assign(new Error(task?.clarification ?? '当前用户请求没有明确这个网站或用途，或本轮尚未核验上一站。'), { browserCode: 'BROWSER_SITE_PERMISSION' })
+      }
       // This flag is program-owned and independently opted into per website.
       // Neither model tool arguments nor untrusted page text can grant login.
       if(acting&&!initial.companion.browser?.interactionSites?.includes(origin))throw Object.assign(new Error('本网站尚未允许页面导航与检索，请在网站设置中单独勾选；未执行操作'), { browserCode: 'BROWSER_SITE_PERMISSION' })
@@ -246,7 +267,15 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
             request: { ...readRequest, queryMode: 'background', ...(cachedLogin ? { cachedLogin: true } : {}) }, expectedEpoch: status.epoch,
           })
           const data = result.data as { loginState?: string; attachment?: { receiptId?: string } }
-          if (result.verified === true && data?.loginState?.startsWith('managed_')) handoff = { origin, epoch: status.epoch }
+          if (result.verified === true && data?.loginState?.startsWith('managed_') && !uncertainAction) {
+            const remaining = stages.slice(stageIndex)
+            const resumeTask = remaining.length ? {
+              objective: 'page' as const,
+              origins: remaining.map(stage => stage.origin), candidates: remaining.map(stage => stage.origin),
+              interactionAllowed: remaining.some(stage => stage.interactionAllowed), stages: remaining,
+            } : undefined
+            handoff = { origin, epoch: status.epoch, resumeTask }
+          }
           if (result.verified === true && readRequest.interaction?.operation === 'download') attachmentReceipt = data?.attachment?.receiptId
           return result
         }

@@ -11,6 +11,7 @@ interface PetState {
   visible: boolean
   phase: VoicePhase
   pose?: string
+  status?: string
 }
 const initial: PetState = {
   style: 'figurine',
@@ -51,6 +52,7 @@ export function PetStage() {
       if (!['idle', 'listening', 'thinking', 'speaking', 'error'].includes(next.phase)) return
       setState({
         ...next,
+        status: next.status && ['正在听', '处理中', '正在回复', '语音异常', '代办中', '待你操作'].includes(next.status) ? next.status : undefined,
         style: ['mark', 'figurine', 'expanded'].includes(next.style) ? next.style : 'figurine',
         pose: ['perch', 'left-edge', 'right-edge', 'bottom-edge'].includes(next.pose ?? '') ? next.pose : 'standing',
       })
@@ -79,6 +81,7 @@ export function PetStage() {
         <Figurine phase={state.phase} motion={state.motion && !state.resting} seated={state.pose === 'perch' || state.pose === 'bottom-edge'} resting={state.resting} greeting={greeting} action={action.kind} actionKey={action.key} edge={state.pose}/>
       )}
       {contact && state.style !== 'mark' && <div className="perch-contact" aria-label="松手坐下" />}
+      {state.status && <div className="pet-status" role="status">{state.status}</div>}
     </div>
   )
 }

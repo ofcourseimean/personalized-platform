@@ -1,3 +1,4 @@
+import { trackLibraryWrite } from './writeReceipts'
 import type { LibraryData } from '../domain/models'
 import { libraryRepository } from '../infrastructure/libraryRepository'
 import type { LibraryStore } from './libraryStoreTypes'
@@ -8,13 +9,13 @@ export type LibraryStoreSetter = (
 
 export function queueLibrarySave(data: LibraryData, set: LibraryStoreSetter) {
   set({ saveStatus: 'saving' })
-  return libraryRepository.save(data).then(() => {
+  return trackLibraryWrite(libraryRepository.save(data).then(() => {
     set((state) => state.data === data ? { saveStatus: 'saved' } : {})
     return true
   }).catch(() => {
     set((state) => state.data === data ? { saveStatus: 'error' } : {})
     return false
-  })
+  }))
 }
 
 export function commitLibraryData(data: LibraryData, set: LibraryStoreSetter) {

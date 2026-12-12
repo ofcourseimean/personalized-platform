@@ -87,6 +87,14 @@ export class AppLibraryRepository implements LibraryRepository {
     return this.saveQueue
   }
 
+  async whenIdle() {
+    for (;;) {
+      const latest = this.saveQueue
+      try { await latest } catch (error) { if (this.saveQueue === latest) throw error }
+      if (this.saveQueue === latest) return
+    }
+  }
+
   async health(): Promise<HealthStatus> {
     if (isTauriRuntime()) return invoke<HealthStatus>('health_check')
     return { runtime: 'browser', storage: 'ready' }

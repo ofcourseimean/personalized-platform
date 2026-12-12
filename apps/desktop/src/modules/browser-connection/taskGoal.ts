@@ -5,7 +5,8 @@ import { bilibiliReference } from '../../domain/liveStatusIntent'
 import { matchOperations } from '../../domain/operations/catalog'
 import type { CompanionData } from '../../domain/models'
 import { isMailHost } from './siteProfile'
-import type { BrowserSiteCardData } from './siteDirectory'
+import { siteDirectory, type BrowserSiteCardData } from './siteDirectory'
+import { buildBrowserJourney, explicitlyRequestsJourney, namedBrowserCards, type BrowserJourneyStage } from './journeyPlan'
 
 import { browserObjective, type BrowserObjective } from './taskIntent'
 export { browserObjective, followedLiveIntent, type BrowserObjective } from './taskIntent'
@@ -20,6 +21,8 @@ export interface BrowserTaskGoal {
   siteChoice?: boolean
   publicSearch?: boolean
   creator?: CreatorActivityTarget
+  intent?: 'read' | 'review_form'
+  stages?: BrowserJourneyStage[]
 }
 const mail = /(?:邮箱|邮件|收件箱|email|mail|inbox)/iu
 const [bilibiliLivePage, ...bilibiliLiveApiOrigins] = bilibiliBrowserSites
@@ -34,18 +37,30 @@ const families = [
   { names: /notion/iu, host: /(?:^|\.)notion\.(?:so|site)$/iu },
 ]
 function explicitSites(message: string) {
-  const found = new Set<string>()
+  const found = new Map<string, number>()
+  const paths = new Set<string>()
   let invalid = false
   for (const match of message.matchAll(/https?:\/\/[^\s，。；;"'\\<>）)]+/gu)) {
-    try { const url = new URL(match[0]); if (url.protocol !== 'https:' || url.username || url.password || url.port) invalid = true; else found.add(browserOrigin(url.origin)) } catch { invalid = true }
+    try {
+      const url = new URL(match[0])
+      if (url.protocol !== 'https:' || url.username || url.password || url.port) invalid = true
+      else {
+        const origin = browserOrigin(url.origin)
+        if (!found.has(origin)) found.set(origin, match.index)
+        if (url.pathname !== '/') paths.add(origin)
+      }
+    } catch { invalid = true }
   }
   // Match complete hostname tokens, not substrings such as qq.com in qq.com.evil.net.
-  const bare = message.replace(/https?:\/\/[^\s，。；;"'\\<>）)]+/gu, ' ')
-  for (const match of bare.matchAll(/(?<![a-z0-9.@-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![a-z0-9.-])/giu)) {
-    if (/\.(?:pdf|docx|pptx|xlsx)$/iu.test(match[0])) continue
-    try { found.add(browserOrigin(`https://${match[0]}`)) } catch { /* invalid token */ }
+  const bare = message.replace(/https?:\/\/[^\s，。；;"'\\<>）)]+/gu, value => ' '.repeat(value.length))
+  for (const match of bare.matchAll(/(?<![a-z0-9.@-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![a-z0-9.@-])/giu)) {
+    if (/\.(?:pdf|txt|docx|pptx|xlsx)$/iu.test(match[0])) continue
+    try {
+      const origin = browserOrigin(`https://${match[0]}`)
+      found.set(origin, Math.min(found.get(origin) ?? match.index, match.index))
+    } catch { /* invalid token */ }
   }
-  return { sites: [...found], invalid }
+  return { sites: [...found].sort((a,b) => a[1] - b[1]).map(([origin]) => origin), invalid, paths }
 }
 
 export function hasExplicitBrowserTarget(message: string) {
@@ -86,6 +101,12 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
   if (parsed.invalid) return { objective, origins: [], candidates: [], clarification: '请提供不带账号、密码或端口的HTTPS页面链接；不会从无效链接回退猜测其他账号。' }
   const namedFamilies = families.filter(family => family.names.test(message))
   const namedProfiles=companion.browser?.profiles?.filter(profile=>profile.label&&profile.label.length>=2&&message.toLocaleLowerCase().includes(profile.label.toLocaleLowerCase()))??[]
+  const namedCards = browser ? namedBrowserCards(message, siteDirectory(browser)) : []
+  if (['page','mail'].includes(objective) && explicitlyRequestsJourney(message)) {
+    const named = [...new Set(namedCards.sort((a,b) => a.index - b.index).map(item => item.card.origin))]
+    const journey = buildBrowserJourney(message, companion, explicit.length > 1 ? explicit : named, parsed.paths)
+    if (journey) return journey
+  }
   const implicitBilibiliPage = objective === 'page' && !explicit.length && !namedProfiles.length
     && namedFamilies.length === 1 && namedFamilies[0] === bilibiliFamily
   if (objective === 'followed_live' && explicit.some(origin => !bilibiliFamily.host.test(new URL(origin).hostname))) {
@@ -141,10 +162,7 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
     : `本次有多个目标网站：${origins.map(site => new URL(site).hostname).join('、')}。${objective === 'mail' ? '你想检查哪一个邮箱？' : '请指定一个网站。'}不会自动遍历所有账号。`
   const interactionAllowed=origins.length===1&&companion.browser?.interactionSites?.includes(origins[0])===true
   const downloadAllowed=interactionAllowed&&companion.browser?.backend==='managed'&&requestsAttachment(message)
-  const explicitPage=origins.length===1&&[...message.matchAll(/https:\/\/[^\s，。；;"'\\<>）)]+/gu)].some(([value])=>{
-    const url=new URL(value)
-    return url.origin===origins[0]&&url.pathname!=='/'
-  })
+  const explicitPage=origins.length===1&&parsed.paths.has(origins[0])
   return { objective, origins: clarification ? [] : origins, candidates, interactionAllowed, ...(downloadAllowed?{downloadAllowed}:{}), ...(explicitPage?{explicitPage}:{}), ...(clarification ? { clarification } : {}) }
 }
 export function requestsAttachment(message: string) {

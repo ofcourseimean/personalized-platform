@@ -76,6 +76,17 @@ fn switch_rejects_unapproved_targets_and_old_observations() {
 }
 
 #[test]
+fn multi_window_text_requires_confirmation_before_uia() {
+    let runtime = fixture("control");
+    runtime.takeover.lock().unwrap().as_mut().unwrap().windows.push(WindowLease {
+        id: "other".into(), title: "other".into(), owner_created: 2,
+        owned_at_start: vec![], owned_at_dispatch: None, dialogs: vec![],
+    });
+    assert!(execute(&runtime, &policy(), act(1), false).unwrap_err().contains("ACTION_CONFIRMATION_REQUIRED"));
+    assert_eq!(runtime.takeover.lock().unwrap().as_ref().unwrap().actions, 0);
+}
+
+#[test]
 fn rejects_duplicate_start_selection_before_resolving_any_window() {
     let runtime = ComputerRuntime::default();
     let request = Request::Begin {

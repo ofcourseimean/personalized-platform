@@ -15,6 +15,9 @@ final class PhoneTaskEvidenceCheck {
         expect(!PhoneTaskEvidence.meaningful("记录：[邮箱已隐藏]"), "protected excerpt is not a result");
         expect(PhoneTaskEvidence.meaningful("搜索结果 3 条"), "observed count is valid evidence");
         expect(PhoneTaskEvidence.present("讲义", "搜索结果 3 条").equals("「讲义」界面显示「搜索结果 3 条」。"), "local evidence attribution");
-        System.out.println("Phone evidence checks passed (9)");
+        expect(PhoneTaskEvidence.horizontal("scroll_right") && PhoneTaskEvidence.scrollDirection("scroll_right") == 1, "horizontal right evidence");
+        expect(PhoneTaskEvidence.horizontal("scroll_left") && PhoneTaskEvidence.scrollDirection("scroll_left") == -1, "horizontal left evidence");
+        expect(!PhoneTaskEvidence.horizontal("scroll_down"), "do not use vertical displacement for carousel evidence");
+        System.out.println("Phone evidence checks passed (12)");
     }
 }

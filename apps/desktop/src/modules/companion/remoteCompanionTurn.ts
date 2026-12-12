@@ -14,6 +14,7 @@ interface RemoteOptions {
   signal?: AbortSignal
   requestPermission(request: AgentPermissionRequest): Promise<boolean>
   requestPrivacyReview(request: PrivacyReviewRequest): Promise<boolean>
+  onVerifiedBrowserResult?(result: { text: string; assertAuthority(): void }): void
 }
 
 // No local conversation history, pending selections, training, or follow-up handlers.
@@ -25,6 +26,11 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
   options.assertAllowed?.()
   const { data } = useLibraryStore.getState()
   const { provider } = data.companion
+  const browserGrant = (state: typeof data) => JSON.stringify([
+    state.companion.browser, state.companion.provider, state.companion.permissions.fullAccess,
+    state.companion.permissions.internet, state.settings.trust,
+  ])
+  const resultGrant = options.onVerifiedBrowserResult ? browserGrant(data) : undefined
   assertExternalAiAllowed(provider.providerId, data.settings.trust, 'companion')
   const access = buildAgentAccess(data, [])
   const { localTime, companion } = buildAgentContext(data, access)
@@ -36,15 +42,18 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
     return { phase: 'waiting', answer: '查询只允许浏览。下载文件请改用需要确认的跨端代办。' }
   }
   const browserGuard = browser && data.companion.browser?.enabled ? services.assertBrowserAuthority : undefined
-  const assertAllowed = () => {
-    signal?.throwIfAborted()
-    options.assertAllowed?.()
+  const assertAuthority = () => {
     browserGuard?.()
     const live = useLibraryStore.getState().data
     assertExternalAiAllowed(live.companion.provider.providerId, live.settings.trust, 'companion')
     if (live.companion.provider !== provider || live.settings.trust !== data.settings.trust) {
       throw new Error('模型或隐私设置已变化，跨端操作已停止。')
     }
+  }
+  const assertAllowed = () => {
+    signal?.throwIfAborted()
+    options.assertAllowed?.()
+    assertAuthority()
   }
   const permissions = new AgentPermissionEngine(() => {
     const live = useLibraryStore.getState().data
@@ -68,5 +77,13 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
     onAudit: entry => useLibraryStore.getState().addCompanionAudit([entry]),
   })
   signal?.throwIfAborted()
-  return remoteReceipt(result)
+  const receipt = remoteReceipt(result)
+  if (action === 'browser_query' && browserGuard && receipt.phase === 'completed' && options.onVerifiedBrowserResult) {
+    assertAllowed()
+    options.onVerifiedBrowserResult({ text: receipt.answer, assertAuthority() {
+      const live = useLibraryStore.getState().data
+      if (browserGrant(live) !== resultGrant) throw new Error('网页结果的授权已经变化。')
+    } })
+  }
+  return receipt
 }

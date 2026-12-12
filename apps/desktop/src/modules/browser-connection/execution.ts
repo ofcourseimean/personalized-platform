@@ -21,6 +21,7 @@ export class BrowserExecution {
   private readonly goal:string
   constructor(task:BrowserTaskGoal|undefined,goal:string){this.task=task;this.goal=goal}
   get limits() { return this.progress.limits }
+  clearObservations() { this.observations.clear() }
   before(request:BrowserReadRequest){
     if (request.kind !== 'act') {
       this.session.transition(request.kind === 'ensure' ? 'preparing' : 'observing')
@@ -78,8 +79,8 @@ export class BrowserExecution {
     const page=this.observations.get(`${input.origin}:${input.tabId}`)
     if(!page||page.observationId!==input.observationId||page.loading||page.loginState&&page.loginState!=='continued')throw new Error('没有当前可用页面证据，不能确认目标完成')
     if(!Array.isArray(input.quotes)||input.quotes.length>3)throw new Error('证据必须为1至3段当前页面文字')
-    checkBrowserEvidence(this.goal,this.task?.objective,page.text,input.quotes,input.answer)
-    this.session.transition('verified')
+    checkBrowserEvidence(this.goal,this.task?.stages?.find(stage => stage.origin === input.origin)?.objective ?? this.task?.objective,page.text,input.quotes,input.answer)
+    if (!this.task?.stages || this.task.stages.at(-1)?.origin === input.origin) this.session.transition('verified')
     return {goalVerified:true,answer:input.answer,quotes:input.quotes,url:page.url,title:page.title,partial:page.truncated,scope:'current_page',verified:true}
   }
 }

@@ -9,6 +9,7 @@ interface AgentTaskCardProps {
   onResume?: () => void
   onCancel?: () => void
   onConfirm?: () => void
+  onReviewDelivery?: () => void
 }
 
 const statusLabel: Record<AgentTask['status'], string> = {
@@ -21,7 +22,7 @@ const statusLabel: Record<AgentTask['status'], string> = {
   cancelled: '已停止',
 }
 
-export function AgentTaskCard({ task, compact = false, expanded = false, onPause, onResume, onConfirm, onCancel }: AgentTaskCardProps) {
+export function AgentTaskCard({ task, compact = false, expanded = false, onPause, onResume, onConfirm, onCancel, onReviewDelivery }: AgentTaskCardProps) {
   const completed = task.steps.filter((step) => step.status === 'completed').length
   const current = task.steps[task.currentStep]
   const progress = task.steps.length ? Math.round(completed / task.steps.length * 100) : 0
@@ -29,7 +30,7 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
   const needsConfirmation = task.status === 'paused' && Boolean(current?.confirmationRequired)
   const blocked = task.status === 'paused' && task.steps.some(step => step.blocked || step.dispatchPending)
   const resumable = (task.status === 'paused' || task.status === 'failed') && !needsConfirmation && !blocked
-  const waiting = task.status === 'queued' && (current?.action === 'wait' || current?.action === 'wait_until') && (current.waitUntil ?? 0) > Date.now()
+  const waiting = task.status === 'queued' && (current?.waitUntil ?? 0) > Date.now()
   return <section className={`agent-task-card ${compact ? 'compact' : ''} status-${task.status}`}>
     <header>
       <span className="agent-task-icon"><ListChecks size={14} /></span>
@@ -37,7 +38,7 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
       <b>{completed}/{task.steps.length}</b>
     </header>
     <progress max={100} value={progress} />
-    <p>{task.error || (waiting ? `${new Date(current.waitUntil!).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} ${current.action === 'wait_until' ? '再次检查条件' : '继续执行'}` : current?.title) || task.goal}</p>
+    <p>{task.error || (waiting ? `${new Date(current.waitUntil!).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} ${current.action === 'wait_until' ? '再次检查条件' : current.retryCount ? '重试只读步骤' : '继续执行'}` : current?.title) || task.goal}</p>
     {task.schedule && task.status !== 'cancelled' && <p>
       {task.schedule.summary && <>{task.schedule.summary} · </>}
       {task.status === 'completed' ? '已执行' : '计划时间'} {new Date(task.schedule.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）
@@ -51,7 +52,8 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
     </div>)}
     {(active || resumable || needsConfirmation || blocked) && <footer>
       {active && onPause && <button onClick={onPause}><CirclePause size={13} />暂停</button>}
-      {needsConfirmation && onConfirm && <button className="primary-button" onClick={onConfirm}><CirclePlay size={13} />允许此步并继续</button>}
+      {needsConfirmation && current.action !== 'result.deliver' && onConfirm && <button className="primary-button" onClick={onConfirm}><CirclePlay size={13} />允许此步并继续</button>}
+      {needsConfirmation && current.action === 'result.deliver' && onReviewDelivery && <button className="primary-button" onClick={onReviewDelivery}>核对交接</button>}
       {resumable && onResume && <button className="primary-button" onClick={onResume}><CirclePlay size={13} />继续</button>}
       {onCancel && <button onClick={onCancel}><CircleStop size={13} />停止</button>}
     </footer>}

@@ -28,6 +28,7 @@ export type DeviceExecutor = {
   save?(name: string, blob: Blob, row: DeviceLinkRow): Promise<string | undefined>
   readNativeFileReceipts?(config: Pick<SyncConfig, 'space' | 'device'>): readonly NativeFileReceipt[]
   retainNativeFileOffer?(envelope: LinkEnvelope): void
+  cancelNativeFile?(row: DeviceLinkRow): void
   openSaved?(path: string, revealInFolder?: boolean): Promise<void>
   replyNotification?(request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string): Promise<{ ok: boolean; note: string }>
   onIncomingEvent?(row: DeviceLinkRow): void
@@ -77,6 +78,7 @@ export function useDeviceLink(config: SyncConfig | undefined, transport: Transpo
           saveReceivedFile: executor.save,
           readNativeFileReceipts: executor.readNativeFileReceipts && (() => executor.readNativeFileReceipts!({ space, device })),
           retainNativeFileOffer: executor.retainNativeFileOffer,
+          cancelNativeFile: executor.cancelNativeFile,
           autoExecuteTask: executor.autoExecute,
           cancelNativeTask: executor.cancelNativeTask,
           replyNotification: executor.replyNotification,

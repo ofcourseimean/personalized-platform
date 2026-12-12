@@ -9,13 +9,14 @@ import { localRitualReply, localRitualTools } from './ritualTools'
 import { LiveRoomFlow } from './liveRoomFlow'
 import { PublicReadBudget, PUBLIC_READ_PROMPT } from './publicReadBudget'
 import { publicReadTools } from './publicReadTools'
-import { BrowserReadBudget, BROWSER_PROMPT,BROWSER_CONTINUATION_PROMPT } from '../../browser-connection/budget'
+import { BrowserReadBudget, browserResultUncertain, BROWSER_PROMPT,BROWSER_CONTINUATION_PROMPT } from '../../browser-connection/budget'
 import { followedLiveIntent } from '../../browser-connection/goal'
 import { ExecutionSession } from '../../task-kernel/session'
 import { formReply } from '../../browser-connection/forms/tool'
 import { browserTaskPrompt } from '../../browser-connection/taskGoal'
 import { isBrowserConnectionCheck } from '../../browser-connection/taskIntent'
 import { BrowserQueryFlow, browserPurposeBlock, unboundBrowserToolBlock } from '../../browser-connection/queryFlow'
+import { BrowserJourneyFlow, type BrowserOutcome } from '../../browser-connection/journeyFlow'
 import { PublicSiteFlow } from '../../browser-connection/publicSiteFlow'
 import { librarySeatOrigin, prepareLibrarySeatQuery } from '../../browser-connection/librarySeats'
 import { AttachmentFlow } from '../../browser-connection/attachmentFlow'
@@ -70,6 +71,7 @@ export interface RunAgentInput {
   assertAllowed?(): void
   operation?: { scope: OperationScope; assertAllowed(): void }
   folderFlow?: FolderFlow
+  browserDelivery?: AgentToolCall
 }
 
 function cancellationError() {
@@ -114,6 +116,17 @@ export async function runAgent(input: RunAgentInput) {
   }
   const audit: AgentAuditRecord[] = []
   const browserTask = input.services.browserTaskGoal
+  const browserJourney = !input.browserDelivery && !input.operation && browserTask?.stages && input.services.browserNextStage ? new BrowserJourneyFlow(browserTask.stages, input.message) : undefined
+  let browserFlow: BrowserQueryFlow | undefined
+  let incompleteEvidence = false
+  let actionUncertain = false
+  const browserState = (): { browserOutcome?: BrowserOutcome; browserActionUncertain?: boolean } => {
+    if (!browserFlow) return {}
+    const browserActionUncertain = actionUncertain || browserFlow.observationOnly
+    const browserOutcome: BrowserOutcome = execution.phase === 'verified' && !incompleteEvidence && !browserJourney?.partial
+      ? 'verified' : incompleteEvidence || browserJourney?.anyVerified ? 'partial' : browserActionUncertain ? 'uncertain' : 'needs_user'
+    return { browserOutcome, ...(browserActionUncertain ? { browserActionUncertain: true } : {}) }
+  }
   const browserSteps = BROWSER_AGENT_LIMITS.requests + (browserTask?.downloadAllowed ? 2 : 0)
   const execution=new ExecutionSession(browserTask?'browser':input.operation?.scope==='public_web'?'public_web':'application',browserTask?browserSteps:16)
   const showSources = requestsQuerySources(input.message)
@@ -122,17 +135,17 @@ export async function runAgent(input: RunAgentInput) {
     guard()
     if(execution.phase!=='verified'&&execution.phase!=='clarifying')execution.transition(browserTask?.clarification?'clarifying':'handoff')
     input.onStatus?.({ phase: 'responding' })
-    const formatted = concise ? text : reply.finish(undefined, text)
+    const formatted = browserJourney ? browserJourney.finish(text) : concise ? text : reply.finish(undefined, text)
     session.events.push({ type: 'assistant', content: formatted, timestamp: new Date().toISOString() })
-    return { text: formatted, session, audit,execution:execution.snapshot }
+    return { text: formatted, session, audit,execution:execution.snapshot, ...browserState() }
   }
   const finishStopped = (reason: string) => {
     guard()
     execution.transition('handoff')
-    const text = reply.stopped(reason)
+    const text = browserJourney ? browserJourney.finish(reason) : reply.stopped(reason)
     input.onStatus?.({ phase: 'responding' })
     session.events.push({ type: 'assistant', content: text, timestamp: new Date().toISOString() })
-    return { text, session, audit,execution:execution.snapshot }
+    return { text, session, audit,execution:execution.snapshot, ...browserState() }
   }
   const messages: AgentMessage[] = [
     ...input.history,
@@ -140,7 +153,7 @@ export async function runAgent(input: RunAgentInput) {
     { role: 'user', content: input.message },
   ]
   let toolSteps = 0
-  const localEvidence = new LocalEvidenceFlow()
+  let localEvidence = new LocalEvidenceFlow()
   const toolDefinitions = input.registry.definitions()
   const command = stripCompanionAddress(input.message, input.context.companion.name)
   const folderFlow = !browserTask && !input.operation ? input.folderFlow : undefined
@@ -160,8 +173,8 @@ export async function runAgent(input: RunAgentInput) {
     && !browserTask.explicitPage ? prepareLibrarySeatQuery(command) : undefined
   if (librarySeats?.reply) return finishLocal(librarySeats.reply, true)
   if (browserTask && !publicSite) messages.push({ role: 'system', content: '授权页面的多步查询直接使用浏览器工具。控件名称被隐藏或有多个相似结果时，先用 browser.locate 逐字匹配用户给出的课程名、资料名等。候选只表示名称匹配，不代表目标已完成。需要更多信息时按当前控件切换区域、上翻下翻、返回列表或查看详情。只用最新观察引用。找不到时换路径，不能反复点击或用公开搜索代替。' })
-  if (browserTask) messages.push({ role: 'system', content: publicSite?.prompt ?? browserTaskPrompt(browserTask) })
-  const browserFlow = !input.operation && browserTask && !publicSite && !librarySeats ? new BrowserQueryFlow(browserTask, input.message) : undefined
+  if (browserTask && !browserJourney) messages.push({ role: 'system', content: publicSite?.prompt ?? browserTaskPrompt(browserTask) })
+  browserFlow = browserJourney?.flow ?? (!input.browserDelivery && !input.operation && browserTask && !browserTask.creator && browserTask.objective !== 'followed_live' && !publicSite && !librarySeats ? new BrowserQueryFlow(browserTask, input.message) : undefined)
   const attachmentFlow = browserTask?.downloadAllowed && !input.operation
     ? new AttachmentFlow(input.message, input.services.attachmentDestination, input.services.browserDeliverAttachment)
     : undefined
@@ -171,7 +184,7 @@ export async function runAgent(input: RunAgentInput) {
   }
   messages.push({ role: 'system', content: OPERATION_PROMPT })
   const operationSearch = input.registry.lookup('operation.search')
-  if (!formTurn && !folderFlow && !publicSite && !librarySeats && !input.operation && operationSearch && input.permissions.check(operationSearch.definition, { query: input.message }).allowed) {
+  if (!formTurn && !folderFlow && !browserJourney && !input.browserDelivery && !publicSite && !librarySeats && !input.operation && operationSearch && input.permissions.check(operationSearch.definition, { query: input.message }).allowed) {
     const candidates = input.services.findOperations?.(input.message) ?? []
     experience = automaticMethodHint(input.message, candidates, input.services)
     if (input.context.page === 'browser-query' && experience?.scope !== 'browser') experience = undefined
@@ -187,7 +200,7 @@ export async function runAgent(input: RunAgentInput) {
   messages.push({ role: 'system', content: `本轮权限状态：${JSON.stringify(input.permissions.summary())}。完整程序权限仅授权已登记的程序内 Tool，不是全部 UI 或电脑的万能权限。必须区分“未接入动作”“用户关闭授权”“需要执行确认”“模块已关闭”和“执行失败”；没有 PermissionDenied 结果不得声称无权限。app.capabilities 可核对各模块的查询与写入。fortune.draw、truth.draw、answer_book.draw 是本地真实抽取，用户要求时调用对应 Tool；不自行生成签文，也不把 app.open 当作抽取完成。` })
   const scheduling = input.context.page === 'scheduled-task'
   if (formTurn) messages.push({role:'system',content:'本次为本地核对表单。先导航到用户目标页，再用最新观察的 origin、tabId 和 observationId 调用 browser.review_form。它只打开核对面板，由用户自行确认。不要通过 act 提交，不用 verify 代替提交，不索取字段或附件。'})
-  if (!browserTask && !scheduling && input.registry.lookup('task.create')) messages.push({role:'system',content:'需要等待本地条件时用 task.create 步骤 action=wait_until，condition 包含 toolName、arguments、可选 path、operator(empty、nonempty 或 equals)，equals 是 JSON 序列化字符串，intervalMs 至少5000，timeoutMs 最多86400000。仅限已授权本地只读条件。后续参数可用 {{last.id}}、{{steps.0.id}} 或已验证的 {{steps.0.artifact.path}}。找资料时可对只读 tool.call 设置 failurePolicy=replan，在原计划的授权范围内更换查找方式。'})
+  if (!browserTask && !scheduling && input.registry.lookup('task.create')) messages.push({role:'system',content:'需要等待本地条件时用 task.create 步骤 action=wait_until，condition 包含 toolName、arguments、可选 path、operator(empty、nonempty 或 equals)，equals 是 JSON 序列化字符串，intervalMs 至少5000，timeoutMs 最多86400000。仅限已授权本地只读条件。后续参数可用 {{last.id}}、{{steps.0.id}} 或已验证的 {{steps.0.artifact.path}}。找资料时可对只读 tool.call 设置 failurePolicy=replan，在原计划的授权范围内更换查找方式。仅用户明确要求把已核验网页查询结果交给已配对设备时，可在 browser.query 后加 action=result.deliver，source 设为 {{steps.0.browserResult}}（按实际序号），destination 可填用户指定设备名。结果由用户本机审阅确认。'})
   if (scheduling) messages.push({ role: 'system', content: '本轮只制定未来执行的计划，必须明确首次北京时间及周期。按用户意图用 task.create 的 schedule 与 browser.query、speech.say 或只读列表 todo.list、assignment.list、course.list、calendar.list_events。不要自行执行查询或声称已取得结果。时间缺失或任务不支持时说明限制。' })
   const actionIntent = input.operation || scheduling ? { expectsTool: false } : detectActionIntent(input.message, toolDefinitions, input.context.companion.name)
   const followedQuery = !input.operation && Boolean(input.registry.lookup('browser.followed_live')) &&
@@ -207,16 +220,33 @@ export async function runAgent(input: RunAgentInput) {
     ? unboundBrowserToolBlock(command, name) : undefined
   const browserCheck: AgentToolCall | undefined = !input.operation && !browserTask && isBrowserConnectionCheck(command) && input.registry.lookup('browser.status')
     ? { id: `browser-check-${crypto.randomUUID()}`, name: 'browser.status', arguments: {} } : undefined
-  const taskPlanRequired = !formTurn && !followedQuery && Boolean(actionIntent.requiresTaskPlan)
+  const taskPlanRequired = !browserTask && !formTurn && !followedQuery && Boolean(actionIntent.requiresTaskPlan)
   const modelToolDefinitions = (taskPlanRequired
     ? toolDefinitions.filter((tool) => tool.name === 'task.create') : toolDefinitions).filter(tool => (!input.operation || operationAllows(input.operation.scope, tool)) && (!experience || operationAllows(experience.scope, tool)) && !browserBlock(tool.name) && !browserPurposeBlock(input.message, {id:'definition',name:tool.name,arguments:{}}, browserTask))
-  let directAction = folderStart?.nextCall ?? creatorCall ?? browserFlow?.initialCall ?? publicSite?.initialCall ?? librarySeats?.call ?? browserCheck ?? (followedQuery ? {id:`browser-direct-${crypto.randomUUID()}`,name:'browser.followed_live',arguments:{}} : liveRoomFlow?.initialCall ?? actionIntent.directCall)
+  let directAction = input.browserDelivery ?? folderStart?.nextCall ?? creatorCall ?? browserFlow?.initialCall ?? publicSite?.initialCall ?? librarySeats?.call ?? browserCheck ?? (followedQuery ? {id:`browser-direct-${crypto.randomUUID()}`,name:'browser.followed_live',arguments:{}} : liveRoomFlow?.initialCall ?? actionIntent.directCall)
   let actionRetryUsed = false
   let malformedToolRetryUsed = false
   let verificationRetry=false
+  let formRecoveryUsed=false
   let answerRepairUsed = false
   let toolAttempted = false
   const maxToolSteps = input.maxToolSteps ?? (browserTask?browserSteps:DEFAULT_MAX_TOOL_STEPS)
+  const stageMessageIndex = messages.length
+  if (browserJourney) messages.push({ role: 'system', content: browserJourney.instruction })
+  const continueJourney = (text: string, partial: boolean) => {
+    if (!browserJourney || browserFlow?.observationOnly) return false
+    browserJourney.advance(text, partial)
+    if (browserJourney.complete) return false
+    const { origin } = browserJourney.current
+    input.services.browserNextStage!(origin)
+    browserReads.nextSite(origin)
+    browserFlow = browserJourney.flow
+    localEvidence = new LocalEvidenceFlow()
+    verificationRetry = false
+    messages.splice(stageMessageIndex, messages.length - stageMessageIndex, { role: 'system', content: browserJourney.instruction })
+    directAction = browserFlow.initialCall
+    return true
+  }
 
   while (true) {
     guard()
@@ -244,7 +274,7 @@ export async function runAgent(input: RunAgentInput) {
         ), input.signal)
       } catch (error) {
         if (error instanceof AgentRuntimeError) {
-          if (error.code === 'AgentStepLimit' && reply.hasTools) return finishStopped(error.message)
+          if (error.code === 'AgentStepLimit' && (reply.hasTools || browserJourney)) return finishStopped(error.message)
           throw error
         }
         const message = modelErrorMessage(error)
@@ -258,7 +288,7 @@ export async function runAgent(input: RunAgentInput) {
           continue
         }
         input.onStatus?.({ phase: 'error', message })
-        if (reply.hasTools) return finishStopped(`后续模型说明未生成：${safeError(message)}。`)
+        if (reply.hasTools || browserJourney) return finishStopped(`后续模型说明未生成：${safeError(message)}。`)
         throw new AgentRuntimeError('ModelError', message)
       }
     }
@@ -307,7 +337,7 @@ export async function runAgent(input: RunAgentInput) {
       execution.transition('handoff')
       if (actionIntent.expectsTool && !toolAttempted && actionRetryUsed) input.onTextDelta?.(formatted)
       session.events.push({ type: 'assistant', content: formatted, timestamp: new Date().toISOString() })
-      return { text: formatted, session, audit,execution:execution.snapshot }
+      return { text: formatted, session, audit,execution:execution.snapshot, ...browserState() }
     }
     if (streamedThisStep) input.onTextReset?.()
     if (answerRepairUsed) return finishStopped('回答格式整理未完成，没有再次执行工具。')
@@ -334,11 +364,12 @@ export async function runAgent(input: RunAgentInput) {
     const scopeBlock = scope && tool && !operationAllows(scope, tool.definition) ? '该工具超出本次方法的执行范围；方法不能扩大权限或启动嵌套任务' : writeKey && methodWrites.has(writeKey) ? '本次方法已尝试相同写入，不能重复；请先核对现场结果' : undefined
     const purposeBlock = browserBlock(call.name) ?? browserPurposeBlock(input.message, call, browserTask)
     const localDelivery = attachmentFlow?.owns(call) === true
+    const plannedDelivery = call === input.browserDelivery && call.name === 'task.create'
     const verificationBeforeDownload=attachmentFlow&&['browser.verify','browser.verify_collection','browser.extract'].includes(call.name)?'本轮需要下载文件，页面文字不能替代下载回执':undefined
-    const siteBlock = publicSite?.authorize(call)
+    const siteBlock = plannedDelivery ? undefined : publicSite?.authorize(call)
     const trustedPublicOpen = Boolean(publicSite && call.name === 'system.open' && !siteBlock)
     const readBlock = (formTurn && ['browser.verify','browser.verify_collection','browser.extract'].includes(call.name)
-      ? '本轮需调用 browser.review_form 交由本机核对。' : undefined) ?? (verificationOnly(call.name) ? '上一步可能已执行，当前只能观察和核验。' : undefined) ?? purposeBlock ?? scopeBlock ?? siteBlock ?? verificationBeforeDownload ?? (localDelivery ? undefined : browserReads.check(call, tool?.definition) ?? (trustedRoomOpen || trustedPublicOpen ? undefined : publicReads.check(call, tool?.definition)))
+      ? '本轮需调用 browser.review_form 交由本机核对。' : undefined) ?? (verificationOnly(call.name) ? '上一步可能已执行，当前只能观察和核验。' : undefined) ?? purposeBlock ?? scopeBlock ?? siteBlock ?? verificationBeforeDownload ?? (localDelivery || plannedDelivery ? undefined : browserReads.check(call, tool?.definition) ?? (trustedRoomOpen || trustedPublicOpen ? undefined : publicReads.check(call, tool?.definition)))
     let decision = tool ? input.permissions.check(tool.definition, call.arguments) : { allowed: true, reason: '工具不存在，由 Registry 返回错误' }
     if (readBlock) decision = { allowed: false, reason: readBlock }
     let confirmed = false
@@ -363,7 +394,7 @@ export async function runAgent(input: RunAgentInput) {
       timestamp: new Date().toISOString(),
       sessionId: session.id,
       toolName: call.name,
-      arguments: call.name.startsWith('browser.') ? { browserRead: true } : call.name.startsWith('operation.') ? { redactedMethod: true } : auditArguments(call.arguments),
+      arguments: plannedDelivery ? { browserPlan: true } : call.name.startsWith('browser.') ? { browserRead: true } : call.name.startsWith('operation.') ? { redactedMethod: true } : auditArguments(call.arguments),
       permissionDecision: permitted ? 'allowed' : 'denied',
       resultStatus: result.success ? 'success' : 'error',
       durationMs,
@@ -374,10 +405,23 @@ export async function runAgent(input: RunAgentInput) {
       permissionReason: decision.reason,
     }
     audit.push(auditRecord)
+    if (!result.success && result.error?.code==='ExecutionFailed' && auditRecord.permissionDecision==='allowed') {
+      experience?.recordFailure(call.name,audit.length)
+    }
     input.onAudit?.(auditRecord)
     session.events.push({ type: 'tool_result', callId: call.id, name: call.name, result, timestamp: new Date().toISOString() })
+    if (plannedDelivery) return finishLocal(result.success ? '已创建网页查询和结果交接任务。查证完成后，请在任务卡核对结果并确认交接。' : `没有创建结果交接任务。${safeError(result.error?.message ?? '')}`, true)
     if (formTurn && call.name === 'browser.review_form') {
-      if (result.success && (result.data as {status?:string})?.status === 'verified') execution.transition('verified')
+      const formResult = result.data as { status?: string; recoverable?: boolean } | undefined
+      if (result.success && formResult?.recoverable && !formRecoveryUsed && !browserFlow?.observationOnly) {
+        formRecoveryUsed = true
+        messages.push({ role:'assistant',content:'',toolCallId:call.id,toolName:call.name,toolCall:call }, toolResultMessage(call,result),
+          { role:'system',content:'尚未打开表单核对面板。请先刷新现场观察或沿同源入口寻找正确表单，然后可再准备一次核对。没有发生提交。' })
+        const { origin, tabId } = call.arguments as { origin: string; tabId: number }
+        directAction = { id: `browser-form-observe-${crypto.randomUUID()}`, name:'browser.observe', arguments:{origin,tabId} }
+        continue
+      }
+      if (result.success && formResult?.status === 'verified') execution.transition('verified')
       return finishLocal(formReply(result.data), true)
     }
     if (scheduling && call.name === 'task.create' && result.success) {
@@ -390,6 +434,7 @@ export async function runAgent(input: RunAgentInput) {
       continue
     }
     browserReads.accept(call, result)
+    actionUncertain ||= browserResultUncertain(call.name, result)
     if (call === creatorCall && browserTask?.creator) return finishLocal(creatorActivityReply(result, browserTask.creator, showSources), true)
     if (call.name === 'browser.extract' && result.success) {
       const evidence = localEvidence.advance(call.arguments as PageEvidenceRequest, result.data, Boolean(browserFlow && !browserFlow.observationOnly))
@@ -400,10 +445,14 @@ export async function runAgent(input: RunAgentInput) {
         directAction = evidence.next
         continue
       }
-      if (evidence.verified) execution.transition('verified')
+      if (evidence.verified) {
+        incompleteEvidence = (result.data as { truncated?: boolean }).truncated === true
+        if (continueJourney(evidence.reply, incompleteEvidence)) continue
+        if (!browserFlow?.observationOnly) execution.transition('verified')
+      }
       return finishLocal(evidence.reply, true)
     }
-    reply.accept({ call, result, definition: tool?.definition })
+    if (!browserJourney) reply.accept({ call, result, definition: tool?.definition })
     if (librarySeats?.call === call) return finishLocal(librarySeats.summarize(result), true)
     if (siteBlock) return finishLocal(siteBlock, true)
     const opened = publicSite?.openReply(call, result)
@@ -422,7 +471,14 @@ export async function runAgent(input: RunAgentInput) {
       return finishLocal(attachmentNext.reply,true)
     }
     if(attachmentNext?.nextCall){directAction=attachmentNext.nextCall;continue}
-    if(['browser.verify','browser.verify_collection'].includes(call.name)&&result.success){execution.transition('verified');return finishLocal('')}
+    if (['browser.verify','browser.verify_collection'].includes(call.name) && result.success) {
+      const verified = result.data as { answer?: string; goalVerified?: boolean; partial?: boolean }
+      incompleteEvidence = verified.partial === true
+      if (browserJourney && verified.goalVerified !== true) return finishLocal('这一站没有返回可核对的证据。', true)
+      if (browserJourney && continueJourney(verified.answer ?? '', incompleteEvidence)) continue
+      if (!browserFlow?.observationOnly) execution.transition('verified')
+      return finishLocal(browserJourney ? verified.answer ?? '' : '')
+    }
     if (purposeBlock) return finishLocal(purposeBlock, Boolean(browserBlock(call.name)))
     const browserNext = browserFlow?.advance(call, result)
     if (browserNext?.reply) return finishLocal(browserNext.reply)

@@ -16,6 +16,11 @@ export class HubStore {
       CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, admin INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, device TEXT NOT NULL, payload TEXT NOT NULL);`)
+    this.pageSize = Number(this.db.prepare('PRAGMA page_size').get().page_size)
+    this.latestOperation = this.db.prepare('SELECT coalesce(max(seq),0) AS seq FROM operations')
+    this.operationById = this.db.prepare('SELECT payload FROM operations WHERE id=?')
+    this.insertOperation = this.db.prepare('INSERT INTO operations(id,device,payload) VALUES(?,?,?)')
+    this.operationPage = this.db.prepare('SELECT seq,payload FROM operations WHERE seq>? ORDER BY seq LIMIT 5')
     if (!this.get('space')) this.set('space', randomUUID())
     this.space = this.get('space')
   }
@@ -74,11 +79,10 @@ export class HubStore {
     this.db.prepare('DELETE FROM invites').run()
   }
   exchange(device, after, envelopes) {
-    const latest = this.db.prepare('SELECT coalesce(max(seq),0) AS seq FROM operations').get().seq
+    const latest = this.latestOperation.get().seq
     if (!Number.isSafeInteger(after) || after < 0 || after > latest) throw Object.assign(new Error('同步游标异常；请检查中枢备份，不会自动回退'), { status: 409 })
     if (!Array.isArray(envelopes) || envelopes.length > 4) throw Object.assign(new Error('批次上限'), { status: 400 })
-    if (this.db.prepare('SELECT count(*) AS n FROM operations').get().n + envelopes.length > 100_000
-      || Number(this.db.prepare('PRAGMA page_count').get().page_count) * 4096 > 256_000_000) throw Object.assign(new Error('中枢已达安全容量上限，请备份维护'), { status: 507 })
+    let inserted = 0
     this.db.exec('BEGIN IMMEDIATE')
     try {
       for (const envelope of envelopes) {
@@ -86,13 +90,18 @@ export class HubStore {
           || typeof envelope.body !== 'string' || envelope.body.length < 24 || envelope.body.length > 700_000 || !/^[A-Za-z0-9+/]+=*$/.test(envelope.body)
           || Object.keys(envelope).sort().join(',') !== 'body,device,id,iv') throw Object.assign(new Error('密文格式无效'), { status: 400 })
         const payload = JSON.stringify(envelope)
-        const existing = this.db.prepare('SELECT payload FROM operations WHERE id=?').get(envelope.id)
+        const existing = this.operationById.get(envelope.id)
         if (existing && existing.payload !== payload) throw Object.assign(new Error('操作标识冲突'), { status: 409 })
-        if (!existing) this.db.prepare('INSERT INTO operations(id,device,payload) VALUES(?,?,?)').run(envelope.id, device.id, payload)
+        if (!existing) {
+          if (latest + ++inserted > 100_000 || Number(this.db.prepare('PRAGMA page_count').get().page_count) * this.pageSize > 256_000_000) {
+            throw Object.assign(new Error('中枢已达安全容量上限，请备份维护'), { status: 507 })
+          }
+          this.insertOperation.run(envelope.id, device.id, payload)
+        }
       }
       this.db.exec('COMMIT')
     } catch (error) { this.db.exec('ROLLBACK'); throw error }
-    const rows = this.db.prepare('SELECT seq,payload FROM operations WHERE seq>? ORDER BY seq LIMIT 5').all(after)
+    const rows = this.operationPage.all(after)
     const entries = rows.slice(0, 4).map(row => ({ seq: row.seq, envelope: JSON.parse(row.payload) }))
     return { space: this.space, entries, cursor: entries.at(-1)?.seq ?? after, more: rows.length > 4 }
   }

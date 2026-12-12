@@ -5,6 +5,8 @@ import type { OperationDraft } from '../../domain/operations/types'
 import { openOperationMemory } from './events'
 
 export interface OperationServices {
+  getMethodForHint?(id:string):import('../../domain/operations/types').LearnedOperation|undefined
+  recordMethodFailure?(id:string, revision:number, count:number):void
   findOperations?(query: string): unknown[]
   getOperation?(id: string): unknown
   prepareOperation?(id: string, revision: number): unknown
@@ -18,6 +20,12 @@ export function assertOperationAccess() {
 }
 export function createOperationServices(): OperationServices {
   return {
+    recordMethodFailure(id,revision,count) {
+      assertOperationAccess()
+      const store=useLibraryStore.getState()
+      if (store.data.companion.operationLearning?.enabled === false) return
+      store.recordOperationRun(id,revision,'error',count)
+    },
     prepareOperation(id, revision) {
       assertOperationAccess()
       const current = useLibraryStore.getState().data.companion.operations?.find(item => item.id === id && item.enabled && item.revision === revision)

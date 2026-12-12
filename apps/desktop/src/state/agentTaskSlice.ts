@@ -1,10 +1,10 @@
-import type { AgentTask } from '../domain/models'
+import type { AgentTask, TodoItem } from '../domain/models'
 import { interruptTaskStep, retainAgentTasks, uncertainTaskStep } from '../domain/agentTaskState'
 import type { LibraryStore } from './libraryStoreTypes'
 import { taskArtifactFromResult } from '../modules/task-kernel/taskArtifacts'
 import { commitLibraryData, type LibraryStoreSetter } from './persistence'
 
-type TaskActions = Pick<LibraryStore, 'addAgentTask' | 'updateAgentTask' | 'pauseAgentTask' | 'resumeAgentTask' | 'confirmAgentTaskStep' | 'cancelAgentTask' | 'clearFinishedAgentTasks' | 'settleAgentTaskWait'>
+type TaskActions = Pick<LibraryStore, 'addAgentTask' | 'updateAgentTask' | 'pauseAgentTask' | 'resumeAgentTask' | 'confirmAgentTaskStep' | 'cancelAgentTask' | 'clearFinishedAgentTasks' | 'settleAgentTaskWait' | 'queueAgentTaskDelivery' | 'finishAgentTaskTodo'>
 
 function activeRecordingStart(task: AgentTask) {
   let start = -1
@@ -34,6 +34,34 @@ export function createAgentTaskSlice(get: () => LibraryStore, set: LibraryStoreS
         : task.runId === expectedRunId && ['preparing', 'running'].includes(task.status)
       return matches ? { ...task, ...changes, updatedAt: new Date().toISOString() } : task
     }),
+    queueAgentTaskDelivery: (id, stepId) => change(id, task => {
+      const step = task.steps[task.currentStep]
+      if (task.status !== 'paused' || step?.id !== stepId || step.action !== 'result.deliver' || !step.confirmationRequired || step.blocked || step.delivery) return task
+      return { ...task, status: 'queued', error: undefined, updatedAt: new Date().toISOString() }
+    }),
+    finishAgentTaskTodo: (id, runId, stepId, title, note) => {
+      const current = get().data
+      const task = current.companion.tasks.find(item => item.id === id)
+      const step = task?.steps[task.currentStep]
+      if (task?.runId !== runId || task.status !== 'running' || step?.id !== stepId || step.action !== 'result.deliver'
+        || step.deliveryKind !== 'todo' || step.status !== 'running' || !step.confirmationRequired) return Promise.resolve(false)
+      const at = new Date().toISOString()
+      const todoId = `todo-agent-${stepId}`
+      if (current.planner.todos.some(todo => todo.id === todoId)) return Promise.resolve(false)
+      const steps = task.steps.map(item => item === step ? {
+        ...item, status: 'completed' as const, confirmationRequired: undefined, completedAt: at, error: undefined,
+        result: { verified: true, kind: 'todo', id: todoId },
+      } : item)
+      const todo: TodoItem = {
+        id: todoId, title, note, taskPrivateNote: true, priority: 'medium', repeat: 'none',
+        completed: false, completedDates: [], quotaCompletions: [], createdAt: at,
+      }
+      return commitLibraryData({
+        ...current,
+        planner: { ...current.planner, todos: [todo, ...current.planner.todos] },
+        companion: { ...current.companion, tasks: current.companion.tasks.map(item => item === task ? { ...item, steps, error: undefined, updatedAt: at } : item) },
+      }, set)
+    },
     settleAgentTaskWait: (id, remoteTaskId, receipt) => change(id, task => {
       const current = task.steps[task.currentStep]
       if (task.status !== 'paused' || current?.blocked !== 'waiting' || current.remoteTaskId !== remoteTaskId) return task
@@ -47,6 +75,7 @@ export function createAgentTaskSlice(get: () => LibraryStore, set: LibraryStoreS
         blocked: uncertain ? 'uncertain' as const : undefined, remoteTaskId: undefined,
         completedAt: uncertain ? undefined : now,
         error: failure ? receipt.error : undefined, result: failure ? undefined : receipt.result,
+        ...(failure && !uncertain ? { delivery: undefined } : {}),
       } : step)
       return {
         ...task, steps, updatedAt: now, ...(artifact ? { artifacts: [...task.artifacts, artifact] } : {}),
@@ -85,7 +114,7 @@ export function createAgentTaskSlice(get: () => LibraryStore, set: LibraryStoreS
     confirmAgentTaskStep: (id) => change(id, (task) => {
       if (task.status !== 'paused') return task
       const step = task.steps[task.currentStep]
-      if (!step?.confirmationRequired || task.steps.some(item => item.blocked || item.dispatchPending)) return task
+      if (!step?.confirmationRequired || step.action === 'result.deliver' || task.steps.some(item => item.blocked || item.dispatchPending)) return task
       const restartAt = activeRecordingStart(task)
       return {
         ...task,

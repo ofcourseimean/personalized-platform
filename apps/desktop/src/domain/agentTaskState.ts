@@ -10,6 +10,7 @@ export function retainAgentTasks(tasks: AgentTask[]) {
 
 export function interruptTaskStep(step: AgentTaskStep, legacy = false): AgentTaskStep {
   if (step.status !== 'running') return step
+  const transferId = step.action === 'result.deliver' ? step.delivery?.transferId : undefined
   const uncertain = step.dispatchPending || legacy && ['tool.call', 'screen.record_start', 'screen.record_stop'].includes(step.action)
   return {
     ...step,
@@ -18,7 +19,8 @@ export function interruptTaskStep(step: AgentTaskStep, legacy = false): AgentTas
     confirmed: undefined,
     confirmationRequired: undefined,
     dispatchPending: undefined,
-    ...(uncertain ? { blocked: 'uncertain', error: uncertainTaskStep } : {}),
+    ...(transferId ? { blocked: 'waiting' as const, remoteTaskId: transferId, error: '正在恢复原文件传输回执。' }
+      : uncertain ? { blocked: 'uncertain' as const, error: uncertainTaskStep } : {}),
   }
 }
 
@@ -34,7 +36,7 @@ export function restoreAgentTasks(tasks: AgentTask[] = []) {
       runId: undefined,
       ...(interrupted ? {
         status: resumableCondition ? 'queued' as const : 'paused' as const,
-        error: resumableCondition ? undefined : current?.blocked ? uncertainTaskStep : '应用重新启动，任务已安全暂停',
+        error: resumableCondition ? undefined : current?.blocked ? current.error ?? uncertainTaskStep : '应用重新启动，任务已安全暂停',
       } : {}),
       steps,
     }

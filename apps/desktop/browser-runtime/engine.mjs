@@ -11,7 +11,7 @@ import { saveDocument } from './download.mjs'
 import { BrowserJourney } from './journey.mjs'
 import { creatorSites, readCreatorActivity } from './creator-activity.mjs'
 import { onSite, ordinaryPage, ReturnNavigation } from './return-navigation.mjs'
-import { pageReadiness, settleAction, settlePage } from './page-readiness.mjs'
+import { pageReadiness, settleAction, settlePage, trackPageReads } from './page-readiness.mjs'
 import { BrowserForms, validateFormRequest } from './forms.mjs'
 
 export class BrowserEngine {
@@ -186,6 +186,7 @@ export class BrowserEngine {
       catch { await candidate.close().catch(() => {}); throw new Error('BROWSER_ACTION_BLOCKED') }
     }
     const operation = interaction?.operation
+    let reads
     this.readOnlyAction = true
     if (['navigate', 'search'].includes(operation)) this.readOnlyPages.add(page)
     page.on('popup', capture)
@@ -204,11 +205,12 @@ export class BrowserEngine {
       }
       const grace = ['invoke', 'search', 'fill', 'select'].includes(operation) ? 1250 : 0
       const before = grace ? await pageReadiness(page) : undefined
+      if (grace) reads = trackPageReads(page, site)
       const popup = await act(page, observation, interaction, ref => saveDocument(ref, this.downloadDirectory), createTab)
       if (popup?.attachment) return { tabId, origin: site, actionStatus: 'downloaded', attachment: popup.attachment }
       if (popup) popups.add(popup)
       const minimum = operation === 'invoke' ? 750 : 0
-      const destination = await settleAction(page, popups, candidate => onSite(candidate, site), protect, { before, grace, minimum })
+      const destination = await settleAction(page, popups, candidate => onSite(candidate, site), protect, { before, grace, minimum, quiet: reads?.quiet })
       if (destination !== page && this.readOnlyAction) this.readOnlyPages.add(destination)
       this.navigation.record(page, observation, destination, site, tabId)
       const nextTabId = destination === page ? undefined : [...this.pages.entries()].find(([, value]) => value === destination)?.[0]
@@ -217,6 +219,7 @@ export class BrowserEngine {
       await Promise.all([...popups].map(popup => popup.close().catch(() => {})))
       throw error
     } finally {
+      reads?.stop()
       page.off('popup', capture)
       this.readOnlyAction = false
       await release(observation)

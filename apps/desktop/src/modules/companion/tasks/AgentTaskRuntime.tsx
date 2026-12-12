@@ -4,6 +4,8 @@ import { executeTask, taskById } from './executeTask'
 import { TaskRun, taskAbortError } from './taskRun'
 import { useScheduledTask } from './taskSchedule'
 import { useRemoteTaskWait } from './useRemoteTaskWait'
+import { AgentTaskWorkspace } from './AgentTaskWorkspace'
+import { forgetTaskResults } from './taskResultMemory'
 
 export function AgentTaskRuntime() {
   const tasks = useLibraryStore((state) => state.data.companion.tasks)
@@ -12,6 +14,9 @@ export function AgentTaskRuntime() {
   const audio = useRef<HTMLAudioElement | undefined>(undefined)
   const queued = useScheduledTask(tasks, completedRuns)
   useRemoteTaskWait(tasks)
+  useEffect(() => {
+    for (const task of tasks) if (task.status === 'completed' || task.status === 'cancelled') forgetTaskResults(task.id)
+  }, [tasks])
 
   useEffect(() => {
     const currentRun = active.current
@@ -46,5 +51,5 @@ export function AgentTaskRuntime() {
     }
     audio.current?.pause()
   }, [])
-  return null
+  return <AgentTaskWorkspace />
 }
