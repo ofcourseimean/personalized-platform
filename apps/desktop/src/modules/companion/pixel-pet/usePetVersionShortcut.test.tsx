@@ -42,7 +42,7 @@ describe('pixel version shortcut ownership', () => {
     native.style = 'chibi'; act(() => handler({ state: 'Pressed' }))
     native.style = 'pixel'; native.pixel = false; act(() => { handler({ state: 'Released' }); handler({ state: 'Pressed' }) })
     expect(native.set).not.toHaveBeenCalled()
-    expect(localStorage.getItem(PET_VERSION_STATUS)).toContain('请先启用像素半身')
+    expect(localStorage.getItem(PET_VERSION_STATUS)).toContain('请先启用桌宠')
     unmount(); await waitFor(() => expect(native.unregister).toHaveBeenCalled())
   })
   it('never releases another app binding; retries only on explicit request', async () => {

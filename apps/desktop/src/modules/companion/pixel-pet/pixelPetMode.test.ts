@@ -25,16 +25,16 @@ describe('pixel mode activation preserves the original library', () => {
   it('persists style and normalizes missing/invalid styles without altering WebM', () => {
     const data = createSeedLibrary()
     const slice = createCompanionSlice(() => ({ data }) as LibraryStore, vi.fn())
-    slice.setCompanionPetStyle('detailed')
+    slice.setCompanionPetStyle('full')
     const next = commit.mock.lastCall![0]
-    expect(next.companion.desktop.pixelPetStyle).toBe('detailed')
+    expect(next.companion.desktop.pixelPetStyle).toBe('full')
     expect(next.companion.desktop.visual).toBe(data.companion.desktop.visual)
     expect(next.companion.desktop.pixelPetEnabled).toBe(false)
-    expect(normalizeLibrary(JSON.parse(JSON.stringify(next))).companion.desktop.pixelPetStyle).toBe('detailed')
+    expect(normalizeLibrary(JSON.parse(JSON.stringify(next))).companion.desktop.pixelPetStyle).toBe('full')
     delete next.companion.desktop.pixelPetStyle
-    expect(normalizeLibrary(next).companion.desktop.pixelPetStyle).toBe('chibi')
+    expect(normalizeLibrary(next).companion.desktop.pixelPetStyle).toBe('pixel')
     next.companion.desktop.pixelPetStyle = 'untrusted-url'
-    expect(normalizeLibrary(next).companion.desktop.pixelPetStyle).toBe('chibi')
+    expect(normalizeLibrary(next).companion.desktop.pixelPetStyle).toBe('pixel')
   })
   it('saves only allowlisted sides and keeps WebM settings unchanged', () => {
     const data = createSeedLibrary()

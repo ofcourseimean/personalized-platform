@@ -39,3 +39,6 @@
 .pet-context-menu button { display: flex; justify-content: space-between; align-items: center; width: 100%; height: 28px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; text-align: left; }
 .pet-context-menu button:hover, .pet-context-menu button:focus-visible { background: #3a4b66; outline: none; }
 .pet-context-menu button[aria-checked="true"] { color: #a9d2ff; }
+.pixel-pet-window[data-style="full"] .pixel-pet-interaction { left:0; right:0; width:100%; }
+.pixel-pet-preview:has(.full-pet-canvas) { justify-content:center; }
+.pixel-pet-preview .full-pet-canvas { max-width:100%; height:auto !important; }

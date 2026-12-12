@@ -30,7 +30,7 @@ export function DesktopCompanionWindow() {
   const pixelEnabled = snapshot.pixelPetEnabled && !preview
   const pixelSide = normalizeCompanionPetSide(snapshot.pixelPetSide)
   const enhanced=normalizePixelEnhancements(snapshot.pixelEnhancements)
-  const attachment=useWindowAttachment(nativeLayout,setLayout,pixelEnabled&&snapshot.desktopVisible&&snapshot.pixelPetStyle==='pixel'&&enhanced.enabled,enhanced.windowMode,drag.dragging,petConversationState(snapshot)!=='idle')
+  const attachment=useWindowAttachment(nativeLayout,setLayout,pixelEnabled&&snapshot.desktopVisible&&(snapshot.pixelPetStyle==='pixel'||snapshot.pixelPetStyle==='full')&&enhanced.enabled,enhanced.windowMode,drag.dragging,petConversationState(snapshot)!=='idle')
   useEffect(() => {
     let disposed = false
     const stops: (() => void)[] = []

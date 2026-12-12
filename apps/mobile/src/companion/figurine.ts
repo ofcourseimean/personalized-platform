@@ -1,119 +1,82 @@
-import sprite from './assets/mobile-companion-v2.png'
-import registrationJson from './assets/mobile-companion-v2.frames.json?raw'
-import type { MotionTransform } from './figurineMotion'
-interface FrameRect { x: number; y: number; width: number; height: number }
-const registration = JSON.parse(registrationJson) as { width: number; height: number; referenceHeight: number; frames: FrameRect[] }
+import { drawXiaoyu } from '../../../../packages/xiaoyu-art'
+import type { MobileFrame } from './figurineMotion'
+
 export type VoicePhase = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error'
-interface Atlas {
-  image: HTMLImageElement
-  frames: FrameRect[]
-  referenceHeight: number
-  anchors: { x: number; y: number }[]
-}
-let pending: Promise<Atlas> | undefined
-export function loadFigurine() {
-  if (pending) return pending
-  pending = new Promise<Atlas>((resolve, reject) => {
-    const image = new Image()
-    image.onload = () => {
-      try {
-        if (image.naturalWidth !== registration.width || image.naturalHeight !== registration.height || registration.frames.length !== 8 || !Number.isFinite(registration.referenceHeight) || registration.referenceHeight <= 0)
-          throw Error('手办图集格式不符')
-        const canvas = document.createElement('canvas')
-        const context = canvas.getContext('2d', { willReadFrequently: true })!
-        const anchors = registration.frames.map(rect => {
-          const { x, y, width, height } = rect
-          if (![x, y, width, height].every(Number.isInteger) || x < 0 || y < 0 || width < 1 || height < 1 || x + width > image.naturalWidth || y + height > image.naturalHeight) throw Error('手办帧范围不符')
-          canvas.width = width
-          canvas.height = height
-          context.clearRect(0, 0, width, height)
-          context.drawImage(
-            image,
-            x,
-            y,
-            width,
-            height,
-            0,
-            0,
-            width,
-            height,
-          )
-          const top = Math.floor(height * 0.87),
-            pixels = context.getImageData(0, top, width, height - top).data
-          let sum = 0,
-            weight = 0,
-            bottom = top
-          for (let y = top; y < height; y++)
-            for (let x = 0; x < width; x++) {
-              const alpha = pixels[((y - top) * width + x) * 4 + 3]
-              if (alpha > 160) {
-                sum += x * alpha
-                weight += alpha
-                bottom = Math.max(bottom, y)
-              }
-            }
-          return { x: weight ? sum / weight : width / 2, y: bottom }
-        })
-        resolve({ image, frames: registration.frames, referenceHeight: registration.referenceHeight, anchors })
-      } catch (error) {
-        pending = undefined
-        reject(error)
-      }
-    }
-    image.onerror = () => {
-      pending = undefined
-      reject(Error('小鱼的形象暂未加载，请重新打开。'))
-    }
-    image.src = sprite
-  })
-  return pending
-}
-export function drawFigurine(
-  context: CanvasRenderingContext2D,
-  atlas: Atlas,
-  frame: number,
-  phase: VoicePhase,
-  time: number,
-  motion: boolean,
-  transform?: MotionTransform,
-  seated = false,
-) {
-  const width = 192,
-    height = 256,
-    anchor = atlas.anchors[frame],
-    rect = atlas.frames[frame],
-    scale = 238 / atlas.referenceHeight
-  context.clearRect(0, 0, width, height)
-  context.save()
-  const pivot = seated ? 165 : 249
-  context.translate(width / 2 + (transform?.x ?? 0), pivot + (transform?.y ?? 0))
-  if (transform) { context.rotate(transform.angle); context.scale(transform.scaleX, transform.scaleY) }
-  // Contact stays fixed while breathing; feet/hips must not drift above their support.
-  if (motion && !transform) context.scale(1, 1 + Math.sin(time / 1350) * .0025)
-  if (motion && phase === 'thinking') context.rotate(Math.sin(time / 1700) * 0.012)
-  context.drawImage(
-    atlas.image,
-    rect.x,
-    rect.y,
-    rect.width,
-    rect.height,
-    -anchor.x * scale,
-    249 - pivot - anchor.y * scale,
-    rect.width * scale,
-    rect.height * scale,
-  )
-  context.restore()
-}
-export function frameFor(phase: VoicePhase, time: number, motion: boolean, greetingAt = 0, seated = false, resting = false) {
-  if (resting) return seated ? 6 : 1
-  if (seated) {
-    if (phase === 'speaking') return motion && Math.floor(time / 240) % 2 ? 7 : 5
-    return motion && time % 5600 > 5440 ? 6 : 5
+
+// Same proportion as Android PetSurfaceGeometry.SEAT_Y, even when status text is visible.
+const contactY = 165 / 256
+const seatedHip = 520
+const standingFeet = 936
+
+function water(c: CanvasRenderingContext2D, frame: MobileFrame) {
+  const { seated, time, action } = frame.pose
+  c.save()
+  // The support changes from soles to hips. Hide the ring between those contacts.
+  c.globalAlpha = (1 - frame.lift) * Math.max(0, 1 - 6 * Math.min(seated, 1 - seated))
+  const width = 144 - 20 * seated
+  const shadow = c.createRadialGradient(0, 0, 1, 0, 0, width)
+  shadow.addColorStop(0, '#18225070')
+  shadow.addColorStop(1, '#3c67ba00')
+  c.save()
+  c.scale(1, .14)
+  c.fillStyle = shadow
+  c.fillRect(-width, -width, width * 2, width * 2)
+  c.restore()
+  const glow = c.createLinearGradient(-width, 0, width, 0)
+  glow.addColorStop(0, '#6386d900')
+  glow.addColorStop(.25, '#80caf4')
+  glow.addColorStop(.5, '#f7ffff')
+  glow.addColorStop(.75, '#81b2ff')
+  glow.addColorStop(1, '#6386d900')
+  c.strokeStyle = glow
+  c.lineWidth = 5
+  c.beginPath()
+  c.ellipse(0, 0, width, 10, 0, 0, Math.PI * 2)
+  c.stroke()
+  if (frame.landing < 1) {
+    c.globalAlpha *= 1 - frame.landing
+    c.beginPath()
+    c.ellipse(0, 0, width * (1 + .55 * frame.landing), 4 + 16 * frame.landing, 0, 0, Math.PI * 2)
+    c.stroke()
   }
-  if (motion && greetingAt && time - greetingAt < 1100)
-    return 4
-  if (phase === 'listening') return 2
-  if (phase === 'speaking') return motion && Math.floor(time / 190) % 2 ? 3 : 0
-  if (motion && time % 5600 > 5440) return 1
-  return 0
+  if (action === 'wave' || action === 'pet' || action === 'stretch') {
+    c.globalAlpha *= frame.pose.strength
+    for (let i = 0; i < 4; i++) {
+      const t = time * 3 + i * 2.8
+      c.save()
+      c.translate((i % 2 ? -1 : 1) * (199 + 16 * Math.sin(t)), -(i < 2 ? 300 : 140) + 20 * Math.cos(t))
+      c.scale(.7, 1)
+      c.rotate(Math.PI / 4)
+      c.fillStyle = '#f5feff'
+      c.strokeStyle = '#72acdf'
+      c.lineWidth = 3
+      c.fillRect(-11, -11, 22, 22)
+      c.strokeRect(-11, -11, 22, 22)
+      c.restore()
+    }
+  }
+  c.restore()
+}
+
+export function drawFigurine(c: CanvasRenderingContext2D, frame: MobileFrame, statusHeight: number) {
+  const { width, height } = c.canvas
+  const { seated } = frame.pose
+  const pivot = standingFeet + (seatedHip - standingFeet) * seated
+  const scale = Math.min(width / 480, (height - statusHeight) / 960)
+  // Lower the hips only once the standing legs have faded, keeping the shoes in view.
+  const settle = Math.max(0, (seated - .58) / .42)
+  const drop = settle * settle * (3 - 2 * settle)
+  const standingTop = height - 960 * scale
+  const seatedTop = height * contactY - seatedHip * scale
+  const anchor = standingTop + (seatedTop - standingTop) * drop + pivot * scale
+  c.clearRect(0, 0, width, height)
+  c.save()
+  c.translate(width / 2, anchor)
+  c.scale(scale, scale)
+  water(c, frame)
+  c.translate(0, -14 * frame.lift)
+  c.rotate(frame.tilt + .025 * Math.sin(frame.landing * Math.PI * 3) * (1 - frame.landing))
+  c.translate(-240, -pivot)
+  drawXiaoyu(c, frame.pose)
+  c.restore()
 }

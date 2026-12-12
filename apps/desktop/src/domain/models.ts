@@ -300,7 +300,7 @@ export interface AgentTask {
   schedule?: { at: number; repeat: 'once' | 'daily' | 'weekly'; lastRun?: number; summary?: string }
 }
 export type CompanionPetSide = 'right-edge' | 'left-edge' | 'bottom-edge'
-export type CompanionPetStyle = 'detailed' | 'pixel' | 'chibi'
+export type CompanionPetStyle = 'pixel' | 'full'
 
 export interface CompanionData {
   name: string

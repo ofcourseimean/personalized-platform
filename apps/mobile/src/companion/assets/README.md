@@ -1,3 +1,5 @@
+> 2026-12-12 · DEC129 本目录保存旧版素材记录。当前手机悬浮及组件使用 packages/xiaoyu-art。
+
 # Mobile figurine v1
 
 Generated with the built-in imagegen tool for M13, 2026-10-19; this is a new mobile full-body sprite atlas, not a replacement for any PC source. Reference: approved `apps/desktop/src/modules/companion/pixel-pet/art/assets/chibi-free-v1.png` (character identity only). User asked for a very small animated figurine form and authorized the mobile implementation through M13.3. Final art/phone appearance remains subject to concentrated user acceptance.

@@ -22,8 +22,8 @@ describe('pet window menu integration', () => {
     expect(native.pointer).toHaveBeenLastCalledWith(false)
     view.rerender(<PixelPetWindow snapshot={{...snapshot,pixelPetStyle:'pixel',pixelEnhancements:{...DEFAULT_PIXEL_ENHANCEMENTS,enabled:false}}} layout={layout}/>)
     expect(native.pointer).toHaveBeenLastCalledWith(true)
-    view.rerender(<PixelPetWindow snapshot={{...snapshot,pixelPetStyle:'chibi',pixelEnhancements:{...DEFAULT_PIXEL_ENHANCEMENTS,enabled:true}}} layout={layout}/>)
-    expect(native.pointer).toHaveBeenLastCalledWith(true)
+    view.rerender(<PixelPetWindow snapshot={{...snapshot,pixelPetStyle:'full',pixelEnhancements:{...DEFAULT_PIXEL_ENHANCEMENTS,enabled:true}}} layout={layout}/>)
+    expect(native.pointer).toHaveBeenLastCalledWith(false)
   })
   it('keeps the local heart input in quiet mode without changing cursor passthrough', () => {
     const heartInput = { sample: { current: null }, marker: { current: null } }

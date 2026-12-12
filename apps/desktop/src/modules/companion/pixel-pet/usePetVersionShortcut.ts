@@ -30,15 +30,15 @@ export function usePetVersionShortcut(visibility: string, quiet: string, emergen
           held = true
           const store = useLibraryStore.getState(), desktop = store.data.companion.desktop
           // Do not replace another selected art style or grant camera consent.
-          if (!desktop.pixelPetEnabled || desktop.pixelPetStyle !== 'pixel') {
-            report('Ctrl+Alt+A：请先启用像素半身桌宠，再切换两个版本。')
+          if (!desktop.pixelPetEnabled || (desktop.pixelPetStyle !== 'pixel' && desktop.pixelPetStyle !== 'full')) {
+            report('Ctrl+Alt+A：请先启用桌宠，再切换追踪方式。')
             return
           }
           store.setCompanionPixelEnhancements({ enabled: !desktop.pixelEnhancements?.enabled })
-          report('Ctrl+Alt+A 已启用：原版 ↔ 2.0 追踪版。')
+          report('Ctrl+Alt+A 已启用：鼠标 ↔ 摄像头追踪。')
         })
         registered = true
-        if (!disposed) report('Ctrl+Alt+A 已启用：原版 ↔ 2.0 追踪版。')
+        if (!disposed) report('Ctrl+Alt+A 已启用：鼠标 ↔ 摄像头追踪。')
       } catch {
         if (!disposed) report('Ctrl+Alt+A 未能绑定，可能被其他程序占用。可在这里重试。')
       }

@@ -3,5 +3,5 @@
     android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
     android:contentDescription="@string/widget_companion_description" android:padding="2dp">
     <ImageView android:id="@+id/widget_character" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:scaleType="fitCenter" android:contentDescription="@string/widget_companion_description" />
+        android:src="@drawable/xiaoyu_standing" android:scaleType="fitCenter" android:contentDescription="@string/widget_companion_description" />
 </FrameLayout>

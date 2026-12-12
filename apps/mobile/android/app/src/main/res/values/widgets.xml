@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_companion_name">小鱼 · 随身手办</string>
+    <string name="widget_companion_name">小鱼 · 随身伙伴</string>
     <string name="widget_desk_name">一隅 · 桌边时光</string>
     <string name="widget_companion_description">正常比例的小鱼，轻点打开一隅；不启动录音。</string>
     <string name="widget_desk_description">坐姿小鱼与本机时间，不展示私人资料，轻点打开一隅。</string>

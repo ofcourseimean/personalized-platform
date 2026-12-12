@@ -3,7 +3,6 @@ import type { CompanionHeartRateInput } from '../../heart-rate/companionHeartRat
 import { createHeartNotice, heartMarkerPoint } from './heartNotice'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { CompanionPetStyle } from '../../../domain/models'
-import { normalizeCompanionPetStyle } from '../../../domain/companionPetStyle'
 import { FREE_ART_PROFILES } from './art/freeArtProfiles'
 import { createPetPersonality } from './personality'
 import { createPetMotion } from './motion'
@@ -39,7 +38,7 @@ export interface PixelPetRendererProps {
   pixelRatio?: number
   active?: boolean
 }
-export function PixelPetRenderer({ name = '小鱼', engaged = false, dragging = false, dragMotion, restPreview = false, conversation = 'idle', response, headPat, pointer, pose = 'right-edge', style = 'chibi', scale = 1, pixelRatio = 1, active = true, heartInput, listeningInput }: PixelPetRendererProps) {
+export function PixelPetRenderer({ name = '小鱼', engaged = false, dragging = false, dragMotion, restPreview = false, conversation = 'idle', response, headPat, pointer, pose = 'right-edge', scale = 1, pixelRatio = 1, active = true, heartInput, listeningInput }: PixelPetRendererProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const painted = useRef(false)
   const musicNotice = useRef(createListeningNotice())
@@ -52,7 +51,7 @@ export function PixelPetRenderer({ name = '小鱼', engaged = false, dragging = 
   const previewResponse = useRef(0)
   const previewPat = useRef(0)
   const [error, setError] = useState('')
-  const selected = normalizeCompanionPetStyle(style)
+  const selected = 'pixel'
   const conversationRef = useRef(conversation)
   conversationRef.current = conversation
   const interactionRef = useRef({ engaged, dragging, dragMotion, restPreview })

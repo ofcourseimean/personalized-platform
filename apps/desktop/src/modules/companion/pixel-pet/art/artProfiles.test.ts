@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { ART_PROFILES, PET_STYLES, artEyeCenter, artPlacement } from './artProfiles'
 import { gazeTarget } from '../animation'
 describe('approved art profiles', () => {
-  it('retains all three distinct styles and rendering policies', () => {
-    expect(PET_STYLES.map((p) => p.style)).toEqual(['detailed', 'pixel', 'chibi'])
-    expect(ART_PROFILES.detailed.pixelated).toBe(false)
+  it('keeps only the original half-body texture set', () => {
+    expect(PET_STYLES.map((p) => p.style)).toEqual(['pixel'])
     expect(ART_PROFILES.pixel.pixelated).toBe(true)
-    expect(ART_PROFILES.chibi.pixelated).toBe(true)
   })
   it.each(PET_STYLES)('fits $style without stretching and anchors the grasped edge', (profile) => {
     const fit = artPlacement(profile)

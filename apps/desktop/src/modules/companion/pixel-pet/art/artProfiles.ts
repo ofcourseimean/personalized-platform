@@ -16,15 +16,7 @@ const hands: ArtPolygon[] = [
   [[.87, .37], [1, .37], [1, .49], [.90, .49]],
   [[.86, .58], [1, .58], [1, .75], [.89, .75]],
 ]
-export const ART_PROFILES: Record<CompanionPetStyle, ArtProfile> = {
-  detailed: {
-    style: 'detailed', label: '精细插画', src: new URL('./assets/detailed.png', import.meta.url).href,
-    width: 1024, height: 1536, edgeX: 948, pixelated: false, hands,
-    eyes: [
-      { x: 535, y: 475, rx: 47, ry: 23, angle: -.25, irisX: 542, irisY: 475, irisRx: 29, irisRy: 25 },
-      { x: 706, y: 408, rx: 44, ry: 27, angle: -.40, irisX: 709, irisY: 412, irisRx: 28, irisRy: 27 },
-    ],
-  },
+export const ART_PROFILES: Record<'pixel', ArtProfile> = {
   pixel: {
     style: 'pixel', label: '像素半身', src: new URL('./assets/pixel.png', import.meta.url).href,
     width: 1024, height: 1536, edgeX: 966, pixelated: true, hands,
@@ -33,20 +25,12 @@ export const ART_PROFILES: Record<CompanionPetStyle, ArtProfile> = {
       { x: 706, y: 434, rx: 44, ry: 26, angle: -.40, irisX: 711, irisY: 431, irisRx: 31, irisRy: 30 },
     ],
   },
-  chibi: {
-    style: 'chibi', label: 'Q 版', src: new URL('./assets/chibi.png', import.meta.url).href,
-    width: 1122, height: 1402, edgeX: 1015, pixelated: true,
-    hands: [
-      [[.87, .47], [1, .47], [1, .59], [.90, .59]],
-      [[.85, .61], [1, .61], [1, .75], [.87, .75]],
-    ],
-    eyes: [
-      { x: 573, y: 633, rx: 60, ry: 39, angle: -.33, irisX: 587, irisY: 633, irisRx: 43, irisRy: 42 },
-      { x: 787, y: 543, rx: 59, ry: 42, angle: -.42, irisX: 800, irisY: 542, irisRx: 45, irisRy: 47 },
-    ],
-  },
 }
 export const PET_STYLES = Object.values(ART_PROFILES)
+export const PET_CHOICES = [
+  {style:'pixel', label:ART_PROFILES.pixel.label},
+  {style:'full', label:'全身'},
+] as const
 export function artPlacement(profile: ArtProfile) {
   if(profile.placement)return profile.placement // v2 atlas calibration; old profiles unchanged
   if (profile.floating) {

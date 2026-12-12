@@ -3,10 +3,9 @@ import { isPetHead } from './headHit'
 import { ART_PROFILES, artEyeCenter } from './art/artProfiles'
 import { FREE_ART_PROFILES } from './art/freeArtProfiles'
 import { BOTTOM_ART_PROFILES } from './art/bottomArtProfiles'
-import type { CompanionPetStyle } from '../../../domain/models'
 
 describe('head touch hit region', () => {
-  it.each(['chibi', 'pixel', 'detailed'] as CompanionPetStyle[])('%s follows calibrated art in each pose', style => {
+  it.each(['pixel'] as const)('%s follows calibrated art in each pose', style => {
     for (const [pose, profiles] of [['float', FREE_ART_PROFILES], ['bottom-edge', BOTTOM_ART_PROFILES], ['right-edge', ART_PROFILES]] as const) {
       const point = artEyeCenter(profiles[style])
       expect(isPetHead(point, style, pose)).toBe(true)
@@ -17,7 +16,7 @@ describe('head touch hit region', () => {
   })
   it('does not steal keyboard activation, transparent corners or invalid coordinates', () => {
     for (const point of [undefined, { x: 0, y: 0 }, { x: NaN, y: 80 }, { x: -100, y: 80 }]) {
-      expect(isPetHead(point, 'chibi', 'float')).toBe(false)
+      expect(isPetHead(point, 'full', 'float')).toBe(false)
     }
   })
 })

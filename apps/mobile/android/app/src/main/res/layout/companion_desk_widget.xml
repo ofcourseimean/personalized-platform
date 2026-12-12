@@ -6,6 +6,6 @@
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/widget_desk_title" android:textColor="@color/widget_muted" android:textSize="11sp" />
         <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="HH:mm" android:format24Hour="HH:mm" android:textColor="@color/widget_ink" android:textSize="29sp" android:fontFamily="serif" />
     </LinearLayout>
-    <ImageView android:id="@+id/widget_character" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginTop="24dp" android:layout_marginBottom="22dp" android:layout_marginStart="48dp" android:scaleType="fitCenter" android:contentDescription="@string/widget_companion_description" />
+    <ImageView android:id="@+id/widget_character" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginBottom="16dp" android:layout_marginStart="72dp" android:src="@drawable/xiaoyu_seated" android:scaleType="fitCenter" android:contentDescription="@string/widget_companion_description" />
     <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|start" android:format12Hour="MM月dd日 · EEEE" android:format24Hour="MM月dd日 · EEEE" android:textColor="@color/widget_muted" android:textSize="11sp" />
 </FrameLayout>

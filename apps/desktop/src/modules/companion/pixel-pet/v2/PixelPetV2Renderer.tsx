@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { useRendererLease } from './useRendererLease'
 import { useEffect,useRef,useState,type RefObject } from 'react'
 import { PixelPetRenderer,type PixelPetRendererProps } from '../PixelPetRenderer'
 import { applyPoseTransform } from '../pose'
@@ -60,13 +60,7 @@ export function PixelPetV2Renderer(props:PixelPetV2Props) {
     document.addEventListener('visibilitychange',visibility)
     return()=>{stopped=true;cancelAnimationFrame(request);document.removeEventListener('visibilitychange',visibility);if(headGeometry)headGeometry.current=null}
   },[pose,active,headGeometry])
-  useEffect(()=>{
-    if(!props.desktop)return
-    const lease=crypto.randomUUID()
-    const publish=()=>{void invoke('pixel_pet_activation',{lease,active:active&&ready&&!document.hidden}).catch(()=>{})}
-    publish();document.addEventListener('visibilitychange',publish)
-    return()=>{document.removeEventListener('visibilitychange',publish);void invoke('pixel_pet_activation',{lease,active:false}).catch(()=>{})}
-  },[props.desktop,active,ready])
+  useRendererLease(Boolean(props.desktop),active&&ready)
   return <>
     {!ready&&<PixelPetRenderer {...props} pointer={noPointer} style="pixel"/>}
     <canvas ref={canvas} className="pixel-pet-canvas" width={576} height={720} style={{display:ready?'block':'none',width:192*scale/pixelRatio,height:240*scale/pixelRatio}}

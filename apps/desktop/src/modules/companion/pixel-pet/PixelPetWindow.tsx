@@ -20,16 +20,19 @@ import type { PixelLayout } from './windowLayout'
 import type { CompanionPetSide } from '../../../domain/models'
 import type { PixelPoint } from './types'
 
+import type { Gesture } from './full/motion'
+
 interface Props {
   snapshot: CompanionDesktopSnapshot; layout: PixelLayout; heartInput?: CompanionHeartRateInput; listeningInput?: ListeningInput
   drag?: NativePetDragHandlers & { dragging?: boolean; motion?: RefObject<PixelPoint> }
   onPose?: (pose: CompanionPetSide | 'float') => Promise<void>
 }
 export function PixelPetWindow({ snapshot, layout, drag, onPose, heartInput, listeningInput }: Props) {
+  const [gesture,setGesture]=useState<Gesture>()
   const response = useRef(0)
   const headPat = useRef(0)
   const headGeometry=useRef<HeadHitGeometry|null>(null)
-  const cameraEdition=snapshot.pixelPetStyle==='pixel'&&normalizePixelEnhancements(snapshot.pixelEnhancements).enabled
+  const cameraEdition=(snapshot.pixelPetStyle==='pixel'||snapshot.pixelPetStyle==='full')&&normalizePixelEnhancements(snapshot.pixelEnhancements).enabled
   const perception=usePetPerception(snapshot.desktopVisible&&layout.ready&&cameraEdition)
   const cameraScreen=useScreenLook(snapshot.desktopVisible&&layout.ready&&cameraEdition)
   const [menu, setMenu] = useState<PixelPoint | null>(null)
@@ -49,13 +52,13 @@ export function PixelPetWindow({ snapshot, layout, drag, onPose, heartInput, lis
   }, [snapshot.desktopMode])
   useEffect(() => { closeMenu() }, [closeMenu, snapshot.desktopVisible, snapshot.desktopMode, snapshot.pixelPetStyle, pose])
   const fail = () => setMenuError('操作暂未完成，请重试或从主界面设置。')
-  return <main className={`desktop-companion pixel-pet-window pose-${pose} mode-${snapshot.desktopMode}`} style={{ opacity: layout.ready ? undefined : 0 }}>
-    <PixelPetAppearance desktop camera={perception.camera} cameraScreen={cameraScreen} enhancements={snapshot.pixelEnhancements} headGeometry={headGeometry} listeningInput={listeningInput} heartInput={heartInput} name={snapshot.name} engaged={Boolean(menu)} dragging={drag?.dragging} dragMotion={drag?.motion} conversation={petConversationState(snapshot)}
+  return <main data-style={snapshot.pixelPetStyle} className={`desktop-companion pixel-pet-window pose-${pose} mode-${snapshot.desktopMode}`} style={{ opacity: layout.ready ? undefined : 0 }}>
+    <PixelPetAppearance gesture={gesture} desktop camera={perception.camera} cameraScreen={cameraScreen} enhancements={snapshot.pixelEnhancements} headGeometry={headGeometry} listeningInput={listeningInput} heartInput={heartInput} name={snapshot.name} engaged={Boolean(menu)} dragging={drag?.dragging} dragMotion={drag?.motion} conversation={petConversationState(snapshot)}
       pose={pose} response={response} headPat={headPat} style={snapshot.pixelPetStyle} pointer={pointer} scale={layout.scale} pixelRatio={layout.pixelRatio} active={snapshot.desktopVisible && layout.ready} />
     <button className="pixel-pet-interaction" aria-label={`${snapshot.name}，拖动移动，轻点头部回应或点击身体打开对话；右键打开菜单`} {...interaction}
       onPointerDown={event => { if (menu) { closeMenu(); return }; interaction.onPointerDown(event) }}
       onContextMenu={event => { event.preventDefault(); response.current++; setMenuError(''); setMenu({ x: event.clientX, y: event.clientY }) }} />
-    {menu && <PetContextMenu name={snapshot.name} point={menu} style={normalizeCompanionPetStyle(snapshot.pixelPetStyle)} pose={pose} onClose={closeMenu}
+    {menu && <PetContextMenu onGesture={action=>setGesture({action,at:performance.now()})} name={snapshot.name} point={menu} style={normalizeCompanionPetStyle(snapshot.pixelPetStyle)} pose={pose} onClose={closeMenu}
       onAction={action => { void emitTo('main', 'companion:pet-menu-action', action).catch(fail) }}
       onPose={value => { void onPose?.(value).catch(fail) }} />}
     {(error || dragError || menuError) && <small className="pixel-pet-error" role="status">{error || dragError || menuError}</small>}

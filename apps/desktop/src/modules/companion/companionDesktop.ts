@@ -35,7 +35,7 @@ export const emptyCompanionDesktopSnapshot: CompanionDesktopSnapshot = {
   action: 'idle',
   actionLabel: '在这一隅陪着你',
   pixelPetEnabled: false,
-  pixelPetStyle: 'chibi',
+  pixelPetStyle: 'pixel',
   pixelPetSide: 'right-edge',
   desktopVisible: false,
   desktopMode: 'interactive',

@@ -24,7 +24,7 @@ export function CompanionSettings() {
       localStorage.setItem('yiyu.mobile.pet-mode-v3', next)
       localStorage.setItem('yiyu.mobile.pet-scale', String(size))
       localStorage.setItem('yiyu.mobile.pet-motion', String(animate))
-      setMessage('已记下伙伴形态；开启后生效。')
+      setMessage('已记下伙伴形态；显示时生效。')
     } catch {
       setMessage('原生设置已保存，页面偏好未保存。')
     }
@@ -35,14 +35,14 @@ export function CompanionSettings() {
         <div>
           <p className="eyebrow">轻轻留在屏幕一角</p>
           <h2>随身小鱼</h2>
-          <p className="footnote">独立于软件页面，正常比例的小鱼。</p>
+          <p className="footnote">轻点说话，拖到喜欢的位置。</p>
         </div>
       </div>
       <div className="segments" aria-label="伙伴形态">
         {[
           ['mark', '轻墨'],
-          ['figurine', '小手办'],
-          ['expanded', '展开常驻'],
+          ['figurine', '轻巧全身'],
+          ['expanded', '大幅全身'],
         ].map(([id, label]) => (
           <button key={id} aria-pressed={mode === id} onClick={() => configure(id)}>
             {label}
@@ -66,7 +66,7 @@ export function CompanionSettings() {
           checked={motion}
           onChange={(event) => configure(mode, scale, event.target.checked)}
         />
-        动作、轻待机与眨眼
+        动作、呼吸与眨眼
       </label>
       <div className="toolbar">
         <button
@@ -95,7 +95,7 @@ export function CompanionSettings() {
         </p>
       )}
       <p className="footnote">
-        轻点开始/结束语音，拖动提起、松手落稳，长按调整姿态或打招呼。小鱼独立悬浮，不随软件页面切换；锁屏隐藏并停止语音。桌面长按空白处也可添加一隅的小组件；组件里的图片是静态的，可活动的是独立悬浮小鱼。
+        轻点开始/结束语音，拖动提起、松手落稳，长按可调整姿态、打招呼、摸摸头或伸懒腰。小鱼独立悬浮，不随软件页面切换；锁屏隐藏并停止语音。桌面长按空白处也可添加一隅的小组件；组件里的图片是静态的，可活动的是独立悬浮小鱼。
       </p>
       <DesktopSenseSettings />
     </section>

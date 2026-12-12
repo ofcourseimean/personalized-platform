@@ -71,7 +71,8 @@ final class PetView extends FrameLayout {
         if (loaded && !disposed) web.evaluateJavascript("if(typeof window.yiyuPetGreeting==='function')window.yiyuPetGreeting()", null);
     }
     void action(String action) {
-        if (!("lift".equals(action) || "land".equals(action) || "sit".equals(action) || "stand".equals(action) || "edge".equals(action))) return;
+        if (!("lift".equals(action) || "land".equals(action) || "sit".equals(action) || "stand".equals(action) || "edge".equals(action)
+                || "walk".equals(action) || "pet".equals(action) || "stretch".equals(action))) return;
         if (loaded && !disposed) web.evaluateJavascript("if(typeof window.yiyuPetAction==='function')window.yiyuPetAction(" + JSONObject.quote(action) + ")", null);
     }
     void contact(boolean near) {

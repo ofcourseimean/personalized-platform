@@ -4,7 +4,7 @@ import { PageIndex } from '../../../../mobile/src/components/PageIndex'
 import { CourseSchedule } from '../../../../mobile/src/planning/CourseSchedule'
 import { mobilePage, parentPage } from '../../../../mobile/src/navigation'
 import type { Course } from '../../domain/models'
-import { frameFor } from '../../../../mobile/src/companion/figurine'
+import { mobileMotion, type PetInput } from '../../../../mobile/src/companion/figurineMotion'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
 const course = (id: string, weeks = '1-16'): Course => ({ id, title: `课程${id}`, day: 1, period: 1, teacher: '老师', location: '教室', weeks, note: '' })
@@ -75,20 +75,35 @@ describe('real weekly timetable', () => {
   })
 })
 
-describe('independent normal-proportioned companion frames', () => {
-  it('never greets merely because the page or voice phase changed', () => {
+describe('independent full-body companion', () => {
+  const idle: PetInput = {
+    phase: 'idle', seated: false, resting: false, contact: false,
+    edge: 'standing', action: 'idle', actionKey: 0, greeting: 0,
+  }
+
+  it('only waves on a new greeting and does not replay it on native status refresh', () => {
+    const sample = mobileMotion()
     for (const time of [1, 100, 1000, 5500]) {
-      expect(frameFor('idle', time, true)).not.toBe(4)
-      expect(frameFor('listening', time, true)).toBe(2)
+      expect(sample(idle, time, true).pose.action).toBe('idle')
+      expect(sample({ ...idle, phase: 'listening' }, time, true).pose.action).toBe('idle')
     }
-    expect(frameFor('idle', 200, true, 100)).toBe(4)
-    expect(frameFor('idle', 1400, true, 100)).not.toBe(4)
+    const hello = { ...idle, greeting: 1 }
+    sample(hello, 5600, true)
+    expect(sample(hello, 5900, true).pose).toMatchObject({ action: 'wave', strength: 1, mobile: true })
+    expect(sample(hello, 7600, true).pose.action).toBe('idle')
+    expect(sample({ ...hello, phase: 'listening' }, 7800, true).pose.action).toBe('idle')
+    expect(sample({ ...hello, greeting: 2 }, 7900, true).pose.action).toBe('wave')
   })
-  it('keeps seated poses separate from standing and respects rest/reduced motion', () => {
-    expect(frameFor('idle', 200, true, 0, true)).toBe(5)
-    expect(frameFor('speaking', 240, true, 0, true)).toBe(7)
-    expect(frameFor('idle', 5500, false, 0, true)).toBe(5)
-    expect(frameFor('idle', 200, true, 0, true, true)).toBe(6)
-    expect(frameFor('idle', 200, true, 0, false, true)).toBe(1)
+
+  it('keeps seat contact while speaking and holds rest and reduced motion still', () => {
+    const sample = mobileMotion()
+    const sitting = { ...idle, seated: true, edge: 'perch' }
+    expect(sample(sitting, 200, true).pose).toMatchObject({ seated: 1, action: 'idle' })
+    expect(sample({ ...sitting, phase: 'speaking' }, 240, true).pose).toMatchObject({ seated: 1, action: 'talk' })
+    const still = sample({ ...sitting, greeting: 1 }, 280, false)
+    expect(still.pose).toMatchObject({ seated: 1, time: 0, action: 'idle' })
+    expect(sample({ ...sitting, greeting: 1 }, 5600, false)).toEqual(still)
+    expect(sample({ ...sitting, resting: true }, 5700, false).pose).toMatchObject({ seated: 1, action: 'sleep' })
+    expect(sample({ ...idle, resting: true }, 5800, false).pose).toMatchObject({ seated: 0, action: 'sleep' })
   })
 })

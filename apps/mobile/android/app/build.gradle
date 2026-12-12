@@ -18,7 +18,6 @@ tasks.register('prepareYiyuAssets', Sync) {
         if (!file('../../dist/index.html').exists()) throw new GradleException('请先在仓库根运行 pnpm mobile:build')
     }
     from('../../dist') { into 'web' }
-    from('../../src/companion/assets/mobile-companion-v2.frames.json') { rename { 'companion-atlas.json' } }
     into layout.buildDirectory.dir('generated/yiyuAssets')
 }
 tasks.register('prepareYiyuResources', Sync) {

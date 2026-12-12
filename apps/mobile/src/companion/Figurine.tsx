@@ -1,104 +1,79 @@
 import { useEffect, useRef, useState } from 'react'
-import { drawFigurine, frameFor, loadFigurine, type VoicePhase } from './figurine'
-import './companion.css'
-import { petTransform, type PetAction } from './figurineMotion'
-export function Figurine({
-  phase = 'idle',
-  greeting = 0,
-  motion = true,
-  seated = false,
-  resting = false,
-  action = 'idle',
-  actionKey = 0,
-  edge = '',
-}: {
-  phase?: VoicePhase
-  greeting?: number
-  motion?: boolean
-  seated?: boolean
-  resting?: boolean
-  action?: PetAction
-  actionKey?: number
-  edge?: string
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null),
-    [error, setError] = useState('')
-  const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+import { loadXiaoyu } from '../../../../packages/xiaoyu-art'
+import { drawFigurine } from './figurine'
+import { mobileMotion, type PetInput } from './figurineMotion'
+
+export function InkMark({ label }: { label: string }) {
+  return <div className="ink-mark" role="img" aria-label={label}><i /><i /><i /></div>
+}
+
+export function Figurine(props: PetInput & { motion: boolean; status?: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [art, setArt] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const timeline = useRef(mobileMotion())
+  const { phase, greeting, seated, resting, action, actionKey, edge, contact, motion, status } = props
   useEffect(() => {
-    const preference = matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => setReducedMotion(preference.matches)
-    preference.addEventListener('change', update)
-    return () => preference.removeEventListener('change', update)
+    let mounted = true
+    void loadXiaoyu().then(
+      () => { if (mounted) setArt('ready') },
+      () => { if (mounted) setArt('failed') },
+    )
+    return () => { mounted = false }
   }, [])
-  const greetingClock = useRef({ key: 0, at: 0 })
-  const actionClock = useRef({ key: 0, at: 0 })
-  if (greetingClock.current.key !== greeting)
-    greetingClock.current = { key: greeting, at: performance.now() }
-  if (actionClock.current.key !== actionKey)
-    actionClock.current = { key: actionKey, at: performance.now() }
   useEffect(() => {
-    let disposed = false,
-      frame = 0,
-      last = -Infinity
-    let observer: ResizeObserver | undefined
-    const active = motion && !resting && !reducedMotion
-    const greetingAt = greetingClock.current.at
-    void loadFigurine()
-      .then((atlas) => {
-        const element = canvas.current
-        if (!element || disposed) return
-        let ratio = 1
-        const context = element.getContext('2d')!
-        const resize = () => {
-          ratio = Math.max(.25, Math.min(3, (element.clientWidth || 192) / 192 * Math.min(devicePixelRatio || 1, 3)))
-          element.width = Math.round(192 * ratio)
-          element.height = Math.round(256 * ratio)
-          last = -Infinity
-          if (!active) draw(performance.now())
+    if (art !== 'ready') return
+    const element = canvas.current
+    const context = element?.getContext('2d')
+    if (!element || !context) { setArt('failed'); return }
+    const sample = timeline.current
+    const input = { phase, greeting, seated, resting, action, actionKey, edge, contact }
+    const preference = matchMedia('(prefers-reduced-motion: reduce)')
+    let frame = 0, last = -Infinity, statusHeight = 0, interval = 1000 / 24
+    const draw = (time: number) => {
+      if (document.hidden) return
+      const active = motion && !resting && !preference.matches
+      if (time - last >= interval) {
+        last = time
+        const state = sample(input, time, active)
+        try {
+          drawFigurine(context, state, statusHeight)
+        } catch {
+          setArt('failed')
+          return
         }
-        const draw = (time: number) => {
-          if (disposed) return
-          if (!document.hidden && time - last > 45) {
-            last = time
-            context.setTransform(ratio, 0, 0, ratio, 0, 0)
-            const poseFrame = frameFor(phase, time, active, greetingAt, seated, resting)
-            drawFigurine(
-              context,
-              atlas,
-              poseFrame,
-              phase,
-              time,
-              active,
-              petTransform(time, action, actionClock.current.at, active && !resting, seated, edge),
-              seated,
-            )
-            element.dataset.frame = String(poseFrame)
-          }
-          if (active) frame = requestAnimationFrame(draw)
-        }
-        observer = new ResizeObserver(resize)
-        observer.observe(element)
-        resize()
-        draw(performance.now())
-      })
-      .catch(() => {
-        if (!disposed) setError('形象暂未加载')
-      })
-    return () => {
-      disposed = true
-      cancelAnimationFrame(frame)
-      observer?.disconnect()
+        const posture = state.pose.seated === 1 ? 'seated' : state.pose.seated === 0 ? 'standing' : 'moving'
+        const label = posture + '-' + state.pose.action
+        if (element.dataset.frame !== label) element.dataset.frame = label
+        const idle = phase === 'idle' && state.pose.action === 'idle' && posture !== 'moving' && state.landing === 1
+        interval = 1000 / (idle ? 12 : 24)
+      }
+      if (active) frame = requestAnimationFrame(draw)
     }
-  }, [phase, greeting, motion, seated, resting, action, actionKey, edge, reducedMotion])
-  return (
-    <div className={'companion-stage phase-' + phase} role="img" aria-label={error || '小鱼'}>
-      <div className="companion-halo" aria-hidden="true" />
-      <canvas ref={canvas} />
-      <div className="voice-orbit" aria-hidden="true">
-        <i />
-        <i />
-      </div>
-      {error && <small role="status">{error}</small>}
-    </div>
-  )
+    const refresh = () => {
+      cancelAnimationFrame(frame)
+      if (document.hidden) return
+      const ratio = Math.min(devicePixelRatio || 1, 3, 960 / Math.max(1, element.clientHeight))
+      const width = Math.max(1, Math.round(element.clientWidth * ratio))
+      const height = Math.max(1, Math.round(element.clientHeight * ratio))
+      if (element.width !== width) element.width = width
+      if (element.height !== height) element.height = height
+      statusHeight = status ? Math.min(element.height * .32, 17 * ratio) : 0
+      last = -Infinity
+      draw(performance.now())
+    }
+    const observer = new ResizeObserver(refresh)
+    observer.observe(element)
+    preference.addEventListener('change', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    refresh()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      preference.removeEventListener('change', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [art, phase, greeting, motion, seated, resting, action, actionKey, edge, contact, status])
+  if (art !== 'ready')
+    return <InkMark label={art === 'loading' ? '小鱼正在加载' : '小鱼形象未加载，已切换到轻墨'} />
+  return <canvas ref={canvas} role="img" aria-label={resting ? '小鱼在休息' : '小鱼'} />
 }

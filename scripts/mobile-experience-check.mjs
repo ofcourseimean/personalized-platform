@@ -343,7 +343,7 @@ try {
     })
   }
   await pet.evaluate(() => window.yiyuPetState({ style: 'figurine', pose: 'perch', motion: false, resting: false, visible: true, phase: 'idle' }))
-  await pet.waitForFunction(() => document.querySelector('canvas')?.dataset.frame === '5')
+  await pet.waitForFunction(() => document.querySelector('canvas')?.dataset.frame === 'seated-idle')
   await pet.screenshot({ path: resolve(output, 'pet-seated.png'), omitBackground: true })
   await pet.evaluate(() =>
     window.yiyuPetState({

@@ -9,7 +9,7 @@ import { validWindowGeometry } from './desktop/WindowAwareness'
 import type { WindowGeometryEvent } from './perception/types'
 
 export function isVisiblePixelV2(snapshot:CompanionDesktopSnapshot,rendererActive:boolean) {
-  return rendererActive&&snapshot.pixelPetEnabled&&snapshot.desktopVisible&&snapshot.pixelPetStyle==='pixel'&&normalizePixelEnhancements(snapshot.pixelEnhancements).enabled
+  return rendererActive&&snapshot.pixelPetEnabled&&snapshot.desktopVisible&&(snapshot.pixelPetStyle==='pixel'||snapshot.pixelPetStyle==='full')&&normalizePixelEnhancements(snapshot.pixelEnhancements).enabled
 }
 export function usePixelPetPerceptionBridge(snapshot:CompanionDesktopSnapshot) {
   const [rendererActive,setRendererActive]=useState(false),[preferences,setPreferences]=useState(readCameraPreferences)

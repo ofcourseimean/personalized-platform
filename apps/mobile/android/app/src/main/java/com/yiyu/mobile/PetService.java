@@ -104,14 +104,20 @@ public class PetService extends Service {
     private void layout() {
         stopWandering();
         if (docking != null) docking.cancel();
+        if (dragging) {
+            pet.action("land");
+            pet.contact(false);
+        }
         if (contacts.attached()) pose = "float";
         contacts.clearAttachment();
         area = safeArea();
         String mode = preferences.getString("style", "figurine");
         float density = getResources().getDisplayMetrics().density;
         int base = PetGeometry.defaultWidthDp(mode, Math.round(area.width() / density), Math.round(area.height() / density));
-        int width = Math.max(1, Math.min(dp(base * preferences.getFloat("scale", 1)), Math.min(area.width(), Math.round(area.height() * .32f * .8f))));
-        position.width = width; position.height = Math.max(1, Math.min(area.height(), Math.round(width * 4f / 3f)));
+        float aspect = "mark".equals(mode) ? 4f / 3f : 1.75f;
+        int maxWidth = Math.max(dp(44), Math.round(area.height() * .36f / aspect));
+        position.width = Math.max(1, Math.min(dp(base * preferences.getFloat("scale", 1)), Math.min(area.width(), maxWidth)));
+        position.height = Math.max(1, Math.min(area.height(), Math.round(position.width * aspect)));
         PetGeometry.Placement restored = PetGeometry.restore(area, position.width, position.height, preferences.getFloat("nx", 1), preferences.getFloat("ny", .4f), pose);
         position.x = restored.x; position.y = restored.y; dragging = false; rememberAnchor(); updateWindow(); activityChanged(); DesktopSenseService.refresh();
     }
@@ -119,7 +125,7 @@ public class PetService extends Service {
         if (pet == null) return;
         PhoneTaskService task = PhoneTaskService.get();
         String taskPhase = task != null && task.active() ? PhoneTaskStatus.snapshot().optString("phase", "") : "";
-        pet.render(preferences.getString("style", "figurine"), pose, preferences.getBoolean("motion", true), resting, shown, taskPhase);
+        pet.render(preferences.getString("style", "figurine"), pose, preferences.getBoolean("motion", true) && ValueAnimator.areAnimatorsEnabled(), resting, shown, taskPhase);
     }
     private void activityChanged() {
         if (pet == null) return;
@@ -150,6 +156,7 @@ public class PetService extends Service {
             wandering = null;
             current.removeAllListeners();
             current.cancel();
+            if (pet != null) pet.action("land");
         }
     }
     private void wander() {
@@ -170,6 +177,7 @@ public class PetService extends Service {
         wandering.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(android.animation.Animator animation) { wandering = null; scheduleWandering(); }
         });
+        pet.action("walk");
         wandering.start();
     }
     private void updateWindow() { if (pet != null && pet.isAttachedToWindow()) { try { windows.updateViewLayout(pet, position); } catch (IllegalArgumentException ignored) { } } }
@@ -240,13 +248,16 @@ public class PetService extends Service {
         if (!shown || pet == null) return;
         stopWandering();
         PhoneTaskService phone = PhoneTaskService.get();
-        String[] actions = { VoiceService.running() ? "结束语音" : "和小鱼说话", "打个招呼", "自由放置", "靠左边", "靠右边", "放在底部", "坐在这里", resting ? "醒一醒" : "歇一会儿", "打开一隅", "收起小鱼", phone != null && phone.active() ? "结束手机代办" : "手机代办", preferences.getBoolean("wander", false) ? "关闭轻轻走动" : "允许轻轻走动" };
+        String[] actions = { VoiceService.running() ? "结束语音" : "和小鱼说话", "打个招呼", "自由放置", "靠左边", "靠右边", "放在底部", "坐在这里", resting ? "醒一醒" : "歇一会儿", "打开一隅", "收起小鱼", phone != null && phone.active() ? "结束手机代办" : "手机代办", preferences.getBoolean("wander", false) ? "关闭轻轻走动" : "允许轻轻走动", "摸摸头", "伸个懒腰" };
         menu = new AlertDialog.Builder(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Light_Dialog_Alert)).setTitle("小鱼 · 留在你喜欢的位置").setItems(actions, (dialog, which) -> {
             if (which == 0) toggleChat();
-            else if (which == 1) {
+            else if (which == 1 || which == 12 || which == 13) {
                 resting = false; preferences.edit().putBoolean("resting", false).apply();
-                if ("mark".equals(preferences.getString("style", "figurine"))) Toast.makeText(this, "切换到小手办后可以招手", Toast.LENGTH_SHORT).show();
-                else { setPose("float"); pet.greet(); }
+                activityChanged();
+                if ("mark".equals(preferences.getString("style", "figurine"))) Toast.makeText(this, "切换到全身形态后可以互动", Toast.LENGTH_SHORT).show();
+                else if (!preferences.getBoolean("motion", true) || !ValueAnimator.areAnimatorsEnabled()) Toast.makeText(this, "动作已关闭", Toast.LENGTH_SHORT).show();
+                else if (which == 1) pet.greet();
+                else pet.action(which == 12 ? "pet" : "stretch");
             }
             else if (which <= 6) setPose(new String[]{"", "", "float", "left-edge", "right-edge", "bottom-edge", "perch"}[which]);
             else if (which == 7) { resting = !resting; if (resting) stopService(new Intent(this, VoiceService.class)); preferences.edit().putBoolean("resting", resting).apply(); activityChanged(); }

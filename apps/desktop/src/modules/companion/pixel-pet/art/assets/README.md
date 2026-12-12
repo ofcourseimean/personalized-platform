@@ -1,3 +1,5 @@
+> 2026-12-12 · DEC129 当前仅保留 pixel 系列三张半身素材。下文记录历史造型，全身模型见 packages/xiaoyu-art。
+
 # Approved desktop pet art
 
 The three PNGs are unchanged copies of the user's approved AI-generated static designs (2026-10-03): detailed half-body, pixel half-body, and chibi.

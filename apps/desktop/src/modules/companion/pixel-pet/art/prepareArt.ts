@@ -1,4 +1,3 @@
-import type { CompanionPetStyle } from '../../../../domain/models'
 import { FREE_ART_PROFILES } from './freeArtProfiles'
 import { BOTTOM_ART_PROFILES } from './bottomArtProfiles'
 import type { PixelPetPose } from '../types'
@@ -33,7 +32,7 @@ async function prepare(profile: ArtProfile): Promise<PreparedArt> {
     rows: prepareArtRows(profile, resolution),
   }
 }
-export function loadPreparedArt(style: CompanionPetStyle, pose: PixelPetPose = 'right-edge') {
+export function loadPreparedArt(style: 'pixel', pose: PixelPetPose = 'right-edge') {
   const key = `${style}:${pose === 'float' ? 'free' : pose === 'bottom-edge' ? 'bottom' : 'side'}`
   let pending = cache.get(key)
   if (!pending) {

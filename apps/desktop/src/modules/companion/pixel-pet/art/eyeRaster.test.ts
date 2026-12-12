@@ -4,7 +4,7 @@ import { artPlacement, type ArtProfile } from './artProfiles'
 
 describe('clipped eyelash source fallback', () => {
   it('never uses blue patch-corner hair as a lid when a sampling column is outside the canvas', () => {
-    const profile: ArtProfile = { style: 'chibi', label: 'fixture', src: '', width: 192, height: 240, edgeX: 96, edgeY: 240, pixelated: true, hands: [], eyes: [] }
+    const profile: ArtProfile = { style: 'pixel', label: 'fixture', src: '', width: 192, height: 240, edgeX: 96, edgeY: 240, pixelated: true, hands: [], eyes: [] }
     const artEye = { x: 191, y: 100, rx: 10, ry: 6, angle: 0, irisX: 191, irisY: 100, irisRx: 5, irisRy: 6 }
     const data = new Uint8ClampedArray(576 * 720 * 4)
     for (let p = 0; p < data.length; p += 4) data.set([255, 218, 200, 255], p)

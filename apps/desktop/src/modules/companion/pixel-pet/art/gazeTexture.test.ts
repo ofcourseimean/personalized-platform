@@ -29,9 +29,9 @@ describe('iris-only gaze', () => {
     const shift = gazeDisplacement(rx, ry, 999, -999)
     expect(Math.hypot(shift.x / gazeAxisLimit(rx), shift.y / gazeAxisLimit(ry, true))).toBeCloseTo(1)
   })
-  it('allows a larger Q eye range without changing the renderer viewport', () => {
-    const detailed = ART_PROFILES.detailed, chibi = ART_PROFILES.chibi
-    expect(gazeAxisLimit(chibi.eyes[0].rx * artPlacement(chibi).scale)).toBeGreaterThan(gazeAxisLimit(detailed.eyes[0].rx * artPlacement(detailed).scale))
+  it('allows a larger eye range without changing the renderer viewport', () => {
+    const radius = ART_PROFILES.pixel.eyes[0].rx * artPlacement(ART_PROFILES.pixel).scale
+    expect(gazeAxisLimit(radius * 1.4)).toBeGreaterThan(gazeAxisLimit(radius))
   })
   it('retains every artist pixel at neutral gaze and safely ignores nonfinite targets', () => {
     const eye = sampleEye()

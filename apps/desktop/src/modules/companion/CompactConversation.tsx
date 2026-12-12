@@ -3,7 +3,7 @@ import { emitTo } from '@tauri-apps/api/event'
 import type { ChatPresentation } from './chatPresentation'
 import './compactConversation.css'
 
-export function CompactConversation({ mode, name, caption, status, busy, speaking, note, onExpand, onStop, character = 'webm', style = 'chibi', truncated = false, onReading }: {
+export function CompactConversation({ mode, name, caption, status, busy, speaking, note, onExpand, onStop, character = 'webm', style = 'pixel', truncated = false, onReading }: {
   mode: ChatPresentation; name: string; caption: string; status: string; busy: boolean; speaking: boolean
   note?: string
   onExpand: () => void; onStop: () => void

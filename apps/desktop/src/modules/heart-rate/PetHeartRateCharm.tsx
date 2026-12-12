@@ -6,7 +6,7 @@ import type { PixelPetPose } from '../companion/pixel-pet/types'
 import './petHeartRate.css'
 
 /** Shared data, separate presentations; neither is a health meter or ECG. */
-export function PetHeartRateCharm({ bpm, label, variant, pose, style = 'chibi', rate = 1, input }: {
+export function PetHeartRateCharm({ bpm, label, variant, pose, style = 'pixel', rate = 1, input }: {
   bpm: number | null; label: string; variant: 'pixel' | 'webm'; pose: PixelPetPose
   style?: CompanionPetStyle; rate?: number; input?: CompanionHeartRateInput
 }) {

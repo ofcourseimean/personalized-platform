@@ -13,8 +13,10 @@ body,
   width: 100%;
   height: 100%;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
 }
+.mobile-overlay canvas { z-index: 1; }
 .perch-contact {
   position: absolute;
   top: 64.45%;
@@ -22,36 +24,25 @@ body,
   right: 18%;
   height: 2px;
   border-radius: 50%;
-  background: #a4d2bd;
-  box-shadow: 0 0 6px 2px #81bba860;
+  background: #a3deff;
+  box-shadow: 0 0 6px 2px #7d9be5a0;
   pointer-events: none;
-}
-.mobile-overlay .companion-stage {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-}
-.mobile-overlay .voice-orbit {
-  width: 34%;
-  height: 5%;
-  bottom: 1%;
-}
-.mobile-overlay .companion-halo {
-  inset: 20% 0 0;
-  opacity: .2;
 }
 .pet-status {
   position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
   inset-inline: 2px;
-  bottom: 1px;
+  top: 1px;
   width: fit-content;
   max-width: calc(100% - 4px);
   margin-inline: auto;
   padding: 2px 3px;
   border-radius: 8px;
-  background: #f2f5ef;
-  color: #31483f;
-  font: 600 9px/1.2 system-ui, sans-serif;
+  background: #f3f8ffef;
+  box-shadow: 0 1px 3px #23325a35;
+  color: #23325a;
+  font: 600 clamp(7px, 17vw, 10px)/1.2 system-ui, sans-serif;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -90,4 +81,16 @@ body,
   .ink-mark i {
     animation: none !important;
   }
+}
+
+.mark-status { top: auto; bottom: 1px; padding-inline: 1px; font-size: min(9px, 19vw); }
+.phase-error .pet-status { background: #ffede8; color: #803929; }
+.phase-listening .pet-status { color: #126259; }
+@keyframes voice-orbit {
+  from { transform: scale(.8); opacity: .2; }
+  to { transform: scale(1.15); opacity: .5; }
+}
+@keyframes voice-dot {
+  from { transform: translateY(-2px); opacity: .35; }
+  to { transform: translateY(3px); opacity: .8; }
 }

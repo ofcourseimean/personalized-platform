@@ -7,7 +7,7 @@ import type { CompanionPetStyle } from '../../domain/models'
 import { visibleHeartRate, type HeartRateDisplay } from './display'
 import './heartRate.css'
 
-export function HeartRateBadge({ visible, variant = 'webm', pose = 'float', style = 'chibi', input }: { visible: boolean; variant?: 'pixel' | 'webm'; pose?: PixelPetPose; style?: CompanionPetStyle; input?: CompanionHeartRateInput }) {
+export function HeartRateBadge({ visible, variant = 'webm', pose = 'float', style = 'pixel', input }: { visible: boolean; variant?: 'pixel' | 'webm'; pose?: PixelPetPose; style?: CompanionPetStyle; input?: CompanionHeartRateInput }) {
   const visibility = useRef(visible && variant === 'pixel')
   visibility.current = visible && variant === 'pixel'
   const pulseRate = useRef(createHeartPulseRate())
