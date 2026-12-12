@@ -62,8 +62,7 @@ export function drawFigurine(c: CanvasRenderingContext2D, frame: MobileFrame, st
   const { width, height } = c.canvas
   const { seated } = frame.pose
   const pivot = standingFeet + (seatedHip - standingFeet) * seated
-  // Leave space for lifted fingertips and for swinging shoes below the fixed seat.
-  const scale = Math.min(width / 480, (height - statusHeight) / 984, height * (1 - contactY) / 365)
+  const scale = Math.min(width / 480, (height - statusHeight) / 960)
   // Lower the hips only once the standing legs have faded, keeping the shoes in view.
   const settle = Math.max(0, (seated - .58) / .42)
   const drop = settle * settle * (3 - 2 * settle)

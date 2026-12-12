@@ -1,13 +1,14 @@
 import type { XiaoyuPose } from './index'
 
-// Both eyes share head roll, but not the shape of the outer canthus.
-// Coordinates are in the 1024 × 1536 illustration, before the head transform.
+// The four eyes share head roll, but not the shape of the outer canthus.
+// Coordinates are in the 1536 × 1024 illustration, before the head transform.
 const eyes = [
-  [485, 209, -1],
-  [559, 199, 1],
+  [379, 150, -1],
+  [431, 137, 1],
+  [1083, 150, -1],
+  [1135, 137, 1],
 ] as const
-const eyeScale = 1.43
-const roll = -.132
+const roll = -.235
 const irisCache = new WeakMap<HTMLImageElement, HTMLCanvasElement[]>()
 
 type Ctx = CanvasRenderingContext2D
@@ -35,10 +36,9 @@ function irisOf(img: HTMLImageElement, [x, y, side]: Eye) {
     ? 'M-10-5 C-3-8 6-5 10-.8 L9 8 Q-4 9-10 2Z'
     : 'M-10-4 C-6-7 4-7 10-4 L9 6 Q1 10-10 6Z'
   c.clip(new Path2D(visible))
-  const scale = eyeScale
-  c.scale(side/scale, 1/scale)
+  c.scale(side, 1)
   c.rotate(-roll)
-  c.drawImage(img, x - 24, y - 24, 48, 48, -24, -24, 48, 48)
+  c.drawImage(img, x - 16, y - 16, 32, 32, -16, -16, 32, 32)
   return tile
 }
 
@@ -95,7 +95,6 @@ function drawEye(c: Ctx, eye: Eye, iris: HTMLCanvasElement, pose: XiaoyuPose,
   const left = side < 0
   c.save()
   c.translate(x, y)
-  c.scale(eyeScale, eyeScale)
   c.rotate(roll)
   c.scale(side, 1)
   const open = 1 - shut
@@ -124,8 +123,8 @@ function drawEye(c: Ctx, eye: Eye, iris: HTMLCanvasElement, pose: XiaoyuPose,
     white.addColorStop(1, '#c2aed3')
     c.fillStyle = white
     c.fillRect(-14, -12, 32, 24)
-    const dx = (pose.x * .991 - pose.y * .132) * 3.27 * side
-    const dy = (pose.x * .132 + pose.y * .991) * 1.87 + .45
+    const dx = (pose.x * .972 - pose.y * .233) * 3.27 * side
+    const dy = (pose.x * .233 + pose.y * .972) * 1.87 + .45
     c.drawImage(iris, dx - 12.3, dy - 12.8, 24.6, 26)
     const shade = c.createLinearGradient(0, arch, 0, arch + 6.5)
     shade.addColorStop(0, '#270c4b9c')
@@ -165,16 +164,15 @@ function drawEye(c: Ctx, eye: Eye, iris: HTMLCanvasElement, pose: XiaoyuPose,
   c.restore()
 }
 
-function lips(c: Ctx, pose: XiaoyuPose, joy: number) {
+function lips(c: Ctx, seated: boolean, pose: XiaoyuPose, joy: number) {
   const { action, strength, time } = pose
   if (strength <= 0 || (action !== 'talk' && action !== 'sleep' && joy <= 0)) return
   const syllable = Math.max(0, .46 + .38 * Math.sin(time * 16) + .16 * Math.cos(time * 28))
   const gap = action === 'talk' ? syllable * 8.5 * strength : joy * 2
   const smile = 2 + joy * 2.3 - (action === 'sleep' ? strength * 2 : 0)
   c.save()
-  c.translate(526, 251)
-  c.scale(1.32,1.32)
-  c.rotate(-.14)
+  c.translate(seated ? 1116 : 412, seated ? 173 : 172.65)
+  c.rotate(-.21)
   c.save()
   c.scale(1, .49)
   const patch = c.createRadialGradient(0, 0, 10, 0, 0, 16)
@@ -203,7 +201,7 @@ function lips(c: Ctx, pose: XiaoyuPose, joy: number) {
   c.restore()
 }
 
-export function drawFace(ctx: Ctx, img: HTMLImageElement, pose: XiaoyuPose): void {
+export function drawFace(ctx: Ctx, img: HTMLImageElement, seated: boolean, pose: XiaoyuPose): void {
   if (!img.naturalWidth) return
   let layers = irisCache.get(img)
   if (!layers) {
@@ -214,15 +212,16 @@ export function drawFace(ctx: Ctx, img: HTMLImageElement, pose: XiaoyuPose): voi
   const joy = action === 'pet' ? strength : action === 'wave' ? .72 * strength : 0
   const closing = action === 'sleep' || action === 'pet' || action === 'stretch'
   const shut = Math.max(blink(time), closing ? strength : 0)
-  for (let i = 0; i < eyes.length; i++) {
+  const first = seated ? 2 : 0
+  for (let i = first; i < first + 2; i++) {
     const eye = eyes[i]
     if (shut > .006 || Math.abs(pose.x) + Math.abs(pose.y) > .025) {
       drawEye(ctx, eye, layers[i], pose, shut, joy)
     }
     if (joy) {
       ctx.save()
-      ctx.translate(eye[0], eye[1] + 20)
-      ctx.scale(1.5, .78)
+      ctx.translate(eye[0], eye[1] + 13)
+      ctx.scale(1, .52)
       const blush = ctx.createRadialGradient(0, 0, 0, 0, 0, 17)
       blush.addColorStop(0, '#ff77769c')
       blush.addColorStop(1, '#ff777600')
@@ -232,5 +231,5 @@ export function drawFace(ctx: Ctx, img: HTMLImageElement, pose: XiaoyuPose): voi
       ctx.restore()
     }
   }
-  lips(ctx, pose, joy)
+  lips(ctx, seated, pose, joy)
 }
