@@ -73,7 +73,7 @@ it('saves the transfer id before offering exactly one file to the reviewed peer'
     expect(file.name).toBe('网页查询结果.txt')
     expect(file.size).toBe(new TextEncoder().encode(text).length)
   })
-  connection.current.mockReturnValue({ getSnapshot: () => ({ me: 'peer-A', peers: [{ id: 'peer-B', name: '设备 B', identity: { publicKey: 'key-B' } }] }), offer, files: { transfer } })
+  connection.current.mockReturnValue({ getSnapshot: () => ({ me: 'peer-A', peers: [{ id: 'peer-B', name: '设备 B', identity: { publicKey: 'key-B' } }] }), subscribe: () => () => {}, offer, files: { transfer } })
   try {
     keepTaskResult(task.id, source.id, { text, assertAuthority: () => {} })
     await approveDelivery(task.id, localTaskResult(task)!.id, target)
@@ -83,8 +83,41 @@ it('saves the transfer id before offering exactly one file to the reviewed peer'
     await expect(runResultDelivery(run, 1)).rejects.toMatchObject({ phase: 'waiting' })
     expect(offer).toHaveBeenCalledTimes(1)
     expect(offer.mock.calls[0][0]).toBe('peer-B')
-    expect(transfer).toHaveBeenCalledWith(read().steps[1].delivery!.transferId, run.signal)
+    expect(transfer).toHaveBeenCalledWith(read().steps[1].delivery!.transferId, expect.any(AbortSignal))
     expect(JSON.stringify(read())).not.toContain(text)
+  } finally {
+    connection.current.mockReset()
+    forgetTaskResults(task.id)
+  }
+})
+
+it('aborts and retracts the existing file offer if access is revoked while uploading', async () => {
+  const task = taskFixture()
+  const data = createSeedLibrary()
+  data.companion.tasks = [task]
+  useLibraryStore.setState({ data })
+  const target = { kind: 'device' as const, recipient: 'peer-B', publicKey: 'key-B', name: '设备 B' }
+  const read = () => useLibraryStore.getState().data.companion.tasks[0]
+  const offer = vi.fn(async () => {})
+  const transfer = vi.fn(async (_id: string, signal: AbortSignal) => {
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+  })
+  const cancel = vi.fn(async () => {})
+  connection.current.mockReturnValue({ getSnapshot: () => ({ me: 'peer-A', peers: [{ id: 'peer-B', name: '设备 B', identity: { publicKey: 'key-B' } }] }), subscribe: () => () => {}, offer, files: { transfer, cancel } })
+  try {
+    keepTaskResult(task.id, task.steps[0].id, { text: '已核验结果', assertAuthority() {
+      if (!useLibraryStore.getState().data.companion.permissions.fullAccess) throw new Error('权限被撤销')
+    } })
+    await approveDelivery(task.id, localTaskResult(task)!.id, target)
+    const run = new TaskRun(task.id, new AbortController().signal, read, useLibraryStore.getState().updateAgentTask)
+    await run.claim()
+    await run.step(1, { status: 'running' }, { status: 'running' })
+    const pending = expect(runResultDelivery(run, 1)).rejects.toMatchObject({ phase: 'waiting' })
+    await vi.waitFor(() => expect(transfer).toHaveBeenCalledOnce())
+    useLibraryStore.getState().setCompanionPermissions({ fullAccess: false })
+    await pending
+    expect(offer).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(read().steps[1].delivery!.transferId)
   } finally {
     connection.current.mockReset()
     forgetTaskResults(task.id)

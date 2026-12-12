@@ -61,13 +61,16 @@ export async function runResultDelivery(run: TaskRun, index: number) {
   }
   const client = getActiveDeviceLink()
   if (!client) throw new TaskDeliveryReviewRequired('设备联动未连接，请重新核对目标。')
-  const checkRecipient = () => {
-    run.current()
+  const assertTarget = () => {
     result.assertAuthority()
     const peer = client.getSnapshot().peers.find(item => item.id === target.recipient)
-    if (getActiveDeviceLink() !== client || peer?.identity?.publicKey !== target.publicKey || peer.name !== target.name) {
+    if (result.expires <= Date.now() || getActiveDeviceLink() !== client || peer?.identity?.publicKey !== target.publicKey || peer.name !== target.name) {
       throw new TaskDeliveryReviewRequired('配对设备身份已变化，请重新选择。')
     }
+  }
+  const checkRecipient = () => {
+    run.current()
+    assertTarget()
   }
   checkRecipient()
   const id = crypto.randomUUID()
@@ -86,8 +89,28 @@ export async function runResultDelivery(run: TaskRun, index: number) {
     }
     if (row === 'unknown') throw new TaskStepBlocked('waiting', '正在核对本次文件传输，暂不再次发送。', id)
   }
-  checkRecipient()
-  await client.files.transfer(id, run.signal)
+  const revoked = new AbortController()
+  const checkRevocation = () => {
+    try { assertTarget() }
+    catch { revoked.abort() }
+  }
+  const unsubscribeStore = useLibraryStore.subscribe(checkRevocation)
+  const unsubscribeLink = client.subscribe(checkRevocation)
+  const timer = setTimeout(checkRevocation, Math.max(0, result.expires - Date.now()))
+  try {
+    checkRevocation()
+    if (!revoked.signal.aborted) await client.files.transfer(id, AbortSignal.any([run.signal, revoked.signal]))
+  } catch (error) {
+    if (!revoked.signal.aborted) throw error
+  } finally {
+    unsubscribeStore()
+    unsubscribeLink()
+    clearTimeout(timer)
+  }
+  if (revoked.signal.aborted) {
+    await client.files.cancel(id).catch(() => undefined)
+    throw new TaskStepBlocked('waiting', '网页授权或接收身份已变化，正在核对原传输的撤回结果。', id)
+  }
   run.current()
   throw new TaskStepBlocked('waiting', '已交给文件传输，等目标设备校验完整文件。', id)
 }

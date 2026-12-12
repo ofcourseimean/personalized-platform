@@ -76,14 +76,17 @@ describe('read suffix replanning', () => {
   })
 })
 
-it('earns bounded replans only from completed reads with results',()=>{
-  const {task}=fixture([])
-  task.steps=Array.from({length:12},(_,i)=>({...task.steps[0],id:String(i),status:'completed',result:[]}))
-  expect(taskReplanLimit(task,0)).toBe(2)
-  expect(taskReplanLimit(task,3)).toBe(3)
-  task.steps[1].dispatchPending=true
-  expect(taskReplanLimit(task,3)).toBe(2)
-  expect(taskReplanLimit(task,12)).toBe(5)
+it('earns bounded replans only from completed reads with results', () => {
+  const { task, tools } = fixture([])
+  task.steps = Array.from({ length: 12 }, (_, i) => ({ ...task.steps[0], id: String(i), status: 'completed', result: [] }))
+  expect(taskReplanLimit(task, 0, tools)).toBe(2)
+  expect(taskReplanLimit(task, 3, tools)).toBe(3)
+  task.steps[1].toolName = 'todo.create'
+  expect(taskReplanLimit(task, 3, tools)).toBe(2)
+  task.steps[1].toolName = 'todo.list'
+  task.steps[1].dispatchPending = true
+  expect(taskReplanLimit(task, 3, tools)).toBe(2)
+  expect(taskReplanLimit(task, 12, tools)).toBe(5)
 })
 
 it('cannot borrow a scope from a later step outside the actual replacement',async()=>{

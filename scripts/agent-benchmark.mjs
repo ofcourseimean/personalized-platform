@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const groups = {
-  '持久化与业务查询': ['state/chapterWrites', 'companion/agent/planningQueries'],
+  '持久化与业务查询': ['state/chapterWrites', 'companion/agent/planningQueries','companion/agent/intentPlan'],
   '记忆与复用': ['operation-memory/automaticLearning'],
   '任务执行': ['companion/tasks/AgentTaskRuntime', 'companion/agent/taskPlan','companion/agent/taskReplan','companion/tasks/resultDelivery'],
   '浏览器': ['browser-connection/managed/browserJourneyConversation','browser-connection/taskGoal','browser-connection/semanticSiteRouting','browser-connection/recovery'],

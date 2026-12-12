@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { createSeedLibrary } from '../../domain/seed'
 import { bilibiliBrowserSites } from '../../domain/browser'
 import { learned } from '../../domain/operations/fixtures'
-import { browserObjective, followedLiveIntent, resolveBrowserTask } from './taskGoal'
+import { bindBrowserSite, browserObjective, followedLiveIntent, requestsAttachment, resolveBrowserTask } from './taskGoal'
+import { siteDirectory } from './siteDirectory'
+import { interpretLiveStatus } from '../../domain/liveStatusIntent'
 import { BrowserQueryFlow, browserPurposeBlock } from './queryFlow'
 
 function companion(sites: string[]) { const data=createSeedLibrary();data.companion.browser={enabled:true,sites};return data.companion }
@@ -32,6 +34,13 @@ describe('current task objective and target matrix',()=>{
   })
   it.each(['B站UP主卡莎开播了吗','B站天才美少女卡莎开播了没','B站全站有谁开播','B站全站有哪些主播开播','推荐B站正在直播的UP主','不要查询B站有up主开播吗','帮我别查B站有谁开播','B站哪些UP主有新视频，不要直播'])('does not reinterpret named/public/negative/update requests as follows: %s',message=>{
     expect(followedLiveIntent(message)).toBe(false)
+  })
+  it.each(['去B站看看「卡莎」有没有开播呀？','卡莎在B站是不是已经直播啦？','B站我关注的主播卡莎开没开播','请问哔哩哔哩上的卡莎在播吗？','帮我查下卡莎现在播没播'])('routes this named live check to the precise public subject: %s',message=>{
+    expect(interpretLiveStatus(message)).toEqual({kind:'named',name:'卡莎'})
+    expect(resolveBrowserTask(message,companion([...bilibiliBrowserSites,'https://www.bilibili.com']))).toBeUndefined()
+  })
+  it.each(['卡莎昨天晚上开播了吗','我不想查B站卡莎有没有开播','帮我看看其他平台卡莎是不是在直播'])('does not use a current public status for another goal: %s',message=>{
+    expect(interpretLiveStatus(message)).toBeUndefined()
   })
   it('uses human-facing pages for Bilibili page choices and keeps exact origin grants', () => {
     const data = companion([...bilibiliBrowserSites,'https://t.bilibili.com','https://www.bilibili.com'])
@@ -108,6 +117,24 @@ describe('current task objective and target matrix',()=>{
     expect(resolveBrowserTask('查看网络学堂课程，不要下载讲义',data)?.downloadAllowed).toBeUndefined()
     data.browser!.interactionSites=[]
     expect(resolveBrowserTask(goal,data)?.downloadAllowed).toBeUndefined()
+  })
+  it('binds exact URL and label mentions together in order without authorizing a missing or ambiguous site',()=>{
+    const first='https://first.example.com',second='https://second.example.com',third='https://third.example.com'
+    const data=companion([first,second])
+    Object.assign(data.browser!,{backend:'managed', interactionSites:[second], profiles:[{origin:second,role:'portal',label:'课务台'}]})
+    const query=`去课务台，然后查 ${first}/notices，分别核对通知`
+    expect(resolveBrowserTask(query,data)).toMatchObject({origins:[second,first],stages:[{origin:second,interactionAllowed:true},{origin:first,explicitPage:true,interactionAllowed:false}]})
+    expect(resolveBrowserTask(`${query}，也对比 ${third}/updates`,data)).toMatchObject({origins:[],candidates:[second,first,third],clarification:expect.stringContaining(third)})
+    expect(resolveBrowserTask(`查询${first}/notices 和 ${first}/mail`,data)).toMatchObject({origins:[],clarification:expect.stringContaining('多个页面')})
+  })
+  it('keeps download questions read-only and uses the configured browser for an explicit private session', () => {
+    const site='https://www.bilibili.com'
+    const data=companion([site]);Object.assign(data.browser!,{backend:'managed',interactionSites:[site]})
+    for (const question of ['查一下下载链接','哪儿有下载地址','历史下载记录','下载了吗','别自动下载']) expect(requestsAttachment(question)).toBe(false)
+    expect(requestsAttachment('帮我下载这份作业，可以吗？')).toBe(true)
+    const card=siteDirectory(data.browser!).find(item=>item.origin===site)!
+    expect(bindBrowserSite('在专用浏览器查 B 站视频',data,card).publicSearch).toBeUndefined()
+    expect(bindBrowserSite('查 B 站公开视频',data,card).publicSearch).toBe(true)
   })
 })
 describe('generic read-only current-page flow',()=>{

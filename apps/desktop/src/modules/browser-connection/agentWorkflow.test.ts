@@ -19,7 +19,7 @@ beforeEach(()=>{
   useLibraryStore.setState({data})
 })
 afterEach(()=>vi.unstubAllGlobals())
-it('checks the named streamer through public tools with all five Bilibili domains connected', async () => {
+it.each(['看看B站天才美少女卡莎开播了没','B 站我关注的主播「天才美少女卡莎」开没开播呀？'])('checks the named streamer through public tools with all five Bilibili domains connected: %s', async message => {
   const data = useLibraryStore.getState().data
   data.companion.browser!.sites = [...bilibiliSetupSites]
   data.companion.permissions.internet = true
@@ -34,7 +34,7 @@ it('checks the named streamer through public tools with all five Bilibili domain
     expect(args).toMatchObject({ roomUrl, expectedName: anchorName })
     return { roomUrl, anchorName, status: 'live', fetchedAtEpochMs: Date.now(), sourceUrls: [], untrusted: true }
   })
-  const reply = await sendCompanionTurn('看看B站天才美少女卡莎开播了没')
+  const reply = await sendCompanionTurn(message)
   expect(mock.native.mock.calls.map(([command]) => command)).toEqual(['web_search', 'public_web_live_status'])
   expect(mock.generate).not.toHaveBeenCalled()
   expect(reply).toMatch(/^「天才美少女卡莎」正在直播。/)

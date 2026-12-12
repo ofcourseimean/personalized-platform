@@ -25,9 +25,38 @@ export interface DeviceTaskReceipt {
   taskId?: unknown
 }
 
-export function verifyTaskToolOutcome(tool: string, value: unknown) {
-  if (tool !== 'device.run' && tool !== 'device.task_status' && tool !== 'device.choose_file') return
-  const result = value as DeviceTaskReceipt | null
+const dispatchOnly = new Set(['system.open', 'input.click', 'input.type_text', 'input.hotkey'])
+const outcomeFlags = ['success', 'ok', 'created', 'updated', 'saved', 'verified'] as const
+
+export function verifyTaskToolOutcome(tool: string, value: unknown, mayChangeState = false) {
+  if (tool === 'device.run' || tool === 'device.task_status' || tool === 'device.choose_file') {
+    return verifyDeviceOutcome(value as DeviceTaskReceipt | undefined)
+  }
+  const receipt = value as Record<string, unknown> | undefined
+  if (dispatchOnly.has(tool)) {
+    throw new TaskStepBlocked('uncertain', value == null ? '没有收到系统完成回执，请核对现场。' : '系统已接手，实际界面结果仍需核对。')
+  }
+  if (tool === 'process.run' || tool === 'shell.run') {
+    if (receipt?.success !== true || receipt.exitCode !== 0) {
+      throw new TaskStepBlocked('uncertain', '没有取得程序成功退出的回执。程序可能已改变现场，请先核对。')
+    }
+  }
+  if (tool === 'screen.capture' && (receipt?.outputVerified !== true || typeof receipt.path !== 'string' || !receipt.path.trim())) {
+    throw new TaskStepBlocked('uncertain', '没有取得已核验的截图文件回执。')
+  }
+  if (tool === 'file.search' && (receipt?.complete !== true || !Array.isArray(receipt.entries))
+    || tool === 'file.count' && (receipt?.complete !== true || !Number.isSafeInteger(receipt.count) || Number(receipt.count) < 0)
+    || tool === 'file.list' && (!Array.isArray(value) || value.length >= 200)) {
+    throw new TaskBusinessFailure('文件查询仅覆盖部分范围，无法确认完整结果。')
+  }
+  if (value == null || outcomeFlags.some(flag => receipt?.[flag] === false) || receipt?.timedOut === true
+    || mayChangeState && ['pending', 'submitted', 'unknown', 'failed'].includes(String(receipt?.status))) {
+    if (mayChangeState) throw new TaskStepBlocked('uncertain', '工具未确认操作完成，请先核对现场。')
+    throw new TaskBusinessFailure('工具未返回可核验的结果。')
+  }
+}
+
+function verifyDeviceOutcome(result?: DeviceTaskReceipt) {
   const taskId = typeof result?.taskId === 'string' ? result.taskId : undefined
   if (result?.action === 'find_file' && (result.phase === 'submitted' || result.phase === 'completed')
     && result.deliveryDeadline !== undefined && result.deliveryDeadline <= Date.now()

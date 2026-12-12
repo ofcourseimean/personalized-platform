@@ -63,7 +63,7 @@ async function readAuthorizedFileAsFile(path: string, name: string, guard: () =>
   return new File(parts, name, { type: guessMime(name) })
 }
 
-async function findAuthorizedFiles(query: string, guard: () => void): Promise<NativeFileEntry[]> {
+async function findAuthorizedFiles(query: string, guard: () => void) {
   const policy = useLibraryStore.getState().data.companion.computer
   if (!policy.enabled) throw Error('目标电脑已关闭文件授权，请在 AI 伙伴设置中开启。')
   const roots = policy.grants
@@ -74,27 +74,32 @@ async function findAuthorizedFiles(query: string, guard: () => void): Promise<Na
   const hits: NativeFileEntry[] = []
   const seen = new Set<string>()
   let searched = 0
+  let complete = true
   for (const root of roots) {
     guard()
     try {
-      const result = await invoke<{ entries: NativeFileEntry[] }>('computer_execute', {
+      const result = await invoke<NativeFileEntry[] | { entries: NativeFileEntry[]; complete: boolean }>('computer_execute', {
         request: { action: 'file_search', params: { path: root, query } },
         policy: useLibraryStore.getState().data.companion.computer,
         confirmed: false,
       })
+      const entries = Array.isArray(result) ? result : result?.entries
+      if (!Array.isArray(entries)) throw Error('文件搜索返回格式无效。')
+      complete &&= !Array.isArray(result) && result.complete === true
       searched++
-      for (const entry of result.entries ?? []) {
+      for (const entry of entries) {
         if (entry.isDirectory || seen.has(entry.path)) continue
         seen.add(entry.path)
         hits.push(entry)
       }
     } catch {
       // Ignore inaccessible individual root and continue searching other grants.
+      complete = false
     }
   }
   guard()
   if (!searched) throw Error('当前无法读取任何已授权目录。请核对目录权限和可用性。')
-  return hits
+  return { hits, complete }
 }
 
 async function sendLocalFileBack(
@@ -149,14 +154,16 @@ async function runDesktopAction(
       const exact = meta.selectedFilePath
       if (exact) {
         const name = exact.split(/[/\\]/).pop() || 'file'
-        const hits = await findAuthorizedFiles(name, guard)
+        const { hits, complete } = await findAuthorizedFiles(name, guard)
         const target = hits.find(h => h.path === exact)
-        if (!target) return { phase: 'failed', answer: '未在已授权目录中找到该文件。' }
+        if (!target) return { phase: 'failed', answer: complete ? '未在已授权目录中找到该文件。' : '本次只搜索了部分目录，尚不能核对所选文件。' }
         return await sendLocalFileBack(meta.from, meta.taskId, target, guard, meta.signal)
       }
-      const hits = await findAuthorizedFiles(goal, guard)
-      if (!hits.length) return { phase: 'failed', answer: `在目标电脑已授权目录中未找到包含「${goal}」的文件。` }
-      if (hits.length === 1) return await sendLocalFileBack(meta.from, meta.taskId, hits[0], guard, meta.signal)
+      const { hits, complete } = await findAuthorizedFiles(goal, guard)
+      if (!hits.length) return { phase: 'failed', answer: complete
+        ? `在目标电脑已授权目录中未找到包含「${goal}」的文件。`
+        : '本次只搜索了部分目录，尚不能判断是否有匹配文件。' }
+      if (complete && hits.length === 1) return await sendLocalFileBack(meta.from, meta.taskId, hits[0], guard, meta.signal)
       const choices = hits.slice(0, 8).map(hit => ({
         id: crypto.randomUUID(),
         label: hit.name,
@@ -165,7 +172,7 @@ async function runDesktopAction(
       }))
       return {
         phase: 'waiting',
-        answer: `在目标电脑找到 ${hits.length} 个匹配文件，请告诉小鱼要传回哪一个：`,
+        answer: `${complete ? '在目标电脑找到' : '在已查目录中找到'} ${hits.length} 个匹配文件。${complete ? '请选出要传回的文件。' : '搜索范围有限，请先核对并选择要传回的文件。'}`,
         choices: choices.map(({ id, label, detail }) => ({ id, label, detail })),
         localChoicePaths: Object.fromEntries(choices.map(choice => [choice.id, choice.path])),
       }

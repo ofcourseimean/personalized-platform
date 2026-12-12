@@ -33,6 +33,13 @@ describe('live operation services and private output isolation', () => {
     const receipt = vi.fn(); finishOperationTurn({ audit: [] }, receipt)
     expect(receipt).toHaveBeenCalledWith('handoff', 0)
   })
+  it('hands off a browser method without verified evidence, even with successful tool calls', () => {
+    const receipt = vi.fn()
+    const audit = [{ toolName: 'browser.read_page', resultStatus: 'success' }] as AgentAuditRecord[]
+    const session = { events: [{ type: 'tool_result', name: 'browser.read_page', result: { success: true, data: { verified: true } } }] } as AgentSession
+    finishOperationTurn({ audit, session }, receipt)
+    expect(receipt).toHaveBeenCalledWith('handoff', 1)
+  })
   it('does not learn from an audit plus model prose without actual successful tool results', () => {
     const listener = vi.fn(); window.addEventListener(operationTrainingEvent, listener)
     const audit = [{ toolName: 'web.read_page', resultStatus: 'success', arguments: { url: 'private-secret' } }] as unknown as AgentAuditRecord[]

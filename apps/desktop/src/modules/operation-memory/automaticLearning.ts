@@ -6,6 +6,7 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { assertOperationAccess } from './services'
 import { createCompanionToolRegistry } from '../companion/agent/tools'
 import { browserObjective } from '../browser-connection/taskGoal'
+import { verifyTaskToolOutcome } from '../task-kernel/taskOutcome'
 
 type Rule = { title: string; aliases: string[]; step: string; completion: string }
 const rules: Record<string, Rule> = {
@@ -28,9 +29,34 @@ const rules: Record<string, Rule> = {
 function eligible(tool: AgentToolDefinition) {
   return !tool.computer && !['high','critical'].includes(tool.risk) && !['delete','system','presentation'].includes(tool.capability) && !/^(?:operation|memory|task|companion)\./u.test(tool.name) && !['app.capabilities','browser.status','fortune.draw','truth.draw','answer_book.draw'].includes(tool.name)
 }
+
+export type OperationEvidence = {
+  audit: AgentAuditRecord[]
+  session: AgentSession
+  browserOutcome?: 'verified' | 'partial' | 'uncertain' | 'needs_user'
+  browserActionUncertain?: boolean
+}
+
+export function verifiedBrowserMethodResult(name: string, data: unknown) {
+  const receipt = data as {
+    verified?: boolean
+    goalVerified?: boolean
+    partial?: boolean
+    truncated?: boolean
+    excerpts?: unknown[]
+    data?: { loggedIn?: boolean; complete?: boolean; rooms?: { liveStatus: number }[] }
+  } | undefined
+  if (name === 'browser.followed_live') return receipt?.verified === true && receipt.data?.loggedIn === true
+    && (receipt.data.complete === true || receipt.data.rooms?.some(room => room.liveStatus === 1))
+  if (name === 'browser.extract') return receipt?.truncated === false
+    && Array.isArray(receipt.excerpts) && receipt.excerpts.some(excerpt => typeof excerpt === 'string' && excerpt.trim())
+  return (name === 'browser.verify' || name === 'browser.verify_collection')
+    && receipt?.goalVerified === true && receipt.partial !== true
+}
 /** Captures only code-owned tool contracts and exact site origins. No values,
  * message text, results, page text, document IDs or model prose are persisted. */
-export function deriveOperation(message: string, result: { audit: AgentAuditRecord[]; session: AgentSession }, definitions: AgentToolDefinition[]) {
+export function deriveOperation(message: string, result: OperationEvidence, definitions: AgentToolDefinition[]) {
+  if (result.browserActionUncertain || result.browserOutcome === 'partial' || result.browserOutcome === 'uncertain') return
   if (result.audit.some(item => item.toolName === 'browser.followed_live') && browserObjective(message) !== 'followed_live') return
   if (result.audit.some(item => item.resultStatus !== 'success' || item.permissionDecision !== 'allowed'
     || /^(device|task|operation)\./u.test(item.toolName))) return
@@ -40,10 +66,10 @@ export function deriveOperation(message: string, result: { audit: AgentAuditReco
     return !event.result.success || value?.success === false || (value?.phase !== undefined && value.phase !== 'completed')
   })) return
   const finalEvent = results.at(-1)
-  if (finalEvent?.name.startsWith('browser.') && !['browser.followed_live', 'browser.creator_activity'].includes(finalEvent.name)) {
-    const value = finalEvent.result.data as { goalVerified?: boolean; verified?: boolean } | undefined
-    if (!(['browser.verify', 'browser.verify_collection'].includes(finalEvent.name) && value?.goalVerified === true)
-      && !(finalEvent.name === 'browser.read_page' && value?.verified === true)) return
+  if (finalEvent?.name.startsWith('browser.')) {
+    if (!verifiedBrowserMethodResult(finalEvent.name, finalEvent.result.data)) return
+    // The followed-live adapter has its own proof and intentionally reports coverage.
+    if (result.browserOutcome === 'needs_user' && finalEvent.name !== 'browser.followed_live') return
   }
   if (result.audit.some(item => { const tool = definitions.find(tool => tool.name === item.toolName); return tool && (tool.computer || ['high','critical'].includes(tool.risk) || ['delete','system'].includes(tool.capability)) })) return
   const calls = result.session.events.filter(event => event.type === 'tool_call')
@@ -54,7 +80,9 @@ export function deriveOperation(message: string, result: { audit: AgentAuditReco
     const call = calls.find(item => item.call.id === event.callId)?.call
     const tool = definitions.find(item => item.name === event.name)
     const audit = result.audit.find(item => item.toolName === event.name && item.resultStatus === 'success')
-    if (!call || !tool || !audit || !eligible(tool)) return []
+    if (!call || call.name !== event.name || !tool || !audit || !eligible(tool)) return []
+    try { verifyTaskToolOutcome(tool.name, event.result.data, tool.risk !== 'read_only') }
+    catch { incomplete = true; return [] }
     const value = event.result.data as { verified?: boolean; loading?: boolean; truncated?: boolean; found?: boolean; status?: string; data?: { loginState?: string; loading?: boolean; truncated?: boolean; complete?: boolean; loggedIn?: boolean; rooms?: { liveStatus: number }[] } } | undefined
     const knownLive = event.name === 'browser.followed_live' && value?.verified === true && value.data?.loggedIn === true && value.data.rooms?.some(room => room.liveStatus === 1)
     if (!value || value.verified === false || value.loading || value.truncated || value.found === false || value.status === 'unknown' || value.data?.loginState&&!(goalVerified&&value.data.loginState==='continued') || value.data?.loading || value.data?.truncated || (value.data?.complete === false && !knownLive)) { incomplete = true; return [] }
@@ -89,7 +117,7 @@ export function deriveOperation(message: string, result: { audit: AgentAuditReco
   }
   return { draft: validateOperationDraft(draft), pattern }
 }
-export function learnSuccessfulOperation(message: string, result: { audit: AgentAuditRecord[]; session: AgentSession }) {
+export function learnSuccessfulOperation(message: string, result: OperationEvidence) {
   try {
     assertOperationAccess()
     const derived = deriveOperation(message, result, createCompanionToolRegistry().definitions())

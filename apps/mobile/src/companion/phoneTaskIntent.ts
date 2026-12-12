@@ -6,6 +6,8 @@ const howTo = /^(?:小鱼[，,、\s]*)?\s*(?:(?:请)?告诉我|怎么|如何|怎
 const negated = /(?:不要|不用|不必|无需|禁止|别(?:再)?|取消(?:正在执行的)?|停止(?:正在执行的)?)[^。！？!?]{0,24}(?:打开|查看|搜|找|去|播放|操作手机|手机代办|切到|长按)/u
 const remoteDevice = /(?:在|用|让|去|从|发到|传到)\s*(?:(?:我(?:的|那台)?|另(?:外)?一(?:台|部|个)?|那(?:台|部)?|其他|已配对的|远程)?\s*(?:电脑|PC|Windows|平板|笔记本|另一部手机|备用手机|其他设备)|(?:另(?:外)?一|那|备用|别的)(?:台|部)?手机)/iu
 
+export const mentionsOtherDevice = (text: string) => remoteDevice.test(text)
+
 export function phoneTaskGoal(text: string, apps: readonly string[] = []): string | undefined {
   const clean = text.trim()
   if (!clean || clean.length > 600 || howTo.test(clean) || negated.test(clean) || remoteDevice.test(clean)) return

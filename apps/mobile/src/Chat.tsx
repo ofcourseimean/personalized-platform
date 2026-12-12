@@ -12,7 +12,6 @@ import {
 import { VoiceControl } from './companion/voice'
 import { useVoice, voiceActive } from './companion/voiceState'
 import { PhoneTaskControl } from './companion/PhoneTaskControl'
-import { launchPhoneTask } from './companion/phoneTaskIntent'
 import './companion/chat.css'
 export function Chat() {
   const library = useSyncExternalStore(subscribe, getSnapshot)
@@ -31,7 +30,6 @@ export function Chat() {
     if (!value || conversation.busy || voiceActive(voice.phase)) return
     setError('')
     setInput('')
-    if (launchPhoneTask(value, window.YiyuMobile)) return
     try {
       await sendConversation(value)
     } catch (cause) {
@@ -65,7 +63,7 @@ export function Chat() {
       <p className="footnote conversation-scope">
         {conversation.private
           ? '这段对话仅保存在手机，与普通会话分开。'
-          : '普通聊天在配对设备间加密接续；只发送本会话最近几轮文字，不自动附带资料。'}
+          : '普通聊天在配对设备间加密接续。代办回执和通知详情只在本机显示。'}
       </p>
       <div className="chat-thread" aria-live="polite">
         {messages.slice(-80).map((message) => (

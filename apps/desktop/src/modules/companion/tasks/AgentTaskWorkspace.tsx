@@ -15,9 +15,18 @@ function TaskDeliveryReview({ task }: { task: AgentTask }) {
   const [peer, setPeer] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [, refresh] = useState(0)
   const controller = useRef<AbortController | undefined>(undefined)
+  // The result guard also depends on settings outside the task slice.
+  useLibraryStore(state => state.data)
   useEffect(() => () => controller.current?.abort(), [])
   const result = localTaskResult(task)
+  const expires = result?.expires
+  useEffect(() => {
+    if (!expires) return
+    const timer = setTimeout(() => refresh(value => value + 1), Math.max(0, expires - Date.now()))
+    return () => clearTimeout(timer)
+  }, [expires])
   const view = useLinkView(getActiveDeviceLink())
   const peers = view.peers.filter(item => item.id !== view.me && item.identity)
   const target = peers.find(item => item.id === peer)

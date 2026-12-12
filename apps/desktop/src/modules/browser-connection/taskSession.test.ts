@@ -30,6 +30,17 @@ describe('private task slots without private page history',()=>{
     rememberBrowserTurn(second.task,companion,'main',second.message)
     expect(prepareBrowserTurn('继续',companion).task?.origins).toEqual(['https://portal.example.com'])
   })
+  it('lets the user settle an ambiguous mailbox locally by choosing an exact hostname or known name',()=>{
+    const companion=createSeedLibrary().companion
+    companion.browser={enabled:true,backend:'managed',sites:['https://mail.qq.com','https://webmail.example.com']}
+    const goal='看看我的邮箱里有哪些未读邮件'
+    const task=resolveBrowserTask(goal,companion)
+    expect(task).toMatchObject({siteChoice:true,origins:[]})
+    for(const [reply,origin] of [['就用「QQ邮箱」','https://mail.qq.com'],['选择 webmail.example.com','https://webmail.example.com']]){
+      rememberBrowserTurn(task,companion,'main',goal)
+      expect(continueBrowserTurn(reply,companion)).toMatchObject({message:goal,resolvedFromClarification:true,chosenTask:{objective:'mail',origins:[origin]}})
+    }
+  })
   it('does not merge precise domains, persist across revoked authority, or carry into unrelated requests',()=>{
     const companion=createSeedLibrary().companion;companion.browser={enabled:true,sites:['https://mail.example.com','https://mails.example.com']}
     let turn=prepareBrowserTurn('查查看我的邮箱 https://mail.example.com/',companion)

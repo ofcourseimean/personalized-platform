@@ -28,6 +28,7 @@ export interface MobileNative {
   listLaunchableApps?(): string
   setLinkKeepAlive?(enabled: boolean): boolean
   linkPlan?(id: string, requestJson: string): void
+  cancelLinkPlan?(id: string): void
   showPet(): void
   hidePet(): void
   saveApiKey(value: string): boolean
@@ -47,6 +48,8 @@ export interface MobileNative {
   desktopSenseStatus?(): string
   setDesktopSense?(enabled: boolean): void
   openPhoneTask?(goal: string): void
+  openPhoneTaskForTurn?(id: string, goal: string): boolean
+  phoneTaskReceipt?(id: string): string
   phoneTaskStatus?(): string
   stopPhoneTask?(): void
 }

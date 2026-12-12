@@ -23,6 +23,7 @@ import java.util.Set;
 
 public final class PhoneTaskActivity extends Activity {
     private static final String GOAL = "goal";
+    private static final String TURN = "turn";
     private static final int OPEN_DOCUMENT = 41;
     private final Set<String> chosen = new LinkedHashSet<>();
     private List<PhoneTaskApps.App> apps;
@@ -31,15 +32,24 @@ public final class PhoneTaskActivity extends Activity {
     private TextView feedback;
     private Button picker, open, begin, authorization;
     private CheckBox modelConsent, preview;
+    private String turn;
+    private boolean handedOff;
 
     static Intent intent(Context context, String goal) {
+        return intent(context, goal, null);
+    }
+
+    static Intent intent(Context context, String goal, String turn) {
         Intent intent = new Intent(context, PhoneTaskActivity.class);
         if (goal != null && !goal.isEmpty()) intent.putExtra(GOAL, goal.substring(0, Math.min(goal.length(), 600)));
+        if (turn != null) intent.putExtra(TURN, turn);
         return intent;
     }
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        turn = getIntent().getStringExtra(TURN);
+        PhoneTaskStatus.record(turn, "waiting", "请在手机代办页选定应用并确认。");
         apps = PhoneTaskApps.available(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true); scroll.setBackgroundColor(0xfff6f1e7);
@@ -132,7 +142,7 @@ public final class PhoneTaskActivity extends Activity {
     private void openApp() {
         List<PhoneTaskApps.App> selected = selected();
         if (selected.size() == 1 && PhoneTaskApps.open(this, selected.get(0))) {
-            PhoneTaskStatus.publish("submitted", "已交给 Android 打开「" + selected.get(0).label + "」。"); finish();
+            completePicker("已交给 Android 打开「" + selected.get(0).label + "」。");
         } else feedback.setText("系统没能打开该 App。");
     }
     private void chooseDocument() {
@@ -148,7 +158,7 @@ public final class PhoneTaskActivity extends Activity {
             String mime = getContentResolver().getType(file);
             Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(file, mime == null ? "*/*" : mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(view, "选择阅读应用"));
-            PhoneTaskStatus.publish("submitted", "已把所选文件交给 Android 的打开方式选择器。"); finish();
+            completePicker("已把所选文件交给 Android 的打开方式选择器。");
         } catch (RuntimeException error) { feedback.setText("没有可用的阅读应用，或文件已不可访问。"); }
     }
     private void begin() {
@@ -160,11 +170,24 @@ public final class PhoneTaskActivity extends Activity {
         if (!modelConsent.isChecked()) { feedback.setText("请先确认这轮可用 DeepSeek 判断控件。"); return; }
         if (PhoneActionPolicy.privateField(goal)) { feedback.setText("请先在原 App 处理账号凭据、验证码或敏感步骤，再继续其他任务。"); return; }
         if (!SecretStore.exists(this, SecretStore.MODEL)) { feedback.setText("先在手机的连接与设置里配置对话模型。"); return; }
-        if (service == null || service.active() || !service.start(this, safe, selected(), preview != null && preview.isChecked())) {
+        String receiptTurn = turn;
+        if (service == null || service.active() || !service.start(this, safe, selected(), preview != null && preview.isChecked(), null,
+                (phase, note) -> PhoneTaskStatus.record(receiptTurn, phase, note))) {
             feedback.setText("当前无法安全开始代办，请检查权限或结束正在进行的任务。"); return;
         }
+        handedOff = true;
         stopService(new Intent(this, VoiceService.class));
         finish();
+    }
+    private void completePicker(String note) {
+        handedOff = true;
+        PhoneTaskStatus.record(turn, "submitted", note);
+        PhoneTaskStatus.publish("submitted", note);
+        finish();
+    }
+    @Override public void finish() {
+        if (!handedOff) PhoneTaskStatus.record(turn, "cancelled", "已关闭确认页，未执行本次手机代办。");
+        super.finish();
     }
     @Override protected void onResume() { super.onResume(); if (picker != null) refresh(); }
     @Override protected void onSaveInstanceState(Bundle out) {

@@ -30,41 +30,43 @@ function resolveWebOpen(message: string, tools: AgentToolDefinition[]) {
   if (!hasTool(tools, 'system.open')) return undefined
   const match = explicitOpenIntent.exec(message)
   if (!match) return undefined
-  const targetMatch = message.slice(match[0].length).match(webTarget)
-  if (!targetMatch) return undefined
+  const argument = message.slice(match[0].length).trim().replace(/[。！]+$/u, '')
+  const targetMatch = argument.match(webTarget)
+  if (!targetMatch || targetMatch[0] !== argument) return undefined
   const target = targetMatch[0].startsWith('https://') ? targetMatch[0] : `https://${targetMatch[0]}`
   return call('system.open', { target })
 }
 
 const pageRoutes: Array<{ pattern: RegExp; destination: string; extras?: Record<string, unknown> }> = [
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:想法工坊|酝酿想法)/, destination: 'ideas' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:本月|月度).*(?:情绪回望|情绪统计)/, destination: 'mood.reflection', extras: { range: 'month' } },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:本周|周度).*(?:情绪回望|情绪统计)/, destination: 'mood.reflection', extras: { range: 'week' } },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:情绪回望|情绪统计)/, destination: 'mood.reflection' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:课表|课程表)/, destination: 'calendar.schedule' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:日历|事务)/, destination: 'calendar.day' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:待办|TODO|任务清单)/i, destination: 'todos' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:日记)/, destination: 'diary.day' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:创作空间|写作)/, destination: 'writing.chapter' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:人物)/, destination: 'record.person' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:地点)/, destination: 'record.place' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:时间线)/, destination: 'record.timeline' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:经历册)/, destination: 'experiences' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:抽签|每日一签)/, destination: 'fortune' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:真心话)/, destination: 'truth' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:素材库)/, destination: 'assets' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:答案之书)/, destination: 'answer_book' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:音乐)/, destination: 'music' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:帮助中心|帮助)/, destination: 'help' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:设置)/, destination: 'settings' },
-  { pattern: /^(?:打开|进入|跳转到|切换到).*(?:首页|主页)/, destination: 'home' },
+  { pattern: /^(?:想法工坊|酝酿想法)$/, destination: 'ideas' },
+  { pattern: /^(?:本月|月度)(?:的)?(?:情绪回望|情绪统计)$/, destination: 'mood.reflection', extras: { range: 'month' } },
+  { pattern: /^(?:本周|周度)(?:的)?(?:情绪回望|情绪统计)$/, destination: 'mood.reflection', extras: { range: 'week' } },
+  { pattern: /^(?:情绪回望|情绪统计)$/, destination: 'mood.reflection' },
+  { pattern: /^(?:课表|课程表)$/, destination: 'calendar.schedule' },
+  { pattern: /^(?:日历|事务)$/, destination: 'calendar.day' },
+  { pattern: /^(?:待办|TODO|任务清单)$/i, destination: 'todos' },
+  { pattern: /^(?:日记)$/, destination: 'diary.day' },
+  { pattern: /^(?:创作空间|写作)$/, destination: 'writing.chapter' },
+  { pattern: /^(?:人物)$/, destination: 'record.person' },
+  { pattern: /^(?:地点)$/, destination: 'record.place' },
+  { pattern: /^(?:时间线)$/, destination: 'record.timeline' },
+  { pattern: /^(?:经历册)$/, destination: 'experiences' },
+  { pattern: /^(?:抽签|每日一签)$/, destination: 'fortune' },
+  { pattern: /^(?:真心话)$/, destination: 'truth' },
+  { pattern: /^(?:素材库)$/, destination: 'assets' },
+  { pattern: /^(?:答案之书)$/, destination: 'answer_book' },
+  { pattern: /^(?:音乐)$/, destination: 'music' },
+  { pattern: /^(?:帮助中心|帮助)$/, destination: 'help' },
+  { pattern: /^(?:设置)$/, destination: 'settings' },
+  { pattern: /^(?:首页|主页)$/, destination: 'home' },
 ]
 
 function resolveKnownAction(message: string, tools: AgentToolDefinition[]) {
   const command = message.replace(/^(?:你[，,\s]*)?(?:(?:请|麻烦|帮我|替我|给我(?:的)?|试着|尝试)[，,\s]*)*/, '')
   if (hasTool(tools, 'computer.takeover') && /^(?:接管(?:这台|我的)?电脑|接管(?:这个|当前)?窗口|(?:在|用)[^，。]{1,35}(?:窗口|应用|软件|程序)(?:里|中|内)?[^，。]{0,28}(?:搜索|查找|筛选|过滤|切换|展开)|(?:先在|先用|在|用)[^。]{2,85}(?:再|然后)\s*(?:切到|切换到|转到)[^。]{2,65})/.test(command)) return call('computer.takeover', { goal: message.slice(0, 2000) })
   if (hasTool(tools, 'app.open')) {
-    const page = pageRoutes.find((route) => route.pattern.test(command))
+    const destination = /^(?:打开|进入|跳转到|切换到)(?:一下)?\s*(?:(?:我|一隅)的)?(.+?)(?:页面)?[吧。！!]*$/u.exec(command)?.[1]
+    const page = destination && pageRoutes.find((route) => route.pattern.test(destination))
     if (page) return call('app.open', { destination: page.destination, ...page.extras })
   }
   if (hasTool(tools, 'music.control')) {
@@ -83,7 +85,10 @@ function resolveKnownAction(message: string, tools: AgentToolDefinition[]) {
 export function detectActionIntent(message: string, tools: AgentToolDefinition[], name = DEFAULT_COMPANION_NAME): AgentActionIntent {
   const normalized = stripCompanionAddress(message, name)
   if (!normalized || discussionPrefix.test(normalized)) return { expectsTool: false }
-  const directCall = resolveRitualAction(normalized, tools) ?? resolveWebOpen(normalized, tools) ?? resolveKnownAction(normalized, tools)
+  // A shortcut may consume a complete command only. Leave the full request
+  // available to the planner if it also contains another goal or a question.
+  const compound = /然后|接着|顺便|之后|并(?:且|帮|把|查|看|发|记录|保存)|再(?:把|将|帮|查|看|发|打开|创建)|[，,；;。！!]\s*\S|是否|有没有|怎么|什么时候|不要|不用|别帮/u.test(normalized)
+  const directCall = compound && !/^(?:请|帮我|替我|给我)?接管(?:这台|我的|这个|当前)?(?:电脑|窗口)/u.test(normalized) ? undefined : resolveRitualAction(normalized, tools) ?? resolveWebOpen(normalized, tools) ?? resolveKnownAction(normalized, tools)
   const liveRoomName = directCall ? undefined : parseLiveRoomIntent(normalized)
   const liveStatusName = directCall || liveRoomName ? undefined : parseLiveStatusIntent(normalized)
   const requiresTaskPlan = directCall?.name !== 'computer.takeover' && hasTool(tools, 'task.create') && narratedRecording.test(normalized)

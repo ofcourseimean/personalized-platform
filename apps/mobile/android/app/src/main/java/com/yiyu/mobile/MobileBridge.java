@@ -68,6 +68,12 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public boolean setLinkKeepAlive(boolean enabled) { return LinkKeepAliveService.setEnabled(activity, enabled); }
     @JavascriptInterface public String phoneTaskStatus() { return PhoneTaskStatus.snapshot().toString(); }
     @JavascriptInterface public void openPhoneTask(String goal) { activity.runOnUiThread(() -> activity.openPhoneTask(goal)); }
+    @JavascriptInterface public boolean openPhoneTaskForTurn(String turn, String goal) {
+        if (turn == null || !turn.matches("[a-f0-9-]{36}") || goal == null || goal.length() > 600) return false;
+        activity.runOnUiThread(() -> activity.openPhoneTask(goal, turn));
+        return true;
+    }
+    @JavascriptInterface public String phoneTaskReceipt(String turn) { return PhoneTaskStatus.receipt(turn); }
     @JavascriptInterface public void stopPhoneTask() { activity.runOnUiThread(() -> { PhoneTaskService service = PhoneTaskService.get(); if (service != null) service.stop("手机代办已停止。", true); }); }
     @Override void dispose() { closed = true; VoiceEvents.remove(voice); PhoneTaskStatus.remove(phoneTask); super.dispose(); }
     @JavascriptInterface public void showPet() { activity.runOnUiThread(activity::requestPet); }

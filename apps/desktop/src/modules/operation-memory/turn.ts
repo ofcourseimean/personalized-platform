@@ -2,10 +2,11 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { operationDraftOf } from '../../domain/operations/catalog'
 import { resolveOperation, methodInstruction } from '../../domain/operations/method'
 import type { OperationSelection } from '../../domain/operations/types'
-import type { AgentAuditRecord, AgentSession } from '../companion/agent/types'
+import type { AgentAuditRecord } from '../companion/agent/types'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
 import { assertOperationAccess } from './services'
-import { learnSuccessfulOperation } from './automaticLearning'
+import { learnSuccessfulOperation, verifiedBrowserMethodResult, type OperationEvidence } from './automaticLearning'
+import { verifyTaskToolOutcome } from '../task-kernel/taskOutcome'
 
 export const operationTrainingEvent = 'yiyu:operation-training'
 export function prepareOperationTurn(selection: OperationSelection) {
@@ -25,12 +26,19 @@ export function prepareOperationTurn(selection: OperationSelection) {
     assertExternalAiAllowed(live.companion.provider.providerId, live.settings.trust, 'companion')
   } }
 }
-export function finishOperationTurn(result: { audit: AgentAuditRecord[] }, receipt?: (status: 'awaiting_review' | 'handoff' | 'error', count: number) => void) {
+export function finishOperationTurn(result: { audit: AgentAuditRecord[] } & Partial<OperationEvidence>, receipt?: (status: 'awaiting_review' | 'handoff' | 'error', count: number) => void) {
   const count = result.audit.filter(item => !item.toolName.startsWith('operation.') && item.toolName !== 'app.capabilities').length
-  receipt?.(result.audit.some(item => item.resultStatus === 'error') ? 'error' : count ? 'awaiting_review' : 'handoff', count)
+  if (result.audit.some(item => item.resultStatus === 'error')) return receipt?.('error', count)
+  const events = result.session?.events.filter(event => event.type === 'tool_result')
+  try { for (const event of events ?? []) verifyTaskToolOutcome(event.name, event.result.data, true) }
+  catch { return receipt?.('handoff', count) }
+  const last = events?.at(-1)
+  if (result.browserActionUncertain || result.browserOutcome === 'uncertain' || result.browserOutcome === 'partial'
+    || last?.name.startsWith('browser.') && !verifiedBrowserMethodResult(last.name, last.result.data)) return receipt?.('handoff', count)
+  receipt?.(count ? 'awaiting_review' : 'handoff', count)
 }
 /** Deliberately never capture arguments, result text, UI text or evidence. */
-export function offerOperationTraining(message: string, result: { audit: AgentAuditRecord[]; session: AgentSession }) {
+export function offerOperationTraining(message: string, result: OperationEvidence) {
   const learned = learnSuccessfulOperation(message, result)
   if (learned) window.dispatchEvent(new CustomEvent(operationTrainingEvent, { detail: { learnedTitle: learned.title } }))
 }

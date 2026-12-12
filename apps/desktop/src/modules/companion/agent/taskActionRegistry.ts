@@ -187,7 +187,7 @@ export class TaskActionRegistry {
       throw new Error(result.error?.message ?? `任务 Tool 执行失败：${toolName}`)
     }
     try {
-      verifyTaskToolOutcome(resolvedToolName, result.data)
+      verifyTaskToolOutcome(resolvedToolName, result.data, tool.definition.risk !== 'read_only')
     } catch (error) {
       audit('error', 'ExecutionFailed', error instanceof Error ? error.message : undefined)
       throw error

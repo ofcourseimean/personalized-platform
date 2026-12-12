@@ -7,11 +7,11 @@ import {
   conversationSnapshot,
 } from './conversation'
 import { currentVoice, updateVoice, useVoice, voiceActive, type VoiceState } from './voiceState'
-import { launchPhoneTask } from './phoneTaskIntent'
 export function VoiceCoordinator() {
   useEffect(() => {
     let closed = false,
-      processing = false
+      processing = false,
+      handingOff = false
     const receive = (event: Event) => {
       const value = (event as CustomEvent<VoiceState>).detail
       if (
@@ -22,13 +22,15 @@ export function VoiceCoordinator() {
         return
       updateVoice(value)
       if (!voiceActive(value.phase)) {
-        if (processing) cancelConversation()
+        if (processing && !handingOff) cancelConversation()
         return
       }
       if (!value.transcript || processing) return
-      if (launchPhoneTask(value.transcript, window.YiyuMobile, () => window.YiyuMobile?.stopVoice?.())) return
       processing = true
-      void sendConversation(value.transcript, true)
+      void sendConversation(value.transcript, true, () => {
+        handingOff = true
+        window.YiyuMobile?.stopVoice?.()
+      })
         .then((reply) => {
           if (
             !closed &&
@@ -43,6 +45,7 @@ export function VoiceCoordinator() {
         })
         .finally(() => {
           processing = false
+          handingOff = false
         })
     }
     window.addEventListener('yiyu-voice', receive)

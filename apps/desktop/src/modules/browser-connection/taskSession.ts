@@ -1,6 +1,15 @@
 import type { CompanionData } from '../../domain/models'
 import { bindBrowserSite,browserObjective,requestsAttachment,type BrowserTaskGoal } from './taskGoal'
-import { normalizeSiteName, siteDirectory } from './siteDirectory'
+import { normalizeSiteName, siteDirectory, type BrowserSiteCardData } from './siteDirectory'
+import { websiteRole } from './siteProfile'
+
+const siteAliases: Record<string,string[]> = {
+  'https://mail.qq.com':['QQ邮箱','腾讯邮箱'],
+  'https://outlook.live.com':['Outlook','微软邮箱'],
+  'https://live.bilibili.com':['直播首页','直播广场','直播区'],
+  'https://t.bilibili.com':['动态','动态页','B站动态'],
+  'https://www.bilibili.com':['B站主页','B站首页'],
+}
 
 type Pending={goal:string;origin?:string;choices?:string[];signature:string;expires:number}
 const pending=new Map<string,Pending>()
@@ -12,11 +21,17 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
   const currentObjective=previous?browserObjective(message,companion.name):undefined
   forgetBrowserTurn(channel)
   if (previous?.choices && companion.browser && previous.expires > Date.now() && previous.signature === current) {
-    const name = normalizeSiteName(message.replace(/^(?:用|选|去|就是)\s*/u, '').replace(/[。！!？?]+$/u, ''))
-    const chosen = siteDirectory(companion.browser).filter(card => previous.choices?.includes(card.origin)
-      && [card.label, new URL(card.origin).hostname, ...(card.aliases ?? [])].some(label => normalizeSiteName(label) === name))
+    const name = normalizeSiteName(message.replace(/^(?:就用|就是|使用|选择|用|选|去)\s*/u, '').replace(/[。！!？?]+$/u, ''))
+      .replace(/^[「『“"\x60]+|[」』”"\x60]+$/gu,'')
+    const directory = siteDirectory(companion.browser)
+    const chosen = previous.choices.map<BrowserSiteCardData>(origin => {
+      const host = new URL(origin).hostname
+      const profile = companion.browser?.profiles?.find(item => item.origin === origin)
+      return directory.find(card => card.origin === origin) ?? { origin, label:host, role:websiteRole(origin,profile), purpose:'', abilities:[] }
+    }).filter(card => [card.label, card.origin, `${card.origin}/`, new URL(card.origin).hostname, ...(card.aliases ?? []), ...(siteAliases[card.origin] ?? [])]
+      .some(label => normalizeSiteName(label) === name))
     if (chosen.length === 1) {
-      return { message: previous.goal, resolvedFromClarification: false, chosenTask: bindBrowserSite(previous.goal, companion, chosen[0]) }
+      return { message: previous.goal, resolvedFromClarification: true, chosenTask: bindBrowserSite(previous.goal, companion, chosen[0]) }
     }
   }
   const attachmentDetail=previous&&requestsAttachment(previous.goal)&&/^(?:课程(?:是|叫|[:：])|资料(?:是|叫|[:：])|就选|我说的是|去找的是)/u.test(message.trim())

@@ -127,6 +127,7 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       recording = { id: result.recordingId, startedAt: performance.now(), narration: [] }
       return
     }
+    if (step.action !== 'screen.record_stop') throw new TaskBusinessFailure('这个任务步骤无法由当前版本执行。')
     if (!recording) throw new Error('当前没有由这个任务启动的录屏')
     const recordingForStep = recording
     await markDispatch()
@@ -154,13 +155,25 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
   const preparedPaths = [...(prepared?.values() ?? [])].flatMap((item) => item.path ? [item.path] : [])
   try {
     await run.commit({ status: 'running' })
-    const first = Math.max(0, run.current().currentStep)
+    const checkpoint = run.current()
+    const first = checkpoint.currentStep
+    const unresolved = checkpoint.steps.findIndex(step => step.status !== 'completed' && step.status !== 'skipped' || step.blocked || step.dispatchPending)
+    if (!checkpoint.steps.length || !Number.isSafeInteger(first) || first < 0 || first > checkpoint.steps.length || unresolved >= 0 && unresolved < first) {
+      const message = '任务检查点与执行记录不一致，请先核对已执行的步骤。'
+      if (unresolved >= 0) {
+        const step = checkpoint.steps[unresolved]
+        await run.step(unresolved, { blocked: step.blocked ?? 'uncertain', dispatchPending: undefined, error: message },
+          { status: 'paused', runId: undefined, error: message })
+      } else await run.commit({ status: 'failed', runId: undefined, error: message })
+      return
+    }
     for (let index = first; ; index += 1) {
       const latest = run.current()
       if (index >= latest.steps.length) break
       const step = latest.steps[index]
-      if (step.status === 'completed' || step.status === 'skipped') continue
       if (step.blocked) throw new TaskStepBlocked(step.blocked, step.error ?? uncertainTaskStep)
+      if (step.dispatchPending) throw new TaskStepBlocked('uncertain', uncertainTaskStep)
+      if (step.status === 'completed' || step.status === 'skipped') continue
       await run.step(index, { status: 'running', startedAt: new Date().toISOString(), error: undefined })
       run.current()
       const tools = step.toolName ? createTaskActions().definitions() : []
@@ -198,6 +211,10 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       }, { artifacts })
     }
     const completed = run.current()
+    if (completed.steps.some(step => step.status !== 'completed' || step.blocked || step.dispatchPending)) {
+      await run.commit({ status: 'failed', runId: undefined, error: '仍有步骤缺少完成记录，任务尚未全部核验。' })
+      return
+    }
     const recurring = nextOccurrence(completed)
     await run.commit({ status: 'completed', runId: undefined, completedAt: new Date().toISOString(), error: undefined, ...recurring })
     const after = taskById(task.id)

@@ -16,6 +16,16 @@ function item(value: unknown): ReplyItem | undefined {
 export function queryPresentation(receipt: ToolReceipt, label: string): ReplyDocument | undefined {
   const { call, result } = receipt, name = call.name, data = object(result.data)
   if (name === 'file.count') return { state: typeof data.complete !== 'boolean' || !Number.isSafeInteger(data.count) ? 'unknown' : data.complete ? 'completed' : 'partial', title: label, blocks: [{ type: 'text', text: fileCountAnswer(result) }], notes: [] }
+  if (name === 'file.search') {
+    const entries = Array.isArray(data.entries) ? data.entries : Array.isArray(result.data) ? result.data : undefined
+    if (!entries) return { state: 'unknown', title: label, blocks: [], notes: ['文件搜索未返回可核对的结果。'] }
+    const document = listDocument(entries, label)
+    if (data.complete !== true) {
+      document.state = 'partial'
+      document.notes.push('文件搜索仅覆盖部分范围，无法确认总数。')
+    }
+    return document
+  }
   if(name==='browser.verify_collection')return {state:data.goalVerified===true?'partial':'unknown',title:'已核对本次连续浏览',blocks:[{type:'text',text:text(data.answer,800)??'跨页证据不足。'}],notes:[`本次访问 ${Number.isSafeInteger(data.visitedPages)?data.visitedPages:0} 页；${text(data.coverage,100)??'覆盖尚未确认'}。`,'仅覆盖本次访问的列表页面，不代表全账号或历史新增；动态内容可能变化。']}
   if(name==='browser.collect')return {state:'pending',title:'已读取连续页面，等待证据核验',blocks:[],notes:[`本次访问 ${Number.isSafeInteger(data.visitedPages)?data.visitedPages:0} 页；${text(data.coverage,100)??'覆盖尚未确认'}。`]}
   if(name==='browser.verify')return {state:data.goalVerified===true?data.partial===true?'partial':'completed':'unknown',title:'已核对本次页面证据',blocks:[{type:'text',text:text(data.answer,800)??'当前证据不足。'}],notes:['只覆盖本次页面；不代表全部账号、历史新增或所有分页。']}
@@ -59,7 +69,7 @@ export function queryPresentation(receipt: ToolReceipt, label: string): ReplyDoc
   }
   if (Array.isArray(result.data)) {
     const document = listDocument(result.data, label)
-    if (name === 'file.search' && result.data.length >= 200) {
+    if (name === 'file.list' && result.data.length >= 200) {
       document.state = 'partial'
       document.notes.push('文件搜索达到返回上限，无法确认总数。')
     }

@@ -5,7 +5,7 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { sendCompanionTurn } from '../companion/companionConversation'
 import type { AgentModelRequest } from '../companion/agent/types'
 import { forgetBrowserTurn } from './taskSession'
-import { parseSiteDecision } from './semanticSiteRouting'
+import { parseSiteDecision, routeBrowserTurn } from './semanticSiteRouting'
 import { siteDirectory } from './siteDirectory'
 import { PublicSiteFlow } from './publicSiteFlow'
 
@@ -225,6 +225,50 @@ describe('website purpose choices through companion chat', () => {
 })
 
 describe('finite routing and playback authority', () => {
+  const localTime = {timeZone:'Asia/Shanghai',date:'2026-12-12',time:'12:00',weekday:'星期六',period:'中午'} as const
+  it.each([{route:{mode:'read',tools:['course.list']}},{site:null,route:{mode:'read',tools:['course.list']}}])('publishes a separately validated route without opening any site (%j)', async value => {
+    const data=setup([courses])
+    calls.generate.mockImplementationOnce(async (request:AgentModelRequest) => {
+      expect(request.messages[0].content).toContain('模型路由测试指令')
+      expect(request.tools).toEqual([])
+      return response(value)
+    })
+    const publish=vi.fn()
+    expect(await routeBrowserTurn('我明天有哪几节课',data,localTime,{routeInstruction:'模型路由测试指令',onRoute:publish})).toBeUndefined()
+    expect(publish).toHaveBeenCalledExactlyOnceWith(value.route)
+    expect(calls.native).not.toHaveBeenCalled()
+  })
+  it.each([{site:100,route:{mode:'act'}},{site:'1',route:{mode:'act'}},{site:1,choices:[2,3],route:{mode:'act'}},{sites:[1,2],intent:'read',route:{mode:'act'}}])('does not publish a route attached to an invalid or unrequested site binding (%j)', async value => {
+    const data=setup([courses,rain]),publish=vi.fn()
+    calls.generate.mockResolvedValueOnce(response(value))
+    expect(await routeBrowserTurn('帮我找课程资料',data,localTime,{onRoute:publish})).toBeUndefined()
+    expect(publish).not.toHaveBeenCalled()
+  })
+  it('distinguishes two local names by numbered reference, honors original site order and surfaces actual site permission', async () => {
+    const data=setup([courses,rain])
+    calls.generate.mockImplementationOnce(async (request:AgentModelRequest) => {
+      expect(request.messages[1].content).toMatch(/\[指定站点:2\].+\[指定站点:1\]/u)
+      expect(JSON.stringify(request)).not.toMatch(/雨课堂|清华网络学堂|tsinghua\.edu/u)
+      expect(request.messages[0].content).toContain('"authorized":true')
+      return response({sites:[1,2],intent:'read',route:{mode:'browser'}})
+    })
+    const publish=vi.fn()
+    const result=await routeBrowserTurn('雨 课 堂的作业跟清 华 网 络 学 堂这回有什么关联',data,localTime,{onRoute:publish})
+    expect(result?.origins).toEqual([rain,courses])
+    expect(publish).toHaveBeenCalledExactlyOnceWith({mode:'browser'})
+  })
+  it('does not offer a single-site substitute for a requested authorized journey with a missing grant', () => {
+    const data=setup([courses])
+    expect(routeBrowserTurn('分别查清华网络学堂和雨课堂的通知',data,localTime,{onRoute:vi.fn()})).toBeUndefined()
+    expect(calls.generate).not.toHaveBeenCalled()
+    expect(calls.native).not.toHaveBeenCalled()
+  })
+  it('keeps a locally bound website when the model returns just a separate route', async () => {
+    const data=setup([courses]),publish=vi.fn()
+    calls.generate.mockResolvedValueOnce(response({route:{mode:'act',tools:['app.open']}}))
+    expect(await routeBrowserTurn('查看清华网络学堂的通知',data,localTime,{onRoute:publish})).toMatchObject({origins:[courses]})
+    expect(publish).toHaveBeenCalledExactlyOnceWith({mode:'act',tools:['app.open']})
+  })
   it.each(['{"site":9}', '{"site":"1"}', '{"site":1,"url":"https://example.com"}', '{"choices":[1,1]}', '{"choices":[2,9]}'])('rejects invalid model results %s', value => {
     expect(parseSiteDecision(value, 3)).toBeUndefined()
   })

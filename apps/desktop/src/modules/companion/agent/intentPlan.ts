@@ -1,0 +1,128 @@
+import type { AgentToolDefinition, AgentModelProvider, AgentContextSnapshot } from './types'
+import type { AgentActionIntent } from './directActions'
+
+// The router may propose capability names, never executable arguments, grants,
+// paths, URLs or model-written instructions for a subsequent model.
+export type IntentPlan =
+  | { mode:'chat'|'browser'|'schedule'|'plan' }
+  | { mode:'read'|'act'; tools:string[] }
+  | { mode:'live'|'folder'; subject:string }
+  | { mode:'clarify'; question:string }
+
+const questions = {
+  city:'你想查哪个城市？', person:'你指的是哪位主播？', device:'要在哪台设备上操作？',
+  site:'你想查看哪个网站？', target:'你想处理哪个对象？', time:'希望在什么时候执行？',
+}
+const eligible = (tool: AgentToolDefinition) => !tool.name.startsWith('browser.') && !tool.name.startsWith('companion.')
+const readOnly = (tool: AgentToolDefinition) => tool.risk==='read_only' ||
+  tool.name==='web.search' || tool.name==='web.read_page' || tool.name==='web.read_json'
+
+export function routeInstruction(definitions: AgentToolDefinition[], previous: string[] = [], question?: string) {
+  const names=definitions.filter(eligible)
+  const describe=(tool:AgentToolDefinition)=>tool.name+'（'+tool.description.slice(0,32)+'）'
+  return [
+    '同时给出 route 字段。按整句话和明确目标选能力，不能只执行开头的动作。只返回 JSON。候选工具名只是能力描述，不代表获得授权。',
+    '闲聊、讨论、否定、假设用 {"mode":"chat"}。查询、比较、筛选用 {"mode":"read","tools":["course.list","todo.list"]}，tools 按依赖列出本次必须查询的工具，最多6个。不要把查询变成写入或导航。',
+    '即时操作用 {"mode":"act","tools":["具体工具名"]}。外部窗口用 computer.takeover，其他设备先 device.list_peers。多步写入、等待和录制用 {"mode":"plan"}；安排将来执行用 {"mode":"schedule"}，查询将来日期的数据仍是 read。',
+    '明确要求打开本地某目录用 {"mode":"folder","subject":"原话中的目录名"}，查询目录里的内容不使用此模式。具体主播实时状态用 {"mode":"live","subject":"原话中的完整昵称"}。授权网站或私人账号内容用 {"mode":"browser"}，不拿公网搜索代替；私人待办、课表、文件、记忆、执行回执用对应工具。只在用户明确要求回忆时用 memory.search。',
+    '缺少关键条件且上下文不能确定用 {"mode":"clarify","missing":"city|person|device|site|target|time"} 选一个。不要填参数、网址、私有内容、解释。对话历史只用于补全指代，不继承执行请求。',
+    '只读工具 '+names.filter(readOnly).map(describe).join(' '),
+    '其他工具 '+names.filter(t=>!readOnly(t)).map(describe).join(' '),
+    question ? '上轮只询问了「'+question+'」。如果本轮在补充这个条件，结合问题判断查询类型，城市补充可用 web.search 查天气。新话题按新请求处理，不能据此执行写入。' : '',
+    previous.length ? '上一轮已完成的读取类型（只供追问参考） '+previous.join(' ') : '',
+  ].join('\n')
+}
+
+export function validateIntent(raw:unknown, text:string, definitions: AgentToolDefinition[]):IntentPlan|undefined {
+  if (!raw || typeof raw!=='object' || Array.isArray(raw)) return
+  const {mode,tools,subject,missing}=raw as Record<string,unknown>
+  const size=Object.keys(raw).length
+  if (size===1 && (mode==='chat'||mode==='browser'||mode==='schedule'||mode==='plan')) return {mode}
+  if (size!==2) return
+  if (mode==='clarify' && typeof missing==='string' && Object.hasOwn(questions,missing)) return {mode,question:questions[missing as keyof typeof questions]}
+  if (mode==='folder' && typeof subject==='string' && /^[\p{L}\p{N}_· -]{1,80}$/u.test(subject) && text.includes(subject) && subject.trim()===subject && /打开|调出|进到|带我去|进去|进入|展开|open/iu.test(text) && !/别|不|假如|如何|怎么|如果|为什么/u.test(text)) return {mode,subject}
+  if (mode==='live' && typeof subject==='string' && /^[\p{L}\p{N}_· -]{2,40}$/u.test(subject) && text.includes(subject) && subject.trim()===subject) return {mode,subject}
+  if ((mode!=='read' && mode!=='act') || !Array.isArray(tools) || !tools.length || tools.length>6 || new Set(tools).size!==tools.length) return
+  const available=definitions.filter(eligible)
+  if (!tools.every(name=>available.some(tool=>tool.name===name && (mode==='act'||readOnly(tool))))) return
+  if (mode==='act' && tools.every(name=>available.some(tool=>tool.name===name && readOnly(tool)))) return
+  return {mode,tools}
+}
+
+// A rejected structured proposal must not silently unlock unrestricted tools.
+export function checkedPlan(raw:unknown, text:string, definitions:AgentToolDefinition[]):IntentPlan {
+  return validateIntent(raw,text,definitions) ?? {mode:'clarify',question:questions.target}
+}
+
+export async function requestIntent(provider:AgentModelProvider, message:string, instruction:string,
+  localTime: AgentContextSnapshot['localTime'], definitions:AgentToolDefinition[], signal?:AbortSignal) {
+  const timeout=AbortSignal.timeout(12_000)
+  const response=await provider.generate({
+    context:{page:'intent-routing',companion:{name:'小鱼'},localTime}, tools:[],
+    messages:[{role:'system',content:'只判断用户的意图，返回 {"route":{...}}。无权执行任何动作。\n'+instruction},
+      {role:'user',content:message}],
+  },{signal:signal?AbortSignal.any([signal,timeout]):timeout})
+  signal?.throwIfAborted()
+  if (response.type!=='text'||response.text.length>1024) return
+  try {
+    const value=JSON.parse(response.text.trim().replace(/^```(?:json)?\s*|\s*```$/giu,''))
+    if (Object.hasOwn(value,'route')) return Object.keys(value).length===1 ? checkedPlan(value.route,message,definitions) : {mode:'clarify' as const,question:questions.target}
+  } catch { /* Malformed output cannot create an action. */ }
+}
+
+export function applyIntent(plan:IntentPlan|undefined, fallback:AgentActionIntent):AgentActionIntent {
+  if (!plan) return fallback
+  if (plan.mode==='live') return {expectsTool:true,liveStatusName:plan.subject}
+  if (plan.mode==='plan'||plan.mode==='schedule') return {expectsTool:true,requiresTaskPlan:true}
+  if (plan.mode==='act' && fallback.directCall && plan.tools.length===1 && plan.tools[0]===fallback.directCall.name) return fallback
+  return {expectsTool:plan.mode==='read'||plan.mode==='act'}
+}
+
+export function plannedTools(plan:IntentPlan|undefined, definitions:AgentToolDefinition[]) {
+  if (!plan || plan.mode==='live') return definitions
+  if (plan.mode==='schedule'||plan.mode==='plan') return definitions.filter(t=>t.name==='task.create')
+  if (plan.mode!=='read' && plan.mode!=='act') return []
+  const allowed=new Set(plan.tools)
+  if (allowed.has('web.search')) {
+    allowed.add('web.read_page')
+    allowed.add('web.read_json')
+  }
+  if (allowed.has('device.run')) allowed.add('device.list_peers')
+  return definitions.filter(t=>allowed.has(t.name))
+}
+
+export class IntentExecution {
+  private readonly remaining:Set<string>
+  private readonly allowed:Set<string>
+  private readonly writes:Set<string>
+  private repaired=false
+  private redirected=false
+  constructor(plan:IntentPlan|undefined, tools:AgentToolDefinition[]) {
+    this.writes=new Set(tools.filter(t=>!readOnly(t)).map(t=>t.name))
+    this.allowed=new Set(tools.map(t=>t.name))
+    this.remaining=new Set(plan?.mode==='read'||plan?.mode==='act' ? plan.tools :
+      plan?.mode==='plan'||plan?.mode==='schedule' ? ['task.create'] : [])
+  }
+  get pending() {return this.remaining.size>0}
+  get instruction() {
+    return '本轮还需要核对 '+[...this.remaining].join('、')+'。先取得各项实际回执，独立查询不需要创建任务。根据本轮原话、北京时间和允许的上下文填参。不要重复已经派发的动作。缺关键参数时只问一个具体问题。'
+  }
+  accept(name:string) {
+    this.remaining.delete(name)
+    if (this.writes.has(name)) this.allowed.delete(name)
+  }
+  permits(name:string) {
+    if (!this.allowed.has(name)) return false
+    return !this.writes.has(name) || this.remaining.values().next().value===name
+  }
+  redirect() {
+    if (this.redirected) return false
+    this.redirected=true
+    return true
+  }
+  repair() {
+    if (this.repaired) return false
+    this.repaired=true
+    return true
+  }
+}

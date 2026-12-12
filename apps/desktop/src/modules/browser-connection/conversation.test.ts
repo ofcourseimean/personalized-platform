@@ -68,7 +68,7 @@ expect(current.messages).toHaveLength(1);expect(current.messages[0]).toMatchObje
     expect(useLibraryStore.getState().data.companion.operations??[]).toHaveLength(0)
     expect(JSON.stringify(useLibraryStore.getState().data.companion.messages)).not.toMatch(/PRIVATE-INBOX|tsinghua/)
   })
-  it('passes only fresh browser context to the model, enforces outbound scanning and auto learns no page values',async()=>{
+  it('passes only fresh browser context to the model, enforces outbound scanning and does not learn a method from a page read without goal verification',async()=>{
     calls.native.mockImplementation(async(_command,args)=>({verified:true,untrusted:true,privateBrowser:true,origin:'https://example.com',fetchedAtEpochMs:Date.now(),data:args.request.kind==='tabs'?[{tabId:7}]:{text:'PRIVATE-PAGE-TEXT',loading:false,truncated:false}}))
     calls.generate.mockResolvedValueOnce({type:'text',text:JSON.stringify({version:1,blocks:[{type:'paragraph',text:'PRIVATE-CURRENT-ANSWER'}]})})
     expect(await sendCompanionTurn('查看example.com网页')).toContain('PRIVATE-CURRENT-ANSWER')
@@ -77,7 +77,7 @@ expect(current.messages).toHaveLength(1);expect(current.messages[0]).toMatchObje
     expect(request.tools.every(tool=>tool.name.startsWith('browser.')||tool.name==='app.capabilities')).toBe(true)
     expect(calls.privacy.mock.calls[0][1].trust.outboundProtection).toBe(true)
     const current=useLibraryStore.getState().data.companion
-    expect(current.messages).toHaveLength(1);expect(JSON.stringify(current.messages)).not.toMatch(/PRIVATE-PAGE|PRIVATE-CURRENT|example.com/);expect(current.operations?.[0].pattern).toBe('browser.tabs|browser.read_page@https://example.com')
+    expect(current.messages).toHaveLength(1);expect(JSON.stringify(current.messages)).not.toMatch(/PRIVATE-PAGE|PRIVATE-CURRENT|example.com/);expect(current.operations ?? []).toHaveLength(0)
     expect(JSON.stringify([current.operations,current.agentAudit])).not.toMatch(/PRIVATE-PAGE|PRIVATE-CURRENT|"tabId":/u)
   })
   it('checks the screenshot mail request from the unique binding without guessing sites or ids',async()=>{

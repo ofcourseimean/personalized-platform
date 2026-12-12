@@ -10,6 +10,7 @@ import { createCompanionToolRegistry } from '../agent/tools'
 import { AgentTaskRuntime } from './AgentTaskRuntime'
 import { openAgentTaskWorkspace } from './taskWorkspaceEvent'
 import { projectLibrary, mergeLibrary } from '../../device-sync/libraryProjection'
+import { keepTaskResult } from './taskResultMemory'
 
 const mocks = vi.hoisted(() => ({ emit: vi.fn(), save: vi.fn(), browser: vi.fn(), generate: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ emitTo: mocks.emit }))
@@ -209,4 +210,42 @@ it('requires workspace review before using private web evidence and keeps the re
   const projection = projectLibrary(data)
   expect(JSON.stringify(projection)).not.toContain(text)
   expect(mergeLibrary(data, projection).planner.todos).toEqual(data.planner.todos)
+})
+
+it.each(['skipped', 'ahead'] as const)('does not announce completion from a %s checkpoint', async kind => {
+  const task = createAgentTaskFromDraft({ title: '检查点', goal: '核对执行记录', steps: [
+    { title: '第一个步骤', action: 'wait', durationMs: 250 },
+    { title: '第二个步骤', action: 'wait', durationMs: 250 },
+  ] })
+  if (kind === 'skipped') task.steps[0].status = task.steps[1].status = 'skipped'
+  else task.currentStep = 1
+  installTasks([task])
+  render(<AgentTaskRuntime />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(readTasks()[0].status).toBe(kind === 'skipped' ? 'failed' : 'paused')
+  expect(mocks.emit.mock.calls.some(([, event]) => event === 'companion:transient-message')).toBe(false)
+})
+
+it.each(['revoke', 'expire'] as const)('removes an open task preview when its result is no longer authorized (%s)', async change => {
+  const task = createAgentTaskFromDraft({ title: '网页交接', goal: '核对本机结果', steps: [
+    { title: '查询网页', action: 'browser.query', text: '查询页面数据' },
+    { title: '确认目标', action: 'result.deliver', source: '{{steps.0.browserResult}}', deliveryKind: 'todo' },
+  ] })
+  task.steps[0].status = 'completed'
+  task.currentStep = 1
+  task.status = 'paused'
+  task.steps[1].confirmationRequired = true
+  installTasks([task])
+  const text = '授权到期后不应保留这段预览'
+  keepTaskResult(task.id, task.steps[0].id, { text, assertAuthority() {
+    if (!useLibraryStore.getState().data.companion.permissions.fullAccess) throw new Error('已撤销')
+  } })
+  render(<AgentTaskRuntime />)
+  act(() => openAgentTaskWorkspace(task.id))
+  expect(screen.getByText(text)).toBeTruthy()
+  if (change === 'revoke') act(() => useLibraryStore.getState().setCompanionPermissions({ fullAccess: false }))
+  else await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000) })
+  expect(screen.queryByText(text)).toBeNull()
+  expect(screen.queryByRole('button', { name: '保存到本机待办' })).toBeNull()
+  expect(screen.getByRole('button', { name: '重新查询' })).toBeTruthy()
 })

@@ -8,10 +8,11 @@ import { validateArguments } from './toolRegistry'
 import type { AgentContextSnapshot, AgentModelProvider, AgentToolDefinition } from './types'
 
 // More room only after real progress. A failing loop cannot earn extra proposals.
-export function taskReplanLimit(task: AgentTask, index:number) {
-  const reads = task.steps.slice(0,index).filter(step=>step.action==='tool.call' &&
-    step.status==='completed' && !step.blocked && !step.dispatchPending && step.result!==undefined)
-  return Math.min(5,2+Math.floor(reads.length/3))
+export function taskReplanLimit(task: AgentTask, index: number, tools: AgentToolDefinition[]) {
+  const readable = new Set(tools.filter(taskReadCanPlan).map(tool => tool.name))
+  const reads = task.steps.slice(0, index).filter(step => step.action === 'tool.call' && readable.has(step.toolName ?? '')
+    && step.status === 'completed' && !step.blocked && !step.dispatchPending && step.result !== undefined)
+  return Math.min(5, 2 + Math.floor(reads.length / 3))
 }
 const maxEditedSteps = 6
 const proposalTool: AgentToolDefinition = {
@@ -97,7 +98,7 @@ export async function proposeReadSuffix(input: ReplanInput): Promise<AgentTaskSt
       { role: 'user', content: JSON.stringify({
         goal: task.goal,
         failed: { index, tool: original.toolName, reason: input.failure },
-        remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32, replans: Math.max(0, taskReplanLimit(task,index) - (task.replanCount ?? 0)) },
+        remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32, replans: Math.max(0, taskReplanLimit(task, index, tools) - (task.replanCount ?? 0)) },
         completed: task.steps.slice(0, index).flatMap((step, i) => step.status === 'completed' && !step.blocked && !step.dispatchPending
           ? [{ index: i, tool: step.toolName ?? step.action, fields: availableResultPaths(step.result),
             ...(task.artifacts.filter(artifact => artifact.stepId === step.id).length === 1 ? { artifact: 'artifact.path' } : {}) }] : []),

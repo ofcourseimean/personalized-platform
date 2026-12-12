@@ -16,7 +16,7 @@ import { localRitualTools } from './agent/ritualTools'
 import { prepareOperationTurn, finishOperationTurn, offerOperationTraining } from '../operation-memory/turn'
 import type { OperationSelection } from '../../domain/operations/types'
 import { prepareBrowserTurn, rememberBrowserTurn, forgetBrowserTurn } from '../browser-connection/taskSession'
-import { routeBrowserTurn } from '../browser-connection/semanticSiteRouting'
+import { decideTurn, rememberTurn } from './agent/turnRouting'
 import { parseBrowserDelivery, prepareBrowserDelivery } from '../browser-connection/deliveryPlan'
 import { createLiveCompanionApplicationServices } from './liveApplicationServices'
 import { armBrowserHandoff,cancelBrowserHandoff,takeBrowserHandoffPlan } from '../browser-connection/managed/handoff'
@@ -55,8 +55,8 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const privateSession = privateConversation()
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
   if (operation) clearLiveStatusTarget(taskChannel)
-  const scheduled = !operation && !options.resumeBrowserTask && isScheduledRequest(userText)
-  const folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
+  let scheduled = !operation && !options.resumeBrowserTask && isScheduledRequest(userText)
+  let folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
   const resolvedText = operation || scheduled ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
   const prepared=operation||scheduled||resuming?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
   const clean=prepared?.message??userText
@@ -65,19 +65,25 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const taskText = operation?.goal ?? requestedDelivery?.query ?? clean
   const access = buildAgentAccess(data, temporaryCompanionWorkIds)
   const allTools = createCompanionToolRegistry(options.onVisualState)
-  const registry = scheduled ? scheduledRegistry(allTools) : allTools
+  let registry = scheduled ? scheduledRegistry(allTools) : allTools
   const localAction = resolveDirectAction(taskText, registry.definitions(), data.companion.name)
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
   const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
-  const pendingRoute = !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
-    ? routeBrowserTurn(taskText, data, fullContext.localTime, {
-        signal: options.signal,
-        requestPrivacyReview: options.requestPrivacyReview,
+  const routeRequest = !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
+    ? decideTurn(taskText, data, fullContext.localTime, registry.definitions(), {
+        signal: options.signal, channel: taskChannel, requestPrivacyReview: options.requestPrivacyReview,
         onStart: () => options.onStatus?.({ phase: 'thinking' }),
       })
     : undefined
-  const chosenSite = resuming ?? prepared?.chosenTask ?? (pendingRoute ? await pendingRoute : undefined)
-  const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled ? '' : taskText, chosenSite)
+  const routing = routeRequest ? await routeRequest.finally(()=>options.onStatus?.(undefined)) : undefined
+  const chosenSite = resuming ?? prepared?.chosenTask ?? routing?.site
+  const intent = chosenSite ? undefined : routing?.intent
+  if (intent?.mode==='folder') folderFlow=prepareFolderFlow('打开「'+intent.subject+'」文件夹',data.companion.computer,taskChannel)
+  if (intent?.mode==='schedule') {
+    scheduled=true
+    registry=scheduledRegistry(allTools)
+  }
+  const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled || (intent && intent.mode!=='browser') ? '' : taskText, chosenSite)
   const browserDelivery = requestedDelivery ? prepareBrowserDelivery(requestedDelivery, services.browserTaskGoal) : undefined
   const formGoal = prepared?.chosenTask || prepared?.resolvedFromClarification ? taskText : userText
   const formIntent = classifyFormIntent(stripCompanionAddress(formGoal, data.companion.name))
@@ -140,9 +146,10 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   try {
     const result = await runAgent({
       message: clean,
+      intent,
       history,
       context,
-      provider: createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
+      provider: routing?.provider ?? createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
         trust: { ...data.settings.trust, outboundProtection: !privateSession || data.settings.trust.outboundProtection || Boolean(data.companion.browser?.enabled) },
         destination: data.companion.provider.providerId === 'deepseek' ? 'DeepSeek' : data.companion.provider.providerId,
         purpose: 'AI 伙伴对话',
@@ -198,6 +205,10 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       if (shared) { try { new PrivacySession([]).sanitize(result.text) } catch { shared = false } }
       if (shared) useLibraryStore.getState().addCompanionMessage({ ...pendingUser, syncScope: 'shared' })
       useLibraryStore.getState().addCompanionMessage({ id: `message-${crypto.randomUUID()}`, role: 'companion', content: result.text, createdAt: new Date(Math.max(Date.now(), Date.parse(pendingUser.createdAt) + 1)).toISOString(), contextSummary, syncScope: shared ? 'shared' : privateSession ? 'local' : 'ordinary-local', localOnly: result.audit.some((entry) => localRitualTools.has(entry.toolName)) })
+    }
+    const last = useLibraryStore.getState().data.companion.messages.at(-1)
+    if (!transientReply && last?.role==='companion' && !options.signal?.aborted && data.settings.trust.shareRecentConversation) {
+      rememberTurn(taskChannel,last.id,result.audit,registry.definitions(),intent)
     }
     const handoff=services.browserHandoff?.()
     const browserVerified=result.audit.some(item=>['browser.verify','browser.verify_collection'].includes(item.toolName)&&item.resultStatus==='success')

@@ -48,7 +48,7 @@ it('stops with the targeted authorization text rather than substituting public s
   expect(calls.generate).not.toHaveBeenCalled()
 })
 
-it('can verify the requested creator directly from a supplied official space link', async () => {
+it.each(['https://space.bilibili.com/42','https://space.bilibili.com/42/dynamic?spm_id_from=333.337'])('verifies a requested creator directly from an official space link: %s', async link => {
   useLibraryStore.getState().setCompanionBrowser({ sites: [bilibiliCreatorSites[1]] })
   calls.native.mockImplementation(async (command, args) => {
     if (command === 'managed_browser_configure') return { epoch: 7 }
@@ -56,7 +56,7 @@ it('can verify the requested creator directly from a supplied official space lin
     expect(args).toEqual({ uid: '42', expectedEpoch: 7 })
     return { verified: true, data: { status: 'found', name: '页面昵称', profileUrl: 'https://space.bilibili.com/42/dynamic', text: '从这个空间读到的动态', published: '昨天 15:00' } }
   })
-  expect(await sendCompanionTurn('查一下这个空间最新一条动态 https://space.bilibili.com/42')).toContain('页面昵称')
+  expect(await sendCompanionTurn(`查一下这个空间最新一条动态 ${link}`)).toContain('页面昵称')
   expect(calls.generate).not.toHaveBeenCalled()
 })
 

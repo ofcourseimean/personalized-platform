@@ -41,11 +41,24 @@ describe('automatic tool contract learning', () => {
     expect(deriveOperation('x',trace(['web.search','web.read_page'],[{verified:true},value]),definitions)).toBeUndefined()
   })
   it('binds browser methods to an exact site and never keeps tab ids/page content', () => {
-    const value=deriveOperation('检查邮箱',trace(['browser.tabs','browser.read_page'],[{data:[{tabId:93827}]},{verified:true,data:{text:'PRIVATE-MAIL',loading:false,truncated:false}}]),definitions)!
-    expect(value.pattern).toBe('browser.tabs|browser.read_page@https://example.com')
+    const values=[{data:[{tabId:93827}]},{verified:true,data:{text:'PRIVATE-MAIL',loading:false,truncated:false}}]
+    expect(deriveOperation('检查邮箱', trace(['browser.tabs', 'browser.read_page'], values), definitions)).toBeUndefined()
+    const value=deriveOperation('检查邮箱',trace(['browser.tabs','browser.read_page','browser.verify'],[...values,{ goalVerified: true, verified: true }]),definitions)!
+    expect(value.pattern).toBe('browser.tabs|browser.read_page|browser.verify@https://example.com')
     expect(value.draft.scope).toBe('browser'); expect(value.draft.keywords).toContain('检查邮箱')
     expect(JSON.stringify(value)).not.toMatch(/PRIVATE|93827/u)
     expect(deriveOperation('x',trace(['browser.read_page','todo.list']),definitions)).toBeUndefined()
+  })
+  it('does not reuse a learned browser method for a different target or without a verified terminal action', () => {
+    const data = useLibraryStore.getState().data
+    const same = 'https://first.example.com', other = 'https://second.example.com'
+    data.companion.browser = { enabled: true, backend: 'managed', sites: [same, other] }
+    let current = learned({ scope: 'browser', source: 'automatic', pattern: `browser.observe|browser.verify@${same}` })
+    const advise = (origin: string) => automaticMethodHint(`查询网页 ${origin}`, [{ id: current.id }], { getOperation: () => current })
+    expect(advise(same)).toBeDefined()
+    expect(advise(other)).toBeUndefined()
+    current = { ...current, pattern: `browser.tabs|browser.read_page@${same}` }
+    expect(advise(same)).toBeUndefined()
   })
   it('may learn a verified positive live read without claiming complete coverage; empty unknown is not learned', () => {
     const positive={verified:true,data:{loggedIn:true,complete:false,rooms:[{liveStatus:1}]}}
@@ -82,6 +95,8 @@ it('does not train on partial remote receipts, pending actions or unverified pag
   expect(deriveOperation('查询', trace(['device.run'], [{ phase: 'waiting' }]), definitions)).toBeUndefined()
   expect(deriveOperation('查看待办', trace(['todo.list'], [{ phase: 'failed' }]), definitions)).toBeUndefined()
   expect(deriveOperation('检查邮箱', trace(['browser.tabs', 'browser.act']), definitions)).toBeUndefined()
+  expect(deriveOperation('检查邮箱', trace(['browser.verify_collection'], [{ goalVerified: true, partial: true }]), definitions)).toBeUndefined()
+  expect(deriveOperation('检查邮箱', { ...trace(['browser.verify'], [{ goalVerified: true }]), browserActionUncertain: true }, definitions)).toBeUndefined()
 })
 
 it('backs off automatic advice after two failed runs of that revision without counting unrelated calls',()=>{

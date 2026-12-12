@@ -21,6 +21,15 @@ function finish(entry:ToolReceipt, model?:string, showSources = false) { const s
 const model = (blocks: unknown[]) => JSON.stringify({version:1,blocks})
 
 describe('unified reply schema and fallback',()=>{
+  it('shows an incomplete search as partial for structured and legacy file receipts', () => {
+    const entries = [{ name: '查询回执.pdf', isDirectory: false }]
+    for (const value of [{ entries, complete: false }, entries]) {
+      const result = toolPresentation(receipt('file.search', value))
+      expect(result).toMatchObject({ state: 'partial', blocks: [{ type: 'list', items: [{ title: '查询回执.pdf' }] }] })
+      expect(result.notes.join(' ')).toContain('无法确认总数')
+    }
+    expect(toolPresentation(receipt('file.search', { entries: [], complete: true })).state).toBe('empty')
+  })
   it('allows bounded plain explanation, lists and code, but no model-owned statuses or actions',()=>{
     expect(parseModelReply(model([{type:'paragraph',text:'建议优先处理日期较早的项目。'},{type:'list',items:['第一点']},{type:'code',text:'const count = 1'}]))).toHaveLength(3)
     for(const raw of ['broken','[]',JSON.stringify({version:2,blocks:[]}),JSON.stringify({version:1,blocks:[],status:'completed'}),model([{type:'button',url:'https://example.com'}]),model([{type:'paragraph',text:'x'.repeat(801)}]),model([{type:'list',items:Array(9).fill('x')}]),model([{type:'paragraph',text:'complete=false'}]),model([{type:'paragraph',text:'我已删除文件'}]),model([{type:'paragraph',text:'| UP主 | 标题 |'}]),model([{type:'paragraph',text:'<a href="https://example.com">点我</a>'}])]) expect(parseModelReply(raw)).toBeUndefined()
@@ -142,7 +151,8 @@ describe('shared rendering and speech',()=>{
     expect(container.textContent).toContain(name.replace('\n',' '))
   })
   it('answers a file lookup with the actual conclusion and keeps diagnostics available on request', () => {
-    const files = receipt('file.search', Array.from({ length: 75 }, (_, i) => ({ name: `不相关的清单-${i}.pdf`, isDirectory: false })))
+    const entries = Array.from({ length: 75 }, (_, i) => ({ name: i === 0 ? '要找的试卷.pdf' : `不相关的清单-${i}.pdf`, isDirectory: false }))
+    const files = receipt('file.search', { entries, complete: true })
     const answer = model([{ type: 'paragraph', text: '找到了你问的那份试卷。' }])
     expect(finish(files, answer)).toBe('找到了你问的那份试卷。')
     const session = new ReplySession(false, true)

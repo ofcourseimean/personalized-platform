@@ -13,7 +13,8 @@ public class ModelBridge {
     private final WebView web;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean busy = new java.util.concurrent.atomic.AtomicBoolean(false);
-    private final java.util.concurrent.atomic.AtomicBoolean planBusy = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private record Plan(String id, ChatBackend.Request request) { }
+    private final java.util.concurrent.atomic.AtomicReference<Plan> planning = new java.util.concurrent.atomic.AtomicReference<>();
     private volatile boolean disposed;
     ModelBridge(Context context, WebView web) { this.context = context; this.web = web; }
     @JavascriptInterface public void chat(String id, String prompt) { request(id, prompt, false); }
@@ -21,14 +22,19 @@ public class ModelBridge {
     @JavascriptInterface public void chatWithContext(String id, String material) { request(id, material, false, true); }
     @JavascriptInterface public void linkPlan(String id, String requestJson) {
         if (disposed || id == null || !id.matches("[a-f0-9-]{36}")) return;
-        if (!planBusy.compareAndSet(false, true)) { deliverPlan(id, "{\"mode\":\"none\"}", false); return; }
+        Plan pending = new Plan(id, new ChatBackend.Request());
+        if (!planning.compareAndSet(null, pending)) { deliverPlan(id, "{\"mode\":\"none\"}", false); return; }
         try {
             worker.execute(() -> {
-                try { deliverPlan(id, ChatBackend.planDeviceLink(context, requestJson), true); }
+                try { deliverPlan(id, ChatBackend.planDeviceLink(context, requestJson, pending.request()), true); }
                 catch (Exception error) { deliverPlan(id, "{\"mode\":\"none\"}", false); }
-                finally { planBusy.set(false); }
+                finally { planning.compareAndSet(pending, null); }
             });
-        } catch (java.util.concurrent.RejectedExecutionException ignored) { planBusy.set(false); deliverPlan(id, "{\"mode\":\"none\"}", false); }
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { planning.compareAndSet(pending, null); deliverPlan(id, "{\"mode\":\"none\"}", false); }
+    }
+    @JavascriptInterface public void cancelLinkPlan(String id) {
+        Plan pending = planning.get();
+        if (pending != null && pending.id().equals(id)) pending.request().cancel();
     }
     private void deliverPlan(String id, String content, boolean success) {
         JSONObject result = new JSONObject();
@@ -53,5 +59,10 @@ public class ModelBridge {
             finally { busy.set(false); }
         }); } catch (java.util.concurrent.RejectedExecutionException ignored) { busy.set(false); deliver(id, "对话已经关闭，本次没有发送。", false); }
     }
-    void dispose() { disposed = true; worker.shutdownNow(); }
+    void dispose() {
+        disposed = true;
+        Plan pending = planning.get();
+        if (pending != null) pending.request().cancel();
+        worker.shutdownNow();
+    }
 }

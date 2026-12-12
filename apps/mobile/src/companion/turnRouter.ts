@@ -1,0 +1,185 @@
+import type { DeviceLinkClient, DeviceLinkRow } from '@yiyu/sync'
+import { requestLinkPlan } from '../model'
+import type { MobileNative } from '../native'
+import { mentionsOtherDevice, phoneTaskGoal } from './phoneTaskIntent'
+import { isExecutableTurn, mentionsOrdinal, requestedOrdinal, type RoutedAction } from './turnIntent'
+
+type DeviceGoal = { action: RoutedAction; goal: string }
+type Pending =
+  | { kind: 'phone'; id?: string; goal: string }
+  | { kind: 'device'; link: DeviceLinkClient; target: DeviceGoal }
+  | { kind: 'file' | 'receipt'; link: DeviceLinkClient; id: string }
+type FollowUp = Pending & { expires: number }
+export type HandledTurn = { reply: string; spoken?: string }
+const followUps = new Map<boolean, FollowUp>()
+const followUpMs = 15 * 60_000
+const normalized = (text: string) => text.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}]/gu, '')
+const statusQuestion = /^(?:小鱼[，,、\s]*)?(?:刚才(?:那项|那个|那件事)?(?:的)?|上次(?:那项|那个)?(?:的)?)?(?:结果呢|进度呢|查到了吗|找到了吗|完成了吗|好了没|怎么样了|还有多久|现在什么进度)[。？?！!]*$/u
+const ownPhone = /(?:在|用|让|这部|这台)(?:这台|这部|当前|本机|我这部)?(?:手机|本机)(?:上|里|来|[^，。！？]{0,6}(?:去|帮|为))/u
+
+export function resetTurnHistory(local: boolean) { followUps.delete(local) }
+
+function mention(content: string, name: string) {
+  const value = normalized(name)
+  return value.length >= 2 && normalized(content).includes(value)
+}
+
+function phoneResult(pending: Extract<Pending, { kind: 'phone' }>, native?: MobileNative): HandledTurn {
+  try {
+    const state = JSON.parse(pending.id ? native?.phoneTaskReceipt?.(pending.id) ?? '{}' : '{}') as { phase?: string; text?: string }
+    if (typeof state.text === 'string' && state.text.length <= 550) {
+      return { reply: state.text, spoken: state.phase === 'completed' ? '手机代办已核对到结果，请在对话中查看。' : '当前状态已经更新，可以在手机上查看。' }
+    }
+  } catch { /* The native process can be restarted while a task is under way. */ }
+  return { reply: '手机代办暂时没有本轮回执。请查看手机代办页。' }
+}
+
+function presentRemote(outcome: { task: DeviceLinkRow; file?: DeviceLinkRow }, peerName: string): HandledTurn {
+  const { task, file } = outcome
+  const reply = [task.answer || (task.phase === 'completed' ? `「${peerName}」已完成任务。`
+    : task.phase === 'submitted' ? `「${peerName}」已交给系统处理。` : '暂时没有确认任务完成，请在设备联动查看。')]
+  if (task.choices?.length && !task.continuedBy && task.phase === 'waiting') {
+    reply.push('有多个匹配文件：\n' + task.choices.map((item, index) => `${index + 1}. ${item.label}`).join('\n') + '\n回复序号或完整文件名即可续选。')
+  }
+  if (file?.payload.type === 'file' && file.transfer === 'verified' && file.savedPath) {
+    reply.push(`「${file.payload.name}」已保存，可在设备联动中打开。`)
+  }
+  const spoken = task.choices?.length && task.phase === 'waiting' ? '找到多个文件，请查看列表后告诉我序号。'
+    : task.phase === 'completed' ? '跨端任务已确认，请在对话中查看结果。'
+      : task.phase === 'submitted' ? '请求已交给目标设备处理。' : '当前回执已更新，请在对话中查看。'
+  return { reply: reply.join('\n'), spoken }
+}
+
+export async function routeTurn(options: {
+  prompt: string
+  history: string[]
+  local: boolean
+  signal: AbortSignal
+  native?: MobileNative
+  link?: DeviceLinkClient
+  notifications: readonly DeviceLinkRow[]
+  beforePhone?: () => void
+}): Promise<HandledTurn | undefined> {
+  const { prompt, history, local, signal, native, link, notifications, beforePhone } = options
+  const peers = link?.getSnapshot().peers.filter(peer => peer.identity) ?? []
+  const previous = followUps.get(local)
+  const pending = previous && previous.expires > Date.now() && (previous.kind === 'phone' || previous.link === link) ? previous : undefined
+  const remember = (item: Pending) => followUps.set(local, { ...item, expires: Date.now() + followUpMs })
+  const explicit = phoneTaskGoal(prompt)
+  const canPhone = native?.linkCapabilities?.() === 'assist' && Boolean(native?.openPhoneTask || native?.openPhoneTaskForTurn)
+  const openPhone = (goal: string): HandledTurn | undefined => {
+    if (!native || (!native.openPhoneTask && !native.openPhoneTaskForTurn)) return
+    if (goal.length > 600) return { reply: '这项代办目标超过 600 字，请先缩短说明。' }
+    signal.throwIfAborted()
+    beforePhone?.()
+    if (native.openPhoneTaskForTurn) {
+      const id = crypto.randomUUID()
+      if (!native.openPhoneTaskForTurn(id, goal)) return { reply: '当前无法打开手机代办，请回到一隅后再试。' }
+      remember({ kind: 'phone', id, goal })
+    } else {
+      native.openPhoneTask?.(goal)
+      remember({ kind: 'phone', goal })
+    }
+    return { reply: '请在手机代办页或系统提醒中选定应用并确认。' }
+  }
+  if (explicit !== undefined) return openPhone(explicit)
+  if (!isExecutableTurn(prompt)) return
+
+  const named = peers.filter(peer => mention(prompt, peer.name))
+  const readRemote = async (task: Extract<Pending, { kind: 'file' | 'receipt' }>) => {
+    await task.link.tick()
+    signal.throwIfAborted()
+    const outcome = await task.link.taskProgress(task.id)
+    remember({ kind: outcome.task.phase === 'waiting' && outcome.task.choices?.length ? 'file' : 'receipt', link: task.link, id: task.id })
+    return presentRemote(outcome, peers.find(peer => peer.id === outcome.task.route.to)?.name ?? '目标设备')
+  }
+  if (statusQuestion.test(prompt)) {
+    if (!pending) return { reply: '这段会话暂无可关联的任务回执。已发出的跨设备任务可以在设备联动查看。' }
+    if (pending.kind === 'phone') return phoneResult(pending, native)
+    if (pending.kind === 'file' || pending.kind === 'receipt') return readRemote(pending)
+    return { reply: '这项操作还没派发。请告诉我具体用哪台配对设备。' }
+  }
+  const readChoice = async (task: Extract<Pending, { kind: 'file' | 'receipt' }>, ordinal?: number): Promise<HandledTurn | undefined> => {
+    if (!isExecutableTurn(prompt)) return
+    const current = await task.link.taskProgress(task.id)
+    signal.throwIfAborted()
+    const choices = current.task.phase === 'waiting' && !current.task.continuedBy ? current.task.choices : undefined
+    if (!choices?.length) return { reply: '这一轮已经没有待选文件，请查看任务回执。' }
+    const literal = choices.filter(item => item.label && mention(prompt, item.label))
+    const choice = ordinal ? choices[ordinal - 1] : literal.length === 1 ? literal[0] : undefined
+    if (!choice) return
+    const id = await task.link.chooseTaskFile(task.id, choice.id, signal)
+    remember({ kind: 'receipt', link: task.link, id })
+    const outcome = await task.link.waitForTask(id, { signal, timeoutMs: 60_000 })
+    return presentRemote(outcome, peers.find(peer => peer.id === outcome.task.route.to)?.name ?? '目标设备')
+  }
+  if (pending?.kind === 'file') {
+    const ordinal = requestedOrdinal(prompt)
+    if (ordinal) return await readChoice(pending, ordinal) ?? { reply: '没有这个序号。请从上一条回执的文件列表里选择。' }
+    const choice = await readChoice(pending)
+    if (choice) return choice
+  }
+
+  if (!canPhone && !peers.length && !notifications.length && !pending) return
+  const plan = await requestLinkPlan({
+    prompt, history, localPhone: canPhone, notificationsCount: notifications.length,
+    peers: peers.map(peer => ({ platform: peer.identity!.platform, actions: peer.identity!.actions, mentioned: named.includes(peer) })),
+    pending: pending?.kind,
+  }, signal)
+  signal.throwIfAborted()
+  if (plan.mode === 'none') {
+    if (pending?.kind === 'file') remember({ kind: 'receipt', link: pending.link, id: pending.id })
+    return
+  }
+  if (plan.mode === 'phone_task') {
+    if (!canPhone || named.length || mentionsOtherDevice(prompt)) return
+    const revision = pending?.kind === 'phone' && /改成|同一个|同样的|接着|继续(?:看|查|找|做)|还是(?:刚才|那个)|换(?:成|到|个)/u.test(prompt)
+    return openPhone(revision ? `刚才的目标：${pending.goal}\n这次的要求：${prompt}`.slice(-600) : prompt)
+  }
+  if (plan.mode === 'status') {
+    if (pending?.kind === 'phone') return phoneResult(pending, native)
+    if (pending?.kind === 'file' || pending?.kind === 'receipt') return readRemote(pending)
+    return { reply: '这段会话暂时没有可核对的任务回执。已发出的跨设备任务也可在设备联动查看。' }
+  }
+  if (plan.mode === 'choose_file') {
+    if (pending?.kind !== 'file') return { reply: '当前没有待选择的文件。' }
+    if (mentionsOrdinal(prompt, plan.choice)) {
+      const chosen = await readChoice(pending, plan.choice)
+      if (chosen) return chosen
+    }
+    return { reply: '请回复文件序号或完整文件名，我会从刚才的列表中核对。' }
+  }
+  if (plan.mode === 'notifications') {
+    const app = normalized(plan.app), query = normalized(plan.query)
+    const rows = notifications.filter(row => row.payload.type === 'notification'
+      && (!app || normalized(row.payload.app).includes(app) || normalized(row.payload.pkg).includes(app))
+      && (!query || normalized(`${row.payload.title} ${row.payload.text}`).includes(query)))
+    if (!rows.length) return { reply: '近期没有符合条件的已镜像通知。' }
+    return { reply: [`近期找到 ${rows.length} 条已镜像通知：`, ...rows.slice(0, 12).flatMap(row => row.payload.type === 'notification'
+      ? [`· ${row.payload.app}：${row.payload.title || '系统通知'} ${row.payload.text}`.slice(0, 350)] : [])].join('\n'),
+    spoken: `近期找到 ${rows.length} 条符合条件的同步通知，详情可以在手机上查看。` }
+  }
+  if (ownPhone.test(prompt)) return
+  const target = plan.mode === 'device_run' ? plan : plan.mode === 'resume_device' && pending?.kind === 'device' ? pending.target : undefined
+  if (!target) return
+  if (!link || !peers.length) return { reply: '没有可用的已配对设备。请先在设备联动完成配对。' }
+  const capable = peers.filter(peer => peer.identity?.actions.includes(target.action))
+  const candidates = named.length ? named : capable
+  if (candidates.length !== 1) {
+    if (!candidates.length) return { reply: '目前没有支持这项操作的配对设备。' }
+    remember({ kind: 'device', link, target })
+    return { reply: `请告诉我在哪台设备操作：${candidates.map(peer => peer.name).join('、')}。` }
+  }
+  const peer = candidates[0]
+  if (!peer.identity?.actions.includes(target.action)) return { reply: `「${peer.name}」当前不支持这项操作。` }
+  if (target.action === 'assist' && (document.hidden || !confirm(`将在「${peer.name}」上开始代办：\n\n${target.goal}\n\n是否继续？`))) {
+    return { reply: document.hidden ? '这项远程代办需要你回到一隅确认，尚未发出。' : '已取消，没有向其他设备派发任务。' }
+  }
+  signal.throwIfAborted()
+  const id = await link.send(peer.id, { type: 'task', action: target.action, goal: target.goal,
+    ...(target.action === 'assist' ? { confirmedBySender: true } : {}) }, undefined, signal)
+  remember({ kind: 'receipt', link, id })
+  const outcome = await link.waitForTask(id, { signal, timeoutMs: target.action === 'assist' || target.action === 'browser_query' ? 120_000 : 60_000 })
+  if (outcome.task.phase === 'waiting' && outcome.task.choices?.length) remember({ kind: 'file', link, id })
+  return presentRemote(outcome, peer.name)
+}

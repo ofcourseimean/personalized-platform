@@ -182,10 +182,12 @@ fn execute(
             policy, string(request, "sourcePath")?, &narration_segments(request)?),
         "media_narration_cleanup" => recording::cleanup_narration(policy, &strings(request, "paths")?),
         "file_list" => serde_json::to_value(files::list(policy, string(request, "path")?, boolean(request, "recursive", false), confirmed)?).map_err(|error| error.to_string()),
-        "file_search" if boolean(request, "directoriesOnly", false) => {
-            serde_json::to_value(files::scan(policy, string(request, "path")?, string(request, "query")?, true, false)?).map_err(|error| error.to_string())
+        "file_search" => {
+            let directories_only = boolean(request, "directoriesOnly", false);
+            serde_json::to_value(files::scan(
+                policy, string(request, "path")?, string(request, "query")?, directories_only, confirmed && !directories_only,
+            )?).map_err(|error| error.to_string())
         }
-        "file_search" => serde_json::to_value(files::search(policy, string(request, "path")?, string(request, "query")?, confirmed)?).map_err(|error| error.to_string()),
         "file_count" => {
             if request.params.get("extensions").is_some_and(|value| !value.is_array())
                 || request.params.get("prefix").is_some_and(|value| !value.is_boolean()) {

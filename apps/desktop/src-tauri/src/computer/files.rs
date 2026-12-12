@@ -91,10 +91,6 @@ pub fn list(policy: &ComputerPolicy, path: &str, recursive: bool, confirmed: boo
     Ok(result)
 }
 
-pub fn search(policy: &ComputerPolicy, path: &str, query: &str, confirmed: bool) -> Result<Vec<FileEntry>, String> {
-    Ok(scan(policy, path, query, false, confirmed)?.entries)
-}
-
 #[derive(Serialize)]
 pub struct SearchResult {
     pub entries: Vec<FileEntry>,
@@ -278,6 +274,24 @@ mod tests {
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].name, "家教");
         assert!(!result.entries[0].path.contains("private"));
+    }
+
+    #[test]
+    fn standard_search_returns_partial_coverage_at_the_result_limit() {
+        let root = tempfile::tempdir().unwrap();
+        for index in 0..=MAX_RESULTS {
+            fs::write(root.path().join(format!("match-{index}.txt")), "fixture").unwrap();
+        }
+        let policy = ComputerPolicy {
+            enabled: true, profile: "custom".into(), ffmpeg_path: String::new(), recording_directory: String::new(),
+            grants: vec![ComputerGrant {
+                capability: "file_read".into(), target_kind: "directory".into(), target: root.path().to_string_lossy().into_owned(), mode: "allow".into(),
+            }],
+        };
+        let found = scan(&policy, &root.path().to_string_lossy(), "match", false, false).unwrap();
+        let receipt = serde_json::to_value(found).unwrap();
+        assert_eq!(receipt["entries"].as_array().unwrap().len(), MAX_RESULTS);
+        assert_eq!(receipt["complete"], false);
     }
 
     #[test]

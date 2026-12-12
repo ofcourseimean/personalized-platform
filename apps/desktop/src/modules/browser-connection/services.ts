@@ -14,6 +14,7 @@ import { browserActionMayHaveDispatched } from './progress'
 import { requestedAttachmentDestination, type AttachmentDestination } from './downloadDestination'
 import type { Attachment } from './attachmentFlow'
 import type { LocateRequest } from './locate'
+import { explicitBrowserTargets } from './targets'
 export interface BrowserServices {
   browserFormTarget?(ref: import('./forms/model').FormRef): void
   browserLocate?(request: LocateRequest): ReturnType<BrowserExecution['locate']>
@@ -41,6 +42,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const attachmentDestination = task?.downloadAllowed ? requestedAttachmentDestination(goal, initial.companion.computer) : undefined
   let attachmentReceipt: string | undefined
   const requested = task?.origins ?? []
+  const entries = explicitBrowserTargets(goal).pages
   const stages = task?.stages ?? []
   let stageIndex = 0, stageVerified = false
   const acceptsOrigin = (origin: string) => stages.length ? stages[stageIndex]?.origin === origin : requested.includes(origin)
@@ -215,7 +217,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       let targetUrl:string|undefined
       if(request.kind==='ensure'){
         const profile=initial.companion.browser?.profiles?.find(item=>item.origin===origin)
-        const explicit=[...goal.matchAll(/https?:\/\/[^\s，。；;"'\\<>）)]+/gu)].map(match=>match[0]).find(url=>new URL(url).origin===origin)
+        const explicit=entries.get(origin)
         targetUrl=browserPageUrl(explicit??profile?.entryUrl??origin,origin)
       }
       const readRequest = { kind:request.kind, origin, ...(request.tabId !== undefined ? {tabId:request.tabId} : {}),...(targetUrl?{targetUrl}:{}),...(request.kind==='act'?{interaction:request.interaction}:{}) }
@@ -229,6 +231,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       // native capability or evaluated by webpage code.
       if(readRequest.interaction){const {intent: _intent,...interaction}=readRequest.interaction;readRequest.interaction=interaction}
       const accept = (result: BrowserSnapshot) => {
+        if (typeof result.origin === 'string' && result.origin !== origin) throw browserNativeError('BROWSER_RESULT:')
         if (acting) {
           const receipt = result.data as { actionStatus?: string } | undefined
           if (result.verified === true && receipt?.actionStatus === 'stale') throw browserNativeError('BROWSER_STALE:')

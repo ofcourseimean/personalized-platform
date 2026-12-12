@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { activityTime, creatorProfiles, newestActivity } from '../../../../browser-runtime/creator-activity.mjs'
 import type { ActivityPost } from '../../../../browser-runtime/creator-activity.mjs'
-import { creatorActivityName } from '../../../domain/creatorActivityIntent'
+import { creatorActivityName, creatorActivityTarget } from '../../../domain/creatorActivityIntent'
 
 describe('named creator activity discovery', () => {
   it.each([
     '天才美少女卡莎最新一条动态是啥',
     '看看B站主播天才美少女卡莎最近发布的动态',
     '哔哩哔哩天才美少女卡莎刚刚发了什么动态',
+    '能帮我在 B 站看看「天才美少女卡莎」最近发了啥动态呀？',
+    '查天才美少女卡莎在B站的最新一条动态，可以吗？',
   ])('identifies the creator in %s', message => {
     expect(creatorActivityName(message, true)).toBe('天才美少女卡莎')
+  })
+  it('derives only a numeric UID from an exact official space URL and recognized tracking keys', () => {
+    expect(creatorActivityTarget('查一下这个页面的最新动态 https://space.bilibili.com/42/dynamic?spm_id_from=333.337',false)).toEqual({uid:'42'})
+    for (const url of ['https://space.bilibili.com.evil.com/42','https://space.bilibili.com/42?token=secret','https://user:secret@space.bilibili.com/42','https://space.bilibili.com/42/message']) {
+      expect(creatorActivityTarget(`看 ${url} 最新动态`,true)).toBeUndefined()
+    }
   })
 
   it.each(['看看我关注的主播最近发布的动态','查微博天才美少女卡莎最新动态','不要查天才美少女卡莎最新动态','天才美少女卡莎最新动态，并且发出去','陈老师最近更新了什么'])('does not consume other intents %s', message => {

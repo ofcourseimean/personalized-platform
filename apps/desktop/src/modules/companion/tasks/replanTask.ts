@@ -14,7 +14,7 @@ import { TaskRun, waitForTaskRead } from './taskRun'
 
 export async function tryReplanningTask(run: TaskRun, index: number, tools: AgentToolDefinition[], readEnvironment: () => AgentPermissionEnvironment, error: unknown) {
   const task = run.current()
-  if (task.schedule || (task.replanCount ?? 0) >= taskReplanLimit(task,index) || error instanceof TaskAccessDenied
+  if (task.schedule || (task.replanCount ?? 0) >= taskReplanLimit(task, index, tools) || error instanceof TaskAccessDenied
     || error instanceof TaskStepBlocked || error instanceof TaskActionConfirmationRequired) return false
   const window = replanWindow(task, index, tools)
   if (!window.count) return false
