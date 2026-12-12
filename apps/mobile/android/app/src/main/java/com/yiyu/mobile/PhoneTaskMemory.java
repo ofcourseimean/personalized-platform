@@ -22,17 +22,25 @@ final class PhoneTaskMemory {
         if (evidence.size() > MAX_EVIDENCE) evidence.removeFirst();
     }
 
-    boolean hasQuote(String quote) {
-        return !quote.isEmpty() && evidence.stream().anyMatch(item -> quote.equals(item.quote()));
+    String appForQuote(String quote) {
+        for (var item = evidence.descendingIterator(); item.hasNext();) {
+            Evidence value = item.next();
+            if (quote.equals(value.quote())) return value.app();
+        }
+        return "";
     }
 
     boolean repeated(String app, PhoneTaskSnapshot screen, String operation, String target) {
+        return repeated(app, screen, operation, target, 2);
+    }
+
+    boolean repeated(String app, PhoneTaskSnapshot screen, String operation, String target, int limit) {
         Action action = forScreen(app, screen, operation, target);
         int count = 0;
         for (Action previous : actions) {
             if (previous.screen() == action.screen() && previous.app().equals(action.app())
                 && previous.operation().equals(operation) && previous.target().equals(action.target())
-                && ++count >= 2) return true;
+                && ++count >= limit) return true;
         }
         return false;
     }

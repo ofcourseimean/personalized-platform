@@ -15,6 +15,7 @@ import { requestedAttachmentDestination, type AttachmentDestination } from './do
 import type { Attachment } from './attachmentFlow'
 import type { LocateRequest } from './locate'
 export interface BrowserServices {
+  browserFormTarget?(ref: import('./forms/model').FormRef): void
   browserLocate?(request: LocateRequest): ReturnType<BrowserExecution['locate']>
   browserTaskGoal?: BrowserTaskGoal
   assertBrowserAuthority?(): void
@@ -81,6 +82,15 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       }
     },
     browserHandoff:()=>handoff,
+    browserFormTarget(ref) {
+      guard()
+      const {permissions,browser} = useLibraryStore.getState().data.companion
+      if (!managed || !task?.interactionAllowed || task.clarification || requested.length !== 1 || requested[0] !== ref.origin
+        || !browser?.interactionSites?.includes(ref.origin) || !(permissions.fullAccess || permissions.writeActions)
+        || !execution.owns(ref) || uncertainAction || actionInFlight || collecting || Date.now() >= deadline) {
+        throw new Error('表单目标或授权已变化')
+      }
+    },
     browserLocate(request) {
       guard()
       if (!requested.includes(request.origin)) throw browserNativeError('BROWSER_SITE_PERMISSION:')

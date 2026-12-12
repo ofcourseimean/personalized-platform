@@ -9,8 +9,10 @@ import {
   type DeviceTaskOutcome,
   type LinkAction,
   type LinkCryptoProvider,
+  type LinkEnvelope,
   type LinkPayload,
   type LinkPlatform,
+  type NativeFileReceipt,
   type SyncConfig,
   type Transport,
 } from '@yiyu/sync'
@@ -24,6 +26,8 @@ export type DeviceExecutor = {
   cancelNativeTask?(id: string, from: string): void
   autoReceiveFile?(row: DeviceLinkRow): boolean
   save?(name: string, blob: Blob, row: DeviceLinkRow): Promise<string | undefined>
+  readNativeFileReceipts?(config: Pick<SyncConfig, 'space' | 'device'>): readonly NativeFileReceipt[]
+  retainNativeFileOffer?(envelope: LinkEnvelope): void
   openSaved?(path: string, revealInFolder?: boolean): Promise<void>
   replyNotification?(request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string): Promise<{ ok: boolean; note: string }>
   onIncomingEvent?(row: DeviceLinkRow): void
@@ -71,6 +75,8 @@ export function useDeviceLink(config: SyncConfig | undefined, transport: Transpo
           crypto: executor.crypto,
           autoReceiveFile: executor.autoReceiveFile,
           saveReceivedFile: executor.save,
+          readNativeFileReceipts: executor.readNativeFileReceipts && (() => executor.readNativeFileReceipts!({ space, device })),
+          retainNativeFileOffer: executor.retainNativeFileOffer,
           autoExecuteTask: executor.autoExecute,
           cancelNativeTask: executor.cancelNativeTask,
           replyNotification: executor.replyNotification,

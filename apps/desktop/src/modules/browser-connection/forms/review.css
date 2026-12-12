@@ -1,0 +1,10 @@
+.agent-form { width:min(480px,90vw); max-height:85dvh; padding:24px; border:1px solid var(--line); border-radius:22px; background:var(--surface,#fffaf4); color:var(--ink,#48392f); overflow-wrap:anywhere; box-shadow:0 18px 80px #23170926 }
+.agent-form::backdrop {background:#28232266; backdrop-filter:blur(5px)}
+.agent-form h2 {font-size:21px; margin:8px 0 16px}
+.agent-form :is(p,small,dt) {font-size:13px; color:var(--ink-soft,#75655a); line-height:1.6}
+.agent-form label,.agent-form dl div {display:block; margin:14px 0}
+.agent-form dd {white-space:pre-wrap; margin:4px 0}
+.agent-form :is(input,textarea,select) {display:block; box-sizing:border-box; width:100%; border:1px solid var(--line); border-radius:10px; padding:10px; margin-top:5px; color:inherit; background:var(--surface-soft,#ffffff88)}
+.agent-form footer {display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap}
+.agent-form button {padding:10px 14px; border-radius:12px; border:1px solid var(--line); color:inherit; background:transparent}
+.agent-form button:last-child {background:var(--accent,#946040); color:white}

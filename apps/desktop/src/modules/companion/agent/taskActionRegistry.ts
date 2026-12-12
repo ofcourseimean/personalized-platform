@@ -1,11 +1,15 @@
 import type { AgentTask, AgentTaskStep, CompanionAgentAuditEntry } from '../../../domain/models'
 import type { AgentApplicationServices } from './applicationServices'
 import { AgentPermissionEngine } from './permission'
-import { AgentToolRegistry } from './toolRegistry'
+import { AgentToolRegistry, validateArguments } from './toolRegistry'
 import type { AgentToolDefinition } from './types'
 import { localRitualTools } from './ritualTools'
 import { publicReadTools } from './publicReadTools'
-import { projectVerifiedDeviceReceipt, TaskBusinessFailure, TaskStepBlocked, verifyTaskToolOutcome, type DeviceTaskReceipt } from '../../task-kernel/taskOutcome'
+import { projectVerifiedDeviceReceipt, TaskAccessDenied, TaskArgumentError, TaskBusinessFailure, TaskDuplicateRead, TaskStepBlocked, verifyTaskToolOutcome, type DeviceTaskReceipt } from '../../task-kernel/taskOutcome'
+import { resolveTaskArguments } from '../../task-kernel/taskReferences'
+import { taskReadFingerprint } from './taskArguments'
+
+export { resolveTaskArguments } from '../../task-kernel/taskReferences'
 
 const reservedTools = new Set([
   'task.create', 'companion.set_state', 'screen.record_start', 'screen.record_stop', 'computer.takeover',
@@ -32,50 +36,6 @@ function auditArguments(value: unknown) {
   }))
 }
 
-function valueAtPath(value: unknown, path: string) {
-  return path.split('.').filter(Boolean).reduce<unknown>((current, part) => {
-    if (Array.isArray(current) && /^\d+$/.test(part)) return current[Number(part)]
-    if (current && typeof current === 'object' && Object.hasOwn(current, part)) return (current as Record<string, unknown>)[part]
-    return undefined
-  }, value)
-}
-
-function resolveReference(reference: string, task: AgentTask, stepIndex: number) {
-  const lastMatch = /^last(?:\.(.+))?$/.exec(reference)
-  if (lastMatch) {
-    const previous = task.steps.slice(0, stepIndex).findLast(step => step.status === 'completed' && step.result !== undefined)
-    return lastMatch[1] ? valueAtPath(previous?.result, lastMatch[1]) : previous?.result
-  }
-  const stepMatch = /^steps\.(\d+)(?:\.(.+))?$/.exec(reference)
-  if (!stepMatch) return undefined
-  const referenceIndex = Number(stepMatch[1])
-  if (referenceIndex >= stepIndex) return undefined
-  const step = task.steps[referenceIndex]
-  const result = step?.status === 'completed' ? step.result : undefined
-  return stepMatch[2] ? valueAtPath(result, stepMatch[2]) : result
-}
-
-export function resolveTaskArguments(value: unknown, task: AgentTask, stepIndex: number): unknown {
-  if (typeof value === 'string') {
-    const exact = /^\{\{([^{}]+)\}\}$/.exec(value.trim())
-    if (exact) {
-      const resolved = resolveReference(exact[1].trim(), task, stepIndex)
-      if (resolved === undefined) throw new Error(`任务引用没有结果：${exact[1].trim()}`)
-      return resolved
-    }
-    return value.replace(/\{\{([^{}]+)\}\}/g, (_match, reference: string) => {
-      const resolved = resolveReference(reference.trim(), task, stepIndex)
-      if (resolved === undefined) throw new Error(`任务引用没有结果：${reference.trim()}`)
-      return typeof resolved === 'string' ? resolved : JSON.stringify(resolved)
-    })
-  }
-  if (Array.isArray(value)) return value.map((item) => resolveTaskArguments(item, task, stepIndex))
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, resolveTaskArguments(item, task, stepIndex)]))
-  }
-  return value
-}
-
 function compactResult(value: unknown, depth = 0): unknown {
   if (depth > 4) return '[truncated]'
   if (typeof value === 'string') return value.length > 4000 ? `${value.slice(0, 4000)}…` : value
@@ -90,9 +50,30 @@ export function taskReadIsRetryable(definition?: AgentToolDefinition) {
   return definition?.capability === 'read' && definition.risk === 'read_only'
 }
 
+export function taskReadCanPlan(definition: AgentToolDefinition) {
+  return !definition.computer && !definition.name.startsWith('device.') && isTaskToolEligible(definition) && taskReadIsRetryable(definition)
+}
+
+export function resolveAuthorizedTaskArguments(value: unknown, task: AgentTask, stepIndex: number, definitionFor: (name: string) => AgentToolDefinition | undefined, permissions: AgentPermissionEngine) {
+  const inspected = new Set<string>()
+  const checkSource: NonNullable<Parameters<typeof resolveTaskArguments>[3]> = (source, index) => {
+    if (inspected.has(source.id)) return
+    inspected.add(source.id)
+    const toolName = source.condition?.toolName ?? source.toolName
+    if (!toolName) return
+    const producer = definitionFor(toolName)
+    if (!producer || !isTaskToolEligible(producer)) throw new TaskAccessDenied('前序结果的工具已不可用。')
+    const args = resolveTaskArguments(source.condition?.arguments ?? source.arguments, task, index, checkSource)
+    const decision = permissions.check(producer, args)
+    if (!decision.allowed && (producer.risk === 'read_only' || !decision.requiresConfirmation)) throw new TaskAccessDenied('前序结果的授权已改变。')
+  }
+  return resolveTaskArguments(value, task, stepIndex, checkSource)
+}
+
 interface TaskDispatchOptions {
   signal?: AbortSignal
   beforeDispatch?: () => Promise<void>
+  requirePlannableRead?: boolean
 }
 
 export class TaskActionRegistry {
@@ -124,12 +105,16 @@ export class TaskActionRegistry {
     const toolName = step.toolName?.trim()
     const tool = toolName ? this.tools.lookup(toolName) : undefined
     if (!tool || !isTaskToolEligible(tool.definition)) throw new Error(`任务动作不可用：${toolName || '未指定 Tool'}`)
-    const args = resolveTaskArguments(step.arguments ?? {}, task, stepIndex)
+    if ((options.requirePlannableRead || step.replanned) && !taskReadCanPlan(tool.definition)) throw new TaskAccessDenied('该工具不能用于条件等待或只读重规划。')
+    const lookup = (name: string) => this.tools.lookup(name)?.definition
+    const resolveArguments = (selected = step, index = stepIndex) =>
+      resolveAuthorizedTaskArguments(selected.arguments ?? {}, task, index, lookup, this.permissions)
+    const args = resolveArguments()
     const resolvedToolName = tool.definition.name
     let decision = this.permissions.check(tool.definition, args)
     const started = performance.now()
     const audit = (resultStatus: 'success' | 'error', errorCode?: CompanionAgentAuditEntry['errorCode'], errorDetail?: string) => {
-    const permissionGranted = decision.allowed || Boolean(decision.requiresConfirmation && step.confirmed)
+      const permissionGranted = decision.allowed || Boolean(decision.requiresConfirmation && step.confirmed)
       this.onAudit({
         id: `agent-audit-${crypto.randomUUID()}`,
         timestamp: new Date().toISOString(),
@@ -154,14 +139,33 @@ export class TaskActionRegistry {
         }
       } else {
         audit('error', 'PermissionDenied', decision.reason)
-        throw new TaskBusinessFailure(decision.reason)
+        throw new TaskAccessDenied(decision.reason)
       }
     }
     options.signal?.throwIfAborted()
+    if (!validateArguments(tool.definition, args)) {
+      const reason = `任务 Tool 参数不符合要求：${toolName}`
+      audit('error', 'InvalidArguments', reason)
+      throw new TaskArgumentError(reason)
+    }
     assertPermission()
+    if (step.replanned) {
+      const fingerprint = taskReadFingerprint(resolvedToolName, args)
+      const alreadyRead = task.steps.slice(0, stepIndex).some((previous, index) => {
+        if (previous.status !== 'completed' || previous.toolName !== resolvedToolName) return false
+        try { return taskReadFingerprint(resolvedToolName, resolveArguments(previous, index)) === fingerprint }
+        catch { return false }
+      })
+      if (alreadyRead || task.replanSeen?.includes(fingerprint)) {
+        const reason = '替代步骤的实际参数重复了本任务已尝试的查询。'
+        audit('error', 'InvalidArguments', reason)
+        throw new TaskDuplicateRead(reason)
+      }
+    }
     if (!taskReadIsRetryable(tool.definition) && options.beforeDispatch) {
       await options.beforeDispatch()
       options.signal?.throwIfAborted()
+      resolveArguments()
       decision = this.permissions.check(tool.definition, args)
       assertPermission()
     }
@@ -170,6 +174,12 @@ export class TaskActionRegistry {
       name: resolvedToolName,
       arguments: args,
     }, this.services, { confirmed: Boolean(step.confirmed), ...(options.signal ? { signal: options.signal } : {}) })
+    if (tool.definition.risk === 'read_only') {
+      options.signal?.throwIfAborted()
+      resolveArguments()
+      decision = this.permissions.check(tool.definition, args)
+      assertPermission()
+    }
     if (!result.success) {
       audit('error', result.error?.code, result.error?.message)
       if (result.error?.code === 'InvalidArguments') throw new TaskBusinessFailure(result.error.message)

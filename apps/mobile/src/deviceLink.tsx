@@ -9,6 +9,7 @@ import {
   type DeviceTaskOutcome,
   type LinkCryptoProvider,
   type LinkEnvelope,
+  type NativeFileReceipt,
   type Transport,
   type SyncConfig,
 } from '@yiyu/sync'
@@ -194,13 +195,27 @@ function makeExecutor(bridge?: MobileNative): DeviceExecutor {
           }
         }
       : undefined,
-    save: bridge?.linkStage && (bridge?.linkAutoSave || bridge?.linkSave)
-      ? async (name, blob) => {
+    readNativeFileReceipts: bridge?.linkReceivedFiles && bridge.linkCommitReceivedFile
+      ? ({ space, device }) => {
+          try { return JSON.parse(bridge.linkReceivedFiles!(space, device)) as NativeFileReceipt[] }
+          catch { return [] }
+        }
+      : undefined,
+    retainNativeFileOffer: bridge?.linkRetainFileOffer
+      ? envelope => { bridge.linkRetainFileOffer!(JSON.stringify(envelope)) }
+      : undefined,
+    save: bridge?.linkStage && (bridge?.linkAutoSave || bridge?.linkSave || bridge?.linkCommitReceivedFile)
+      ? async (name, blob, row) => {
           const id = crypto.randomUUID()
           try {
             for (let offset = 0; offset < Math.max(1, blob.size); offset += FILE_CHUNK) {
               const bytes = new Uint8Array(await blob.slice(offset, offset + FILE_CHUNK).arrayBuffer())
               if (!bridge.linkStage?.(id, name, bytesToBase64(bytes))) throw Error('本机文件准备失败。')
+            }
+            if (bridge.linkCommitReceivedFile && bridge.linkReceivedFiles && row.payload.type === 'file') {
+              const savedPath = bridge.linkCommitReceivedFile(id, JSON.stringify(row.route), JSON.stringify(row.payload))
+              if (!savedPath) throw Error('自动保存到 Download/一隅 失败。')
+              return savedPath
             }
             if (bridge.linkAutoSave) {
               const parsed = JSON.parse(bridge.linkAutoSave(id, name, blob.type || 'application/octet-stream')) as {

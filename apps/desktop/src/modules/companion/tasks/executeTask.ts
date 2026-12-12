@@ -1,24 +1,23 @@
 import { emitTo } from '@tauri-apps/api/event'
 import { getAllWindows, getCurrentWindow } from '@tauri-apps/api/window'
-import type { AgentTaskArtifact, AgentTaskStep } from '../../../domain/models'
+import type { AgentTaskStep } from '../../../domain/models'
 import { createComputerService } from '../../../infrastructure/computerService'
-import { createCompanionProvider } from '../../../infrastructure/companionProvider'
 import { useLibraryStore } from '../../../state/useLibraryStore'
-import { createPrivacyProtectedProvider } from '../../privacy'
-import { assertExternalAiAllowed } from '../../trust/trustPolicy'
 import { viewForAgentDestination } from '../agent/featureContract'
 import { AgentPermissionEngine } from '../agent/permission'
-import { buildAgentAccess, buildAgentContext } from '../agent/context'
+import { buildAgentAccess } from '../agent/context'
 import { TaskActionConfirmationRequired, TaskActionRegistry, taskReadIsRetryable } from '../agent/taskActionRegistry'
 import { uncertainTaskStep } from '../../../domain/agentTaskState'
 import { TaskBusinessFailure, TaskStepBlocked } from '../../task-kernel/taskOutcome'
-import { TaskRun, taskAbortError, waitForTaskRead } from './taskRun'
-import { proposeReadStep, replanCandidates, taskReplanLimit } from '../agent/taskReplan'
+import { TaskRun, taskAbortError } from './taskRun'
 import { createCompanionToolRegistry } from '../agent/tools'
 import { createLiveCompanionApplicationServices } from '../liveApplicationServices'
 import { prepareSpeech, playAudio, resultRecord, waitFor, type RecordingContext } from './taskMedia'
 import { nextOccurrence } from './taskSchedule'
 import { runBrowserStep } from './browserStep'
+import { runConditionWait } from './conditionWait'
+import { tryReplanningTask } from './replanTask'
+import { taskArtifactFromResult } from '../../task-kernel/taskArtifacts'
 
 const isTauri = () => '__TAURI_INTERNALS__' in window
 
@@ -39,56 +38,12 @@ function currentPermissionEnvironment() {
   }
 }
 
-async function tryReplacingReadStep(run: TaskRun, index: number, tools: ReturnType<TaskActionRegistry['definitions']>) {
-  const task = run.current()
-  const currentStep = task.steps[index]
-  const definition = tools.find(tool => tool.name === currentStep.toolName)
-  if (!definition || !taskReadIsRetryable(definition) || !replanCandidates(tools, definition).length
-    || task.schedule || (task.replanCount ?? 0) >= taskReplanLimit) return false
-  const data = useLibraryStore.getState().data
-  const config = data.companion.provider
-  const trust = data.settings.trust
-  if (config.providerId === 'mock' || !trust.externalAiProcessing) return false
-  await run.commit({ replanCount: (task.replanCount ?? 0) + 1, error: '正在调整当前查询步骤…' })
-  const checkAllowed = () => {
-    run.current()
-    const live = useLibraryStore.getState().data
-    assertExternalAiAllowed(config.providerId, live.settings.trust, 'companion')
-    if (live.companion.provider !== config || live.settings.trust !== trust) throw new Error('模型或隐私配置已变更。')
-  }
-  const context = buildAgentContext(data, currentPermissionEnvironment().access)
-  try {
-    const signal = AbortSignal.any([run.signal, AbortSignal.timeout(45_000)])
-    const step = await waitForTaskRead(() => proposeReadStep({
-      task, index, tools, signal,
-      context: { page: 'task-replan', companion: context.companion, localTime: context.localTime },
-      permissions: new AgentPermissionEngine(currentPermissionEnvironment),
-      provider: createPrivacyProtectedProvider(createCompanionProvider(config), {
-        trust, destination: config.providerId, purpose: '调整任务步骤', assertAllowed: checkAllowed,
-        requestReview: async () => false,
-      }),
-    }), signal)
-    checkAllowed()
-    await run.step(index, step, { error: undefined })
-    return true
-  } catch {
-    run.current()
-    return false
-  }
-}
-
 export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioElement }) {
   const { signal } = run
   await run.claim()
   const task = run.current()
   const recordingPlan = task.steps.some(step => step.action === 'screen.record_start')
   const prepared = recordingPlan ? await prepareSpeech(task, signal) : undefined
-  const addArtifact = async (artifact: Omit<AgentTaskArtifact, 'id' | 'createdAt'>) => {
-    const current = run.current()
-    await run.commit({
-      artifacts: [...current.artifacts, { ...artifact, id: `task-artifact-${crypto.randomUUID()}`, createdAt: new Date().toISOString() }],
-    })
-  }
   const computer = createComputerService(useLibraryStore.getState().data.companion.computer)
   const createTaskActions = () => {
     const liveStore = useLibraryStore.getState()
@@ -128,6 +83,7 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       }
       return
     }
+    if (step.action === 'wait_until') return runConditionWait(run, step, index, createTaskActions())
     if (step.action === 'browser.query') return runBrowserStep(step, signal, () => { run.current() })
     if (step.action === 'tool.call') {
       return createTaskActions().execute(step, run.current(), index, { signal, beforeDispatch: markDispatch })
@@ -161,35 +117,40 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       await markDispatch()
       const result = resultRecord(await computer.execute({ action: 'screen_record_start', params: { source: step.source || 'desktop', fps: step.fps ?? 30 } }, false))
       if (typeof result.recordingId !== 'string' || typeof result.path !== 'string') throw new Error('录屏没有返回任务编号或文件路径')
-      recording = { id: result.recordingId, path: result.path, startedAt: performance.now(), narration: [] }
+      recording = { id: result.recordingId, startedAt: performance.now(), narration: [] }
       return
     }
     if (!recording) throw new Error('当前没有由这个任务启动的录屏')
     const recordingForStep = recording
     await markDispatch()
     const stopped = resultRecord(await computer.execute({ action: 'screen_record_stop', params: { recordingId: recording.id } }, false))
-    const rawPath = typeof stopped.path === 'string' ? stopped.path : recording.path
     recording = undefined
     run.current()
+    const rawPath = typeof stopped.path === 'string' ? stopped.path : undefined
+    if (stopped.stopped !== true || stopped.recordingId !== recordingForStep.id || stopped.outputVerified !== true || !rawPath) {
+      throw new Error('未核验录屏文件，无法确认产物。')
+    }
     if (recordingForStep.narration.length) {
       const composed = resultRecord(await computer.execute({
         action: 'media_narration_compose',
         params: { sourcePath: rawPath, segments: recordingForStep.narration },
       }, false))
       const path = typeof composed.path === 'string' ? composed.path : undefined
-      if (!path) throw new Error('音画合成没有返回文件路径')
-      await addArtifact({ type: 'video', label: '带伙伴旁白的视频', path })
-    } else {
-      await addArtifact({ type: 'video', label: '任务录屏', path: rawPath })
+      if (!path || composed.outputVerified !== true || composed.sourcePath !== rawPath || composed.segmentCount !== recordingForStep.narration.length) {
+        throw new Error('未核验音画合成文件，无法确认产物。')
+      }
+      return { path, label: '带伙伴旁白的视频', outputVerified: true }
     }
+    return { path: rawPath, label: '任务录屏', outputVerified: true }
   }
 
   const preparedPaths = [...(prepared?.values() ?? [])].flatMap((item) => item.path ? [item.path] : [])
   try {
     await run.commit({ status: 'running' })
     const first = Math.max(0, run.current().currentStep)
-    for (let index = first; index < task.steps.length; index += 1) {
+    for (let index = first; ; index += 1) {
       const latest = run.current()
+      if (index >= latest.steps.length) break
       const step = latest.steps[index]
       if (step.status === 'completed' || step.status === 'skipped') continue
       if (step.blocked) throw new TaskStepBlocked(step.blocked, step.error ?? uncertainTaskStep)
@@ -201,29 +162,23 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       try {
         result = await runStep(step, index)
       } catch (error) {
-        if (step.failurePolicy === 'replan' && !(error instanceof TaskStepBlocked || error instanceof TaskActionConfirmationRequired)
-          && await tryReplacingReadStep(run, index, tools)) {
+        if (step.failurePolicy === 'replan' && !recording && await tryReplanningTask(run, index, tools, currentPermissionEnvironment, error)) {
           index -= 1
           continue
         }
-        if (step.failurePolicy !== 'retry' || !taskReadIsRetryable(definition) || error instanceof TaskActionConfirmationRequired) throw error
+        if (step.failurePolicy !== 'retry' || !taskReadIsRetryable(definition)
+          || error instanceof TaskActionConfirmationRequired || error instanceof TaskBusinessFailure || error instanceof TaskStepBlocked) throw error
         run.current()
         await waitFor(700, signal)
         run.current()
         result = await runStep(step, index)
       }
       const current = run.current()
-      let artifacts = current.artifacts
-      if (result && typeof result === 'object' && 'path' in result && typeof result.path === 'string') {
-        const path = result.path
-        artifacts = [...artifacts, {
-          id: `task-artifact-${crypto.randomUUID()}`, type: /\.(?:mp3|wav|m4a)$/i.test(path) ? 'audio' : 'file',
-          path, label: step.title, createdAt: new Date().toISOString(),
-        }]
-      }
+      const artifact = taskArtifactFromResult(step, result)
+      const artifacts = artifact ? [...current.artifacts, artifact] : current.artifacts
       await run.step(index, {
         status: 'completed', result, completedAt: new Date().toISOString(), confirmed: undefined,
-        confirmationRequired: undefined, dispatchPending: undefined,
+        confirmationRequired: undefined, dispatchPending: undefined, waitUntil: undefined,
       }, { artifacts })
     }
     const completed = run.current()

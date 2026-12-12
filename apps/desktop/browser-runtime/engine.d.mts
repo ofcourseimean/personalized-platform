@@ -8,6 +8,7 @@ export class BrowserEngine {
   finishLogin():Promise<{mode:string;origin:string}>
   record(command:{action:string;origin?:string;url?:string;recordingId?:string}):Promise<unknown>
   creatorActivity(name?: string, uid?: string): Promise<unknown>
+  form(request:unknown):Promise<unknown>
   close():Promise<void>
   request(request:{kind:string;origin:string;tabId?:number;targetUrl?:string;interaction?:unknown;cachedLogin?:boolean}):Promise<unknown>
 }

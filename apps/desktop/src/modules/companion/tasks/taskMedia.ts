@@ -13,7 +13,6 @@ interface PreparedSpeech {
 
 export interface RecordingContext {
   id: string
-  path: string
   startedAt: number
   narration: Array<{ path: string; startMs: number }>
 }

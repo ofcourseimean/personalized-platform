@@ -3,12 +3,12 @@ import type { TakeoverAction, TakeoverObservation } from './types'
 import { supportsTakeoverAction, takeoverOperations } from './types'
 
 const actionTool: AgentToolDefinition = {
-  name: 'takeover.act', description: '操作当前控件。fill填写普通文字，invoke调用按钮，select选择项目，expand/collapse展开或收起，scroll_down/scroll_up移动滚动容器。只有fill可传text。用控件的能力与当前状态选择操作。', capability: 'system', scope: 'none', risk: 'medium',
-  inputSchema: { type: 'object', additionalProperties: false, required: ['elementId', 'operation'], properties: { elementId: { type: 'string' }, operation: { type: 'string', enum: [...takeoverOperations] }, text: { type: 'string' } } },
+  name: 'takeover.act', description: '操作当前控件。fill填写普通文字，invoke调用按钮，select选择项目，expand/collapse展开或收起，scroll_down/scroll_up移动滚动容器。fill传text，跨窗口逐字填写已核对资料时改传factId，例如fact-1，由本机取值并请用户核对。用控件的能力与当前状态选择操作。', capability: 'system', scope: 'none', risk: 'medium',
+  inputSchema: { type: 'object', additionalProperties: false, required: ['elementId', 'operation'], properties: { elementId: { type: 'string' }, operation: { type: 'string', enum: [...takeoverOperations] }, text: { type: 'string' }, factId: { type: 'string' } } },
 }
 const resultTool: AgentToolDefinition = {
-  name: 'takeover.result', description: '根据本次观察结束任务：observed表示只读观察结束，verified表示目标已经有现场证据证明达成，handoff表示需要人处理。不能仅因为动作发出就认定完成。', capability: 'read', scope: 'none', risk: 'read_only',
-  inputSchema: { type: 'object', additionalProperties: false, required: ['status', 'evidence'], properties: { status: { type: 'string', enum: ['observed', 'verified', 'handoff'] }, evidence: { type: 'string' }, evidenceElementIds: { type: 'array', items: { type: 'string' } }, evidenceQuote: { type: 'string', description: 'verified 时逐字复制所引控件的可见名称' } } },
+  name: 'takeover.result', description: '根据本次观察结束任务：wait表示仍在加载，稍后观察，不重复操作。observed表示只读观察结束，verified表示目标已经有现场证据证明达成，handoff表示需要人处理。不能仅因为动作发出就认定完成。', capability: 'read', scope: 'none', risk: 'read_only',
+  inputSchema: { type: 'object', additionalProperties: false, required: ['status', 'evidence'], properties: { status: { type: 'string', enum: ['wait', 'observed', 'verified', 'handoff'] }, evidence: { type: 'string' }, evidenceElementIds: { type: 'array', items: { type: 'string' } }, evidenceQuote: { type: 'string', description: 'verified 时逐字复制所引控件的可见名称' } } },
 }
 const switchTool: AgentToolDefinition = {
   name: 'takeover.switch_window', description: '把任务切到 windows 里已选定的另一个窗口。必要时带上当前结果的一段逐字证据，下一轮从新窗口获取新控件。', capability: 'read', scope: 'none', risk: 'low',
@@ -16,7 +16,8 @@ const switchTool: AgentToolDefinition = {
     windowIndex: { type: 'number' }, evidenceElementId: { type: 'string' }, evidenceQuote: { type: 'string' },
   } },
 }
-export type TakeoverDecision = { type: 'action'; action: TakeoverAction }
+export type TakeoverDecision = { type: 'action'; action: TakeoverAction; factId?:string }
+  | { type:'wait' }
   | { type: 'switch'; windowIndex: number; evidence?: string }
   | { type: 'result'; status: 'observed' | 'verified' | 'handoff'; evidence: string }
 
@@ -58,10 +59,17 @@ export async function decideTakeover(provider: AgentModelProvider, context: Agen
   if (response.call.name === 'takeover.act') {
     const operation = takeoverOperations.find(value => value === data.operation)
     const element = observation.controls.find(item => item.id === data.elementId)
+    if (data.factId !== undefined) {
+      if (!canAct || !multipleWindows || operation !== 'fill' || !element || !supportsTakeoverAction(element,'fill')
+        || typeof data.factId !== 'string' || !/^fact-[1-9]\d*$/u.test(data.factId)
+        || Object.keys(data).some(key => !['elementId','operation','factId'].includes(key))) throw new Error('跨窗口引用无效')
+      return { type:'action', action:{elementId:element.id,operation}, factId:data.factId }
+    }
     if (!canAct || !operation || !element || !supportsTakeoverAction(element, operation) || (operation !== 'fill' && data.text !== undefined) || Object.keys(data).some(key => !['elementId', 'operation', 'text'].includes(key))) throw new Error('模型操作超出了本次窗口范围')
     if (operation === 'fill' && (typeof data.text !== 'string' || data.text.length > 2000 || /\p{Cc}/u.test(data.text))) throw new Error('只支持2000字以内的单行普通文字')
     return { type: 'action', action: { elementId: element.id, operation, text: typeof data.text === 'string' ? data.text : undefined } }
   }
+  if (response.call.name === 'takeover.result' && data.status === 'wait' && typeof data.evidence === 'string' && data.evidence.trim()) return {type:'wait'}
   if (response.call.name !== 'takeover.result' || !['observed', 'verified', 'handoff'].includes(String(data.status)) || typeof data.evidence !== 'string' || !data.evidence.trim()) throw new Error('模型没有给出有效结果依据')
   if (data.status === 'verified') {
     const evidence = observedQuote(observation, data.evidenceElementIds, data.evidenceQuote)

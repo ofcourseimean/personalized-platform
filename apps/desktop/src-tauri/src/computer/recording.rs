@@ -21,6 +21,17 @@ fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 }
 
+fn nonempty_output(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
+
+fn stopped_receipt(id: &str, path: Option<String>, clean_exit: bool, forced: bool) -> Value {
+    let output_verified = clean_exit && !forced && path.as_deref().is_some_and(|value| nonempty_output(Path::new(value)));
+    let mut receipt = json!({ "recordingId": id, "path": path, "stopped": true, "outputVerified": output_verified });
+    if forced { receipt["forced"] = json!(true); }
+    receipt
+}
+
 pub fn detect_ffmpeg(policy: Option<&ComputerPolicy>) -> Option<PathBuf> {
     if let Some(path) = policy.map(|item| item.ffmpeg_path.trim()).filter(|value| !value.is_empty()) {
         let candidate = PathBuf::from(path);
@@ -103,7 +114,10 @@ pub fn capture(policy: &ComputerPolicy, source: &str, supplied: Option<&str>, co
     if !result.status.success() {
         return Err(format!("SCREEN_CAPTURE_FAILED:{}", String::from_utf8_lossy(&result.stderr)));
     }
-    Ok(json!({ "path": output.to_string_lossy() }))
+    if !nonempty_output(&output) {
+        return Err("SCREEN_CAPTURE_OUTPUT:没有收到有效截图文件".into());
+    }
+    Ok(json!({ "path": output.to_string_lossy(), "outputVerified": true }))
 }
 
 fn recording_path(policy: &ComputerPolicy, value: &str, extension: &str) -> Result<PathBuf, String> {
@@ -170,10 +184,13 @@ pub fn compose_narration(
     if !result.status.success() {
         return Err(format!("TASK_NARRATION_FAILED:{}", String::from_utf8_lossy(&result.stderr)));
     }
+    if !nonempty_output(&output) {
+        return Err("TASK_NARRATION_OUTPUT:没有收到有效合成文件".into());
+    }
     for path in audio_paths {
         let _ = fs::remove_file(path);
     }
-    Ok(json!({ "path": output.to_string_lossy(), "sourcePath": source_path.to_string_lossy(), "segmentCount": segments.len() }))
+    Ok(json!({ "path": output.to_string_lossy(), "sourcePath": source_path.to_string_lossy(), "segmentCount": segments.len(), "outputVerified": true }))
 }
 
 pub fn cleanup_narration(policy: &ComputerPolicy, paths: &[String]) -> Result<Value, String> {
@@ -239,12 +256,35 @@ pub fn stop(runtime: &ComputerRuntime, id: &str) -> Result<Value, String> {
     }
     let output_path = managed.status.output_path.clone();
     for _ in 0..30 {
-        if managed.child.try_wait().map_err(|error| format!("RECORDING_WAIT:{error}"))?.is_some() {
-            return Ok(json!({ "recordingId": id, "path": output_path, "stopped": true }));
+        if let Some(status) = managed.child.try_wait().map_err(|error| format!("RECORDING_WAIT:{error}"))? {
+            return Ok(stopped_receipt(id, output_path, status.success(), false));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let _ = managed.child.kill();
     let _ = managed.child.wait();
-    Ok(json!({ "recordingId": id, "path": output_path, "stopped": true, "forced": true }))
+    Ok(stopped_receipt(id, output_path, false, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_receipt_verifies_only_a_nonempty_file_from_clean_exit() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("fixture.mp4");
+        let path = Some(file.to_string_lossy().into_owned());
+        assert_eq!(stopped_receipt("fixture", path.clone(), true, false)["outputVerified"], false);
+        fs::write(&file, b"").unwrap();
+        assert_eq!(stopped_receipt("fixture", path.clone(), true, false)["outputVerified"], false);
+        fs::write(&file, b"media fixture").unwrap();
+        assert_eq!(stopped_receipt("fixture", path.clone(), false, false)["outputVerified"], false);
+        let forced = stopped_receipt("fixture", path.clone(), false, true);
+        assert_eq!(forced["forced"], true);
+        assert_eq!(forced["outputVerified"], false);
+        let completed = stopped_receipt("fixture", path, true, false);
+        assert_eq!(completed["recordingId"], "fixture");
+        assert_eq!(completed["outputVerified"], true);
+    }
 }

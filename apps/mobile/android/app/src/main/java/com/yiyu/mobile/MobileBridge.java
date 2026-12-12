@@ -43,6 +43,9 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public void linkDiscard(String id) { activity.deviceLink.discard(id); }
     @JavascriptInterface public void linkSave(String id) { activity.deviceLink.save(id); }
     @JavascriptInterface public String linkAutoSave(String id, String name, String mime) { return activity.deviceLink.autoSave(id, name, mime); }
+    @JavascriptInterface public String linkCommitReceivedFile(String id, String route, String payload) { return activity.deviceLink.commitReceived(id, route, payload); }
+    @JavascriptInterface public String linkReceivedFiles(String space, String device) { return LinkReceivedFiles.receipts(activity, space, device); }
+    @JavascriptInterface public boolean linkRetainFileOffer(String envelope) { return LinkFileInbox.retainFromForeground(activity, envelope); }
     @JavascriptInterface public boolean linkOpenSaved(String target) { return activity.deviceLink.openSaved(target); }
     @JavascriptInterface public String linkPublicKey() { return LinkBackgroundClient.getPublicKey(activity); }
     @JavascriptInterface public String linkSeal(String peerId, String peerPublicKey, String aadB64, String dataB64) { return LinkBackgroundClient.sealForPeer(activity, peerId, peerPublicKey, aadB64, dataB64); }

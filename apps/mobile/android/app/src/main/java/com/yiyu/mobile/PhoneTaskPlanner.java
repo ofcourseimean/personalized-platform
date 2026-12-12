@@ -22,7 +22,7 @@ final class PhoneTaskPlanner {
         + "控件动作只能用最新controls内所列支持动作；fill只允许goal中原样出现的普通文字。switch只选apps序号。"
         + "long_click仅在用户明确要求长按且控件支持时使用。每轮可附现场短证据evidence供后续跨页或跨App核对。"
         + "需要登录、验证码、发送、发布、支付、删除、授权或不确定时用handoff并说明需要用户做什么。"
-        + "finish需要当前screen或workingMemory.observations里的已核验证据中的连续原文evidence支持实际目标，结论里保留该短摘录。打开回执只表示切前台。"
+        + "finish需要当前screen或workingMemory.observations里的连续原文evidence支持实际目标。界面变化、打开 App 或滚动只表示操作有反馈。不要用通用按钮名称冒充结果。"
         + "当结果尚未出现时继续观察或把必要步骤交还用户。不要回显密码、验证码、令牌和私人标识。";
 
     private PhoneTaskPlanner() {}

@@ -9,6 +9,7 @@ import {
   type DeviceLinkRow,
   type LinkCryptoProvider,
   type LinkVault,
+  type NativeFileReceipt,
   type SyncConfig,
   type Transport,
 } from '@yiyu/sync'
@@ -215,6 +216,70 @@ describe('paired device links (DEC123)', () => {
     await retry.tick()
     await A.tick()
     expect((await A.row(id))?.transfer).toBe('verified')
+  })
+
+  it('restores a native landing receipt while offline and ignores a replayed file offer', async () => {
+    const { A, B } = await setup()
+    const id = await A.offer(B.options.config.device, new File(['fictional'], '讲义.pdf', { type: 'application/pdf' }))
+    await A.files.transfer(id)
+    await A.tick()
+    const offered = await A.row(id)
+    if (offered?.payload.type !== 'file') throw Error('missing fixture file')
+    const receipt: NativeFileReceipt = {
+      route: offered.route, payload: offered.payload, savedPath: 'content://media/external/downloads/1', at: Date.now(),
+    }
+    const saveReceivedFile = vi.fn(async () => 'duplicate-save')
+    const transport = vi.fn<typeof B.options.transport>(async () => { throw Error('test offline') })
+    const local = new DeviceLinkClient({
+      ...B.options,
+      transport,
+      saveReceivedFile,
+      autoReceiveFile: () => true,
+      readNativeFileReceipts: () => [
+        { ...receipt, route: { ...receipt.route, to: A.options.config.device } },
+        receipt,
+        receipt,
+      ],
+    }, B.vault)
+    B.stop()
+    cleanups.push(async () => local.stop())
+    await local.tick()
+    expect((await local.row(id))?.transfer).toBe('verified')
+    expect(local.getSnapshot().rows.filter(row => row.savedPath === receipt.savedPath)).toHaveLength(1)
+    await local.files.transfer(id)
+    expect(saveReceivedFile).not.toHaveBeenCalled()
+
+    const online = new DeviceLinkClient({
+      ...B.options, saveReceivedFile, autoReceiveFile: () => true, readNativeFileReceipts: () => [receipt],
+    }, B.vault)
+    local.stop()
+    cleanups.push(async () => online.stop())
+    await online.tick()
+    expect((await online.row(id))?.savedPath).toBe(receipt.savedPath)
+    expect(saveReceivedFile).not.toHaveBeenCalled()
+  })
+
+  it('automatically receives a file when upload status is delivered before the offer', async () => {
+    const { A, B } = await setup()
+    const id = await A.offer(B.options.config.device, new File(['ordered after status'], '通知.txt'))
+    await A.files.transfer(id)
+    await A.tick()
+    B.stop()
+    const reordered = new DeviceLinkClient({
+      ...B.options,
+      autoReceiveFile: () => true,
+      transport: async (...args) => {
+        const response = await B.options.transport(...args)
+        const result = response as { events?: readonly unknown[] }
+        return Array.isArray(result.events) ? { ...result, events: [...result.events].reverse() } : response
+      },
+    }, B.vault)
+    cleanups.push(async () => reordered.stop())
+    await reordered.tick()
+    await vi.waitFor(async () => {
+      expect((await reordered.row(id))?.transfer).toBe('verified')
+      expect(await (await reordered.files.file(id))?.text()).toBe('ordered after status')
+    })
   })
 
   it('prevents duplicate execution of cancelled tasks', async () => {

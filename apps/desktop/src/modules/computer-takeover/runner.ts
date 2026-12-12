@@ -18,12 +18,13 @@ export interface TakeoverRunnerOptions {
 }
 
 export class TakeoverRunner {
-  private readonly executionState = new ExecutionSession('window', (takeoverActionLimit + 2) * 2 + 1)
+  private readonly executionState = new ExecutionSession('window', (takeoverActionLimit + 5) * 2 + 1)
   private abort = new AbortController()
   private session?: string
   private running = false
   private actions = 0
   private rounds = 0
+  private waits = 0
   private expires = Date.now() + 180_000
   private lastResult = '尚未操作'
   private pending?: { action: TakeoverAction; revision: number; observation: TakeoverObservation }
@@ -126,7 +127,7 @@ export class TakeoverRunner {
         this.guard()
         if ((observation.windowIndex ?? 0) !== this.expectedWindow) throw new Error('当前观察与本次切换目标不一致。')
         this.suspended = false
-        if (this.rounds >= takeoverActionLimit + 2) { this.report('handoff'); this.update('finished', '已达到观察上限，请核对当前结果。'); break }
+        if (this.rounds >= takeoverActionLimit + 2 + this.waits) { this.report('handoff'); this.update('finished', '已达到观察上限，请核对当前结果。'); break }
         this.update('thinking', observation.windowKind === 'owned_dialog' ? '正在处理这次操作弹出的窗口' : '小鱼正在决定下一步')
         this.rounds += 1
         const context = this.memory.context(this.lastResult)
@@ -134,6 +135,14 @@ export class TakeoverRunner {
         // Recheck live authority after every asynchronous model response.
         if (this.abort.signal.aborted) break
         this.guard()
+        if (decision.type === 'wait') {
+          if (this.waits >= 3) { this.report('handoff'); this.update('finished','窗口仍未就绪，已停止等待。'); break }
+          this.waits++
+          this.update('checking','等待应用加载，稍后重新观察')
+          await waitForWindowChange(this.abort.signal)
+          this.lastResult = '已等待并重新观察，未派发操作。'
+          continue
+        }
         if (decision.type === 'result') {
           let localPreview: string | undefined
           if (decision.status !== 'verified' && this.options.native.visual && !observation.windowUnavailable
@@ -154,6 +163,9 @@ export class TakeoverRunner {
           const target = observation.windows?.find(window => window.index === decision.windowIndex && window.index !== observation.windowIndex)
           const switchWindow = this.options.native.switchWindow
           if (!target || !switchWindow) throw new Error('切换目标超出了本次窗口范围')
+          if (this.memory.repeatedSwitch(observation.windowIndex ?? 0, target.index, decision.evidence)) {
+            this.report('handoff'); this.update('finished','窗口间重复切换，没有新的操作或证据。'); break
+          }
           this.executionState.transition('acting')
           this.update('acting', `正在切换到「${target.title}」`)
           this.actions += 1
@@ -183,6 +195,15 @@ export class TakeoverRunner {
         }
         const control = observation.controls.find(control => control.id === decision.action.elementId)
         this.executionState.transition('acting')
+        if (decision.factId) {
+          const fact = this.memory.resolve(decision.factId,observation.windowIndex ?? 0)
+          if (decision.action.operation !== 'fill' || !control?.canFill || !fact.text || fact.text.length>2000 || /\p{Cc}/u.test(fact.text)) throw new Error('资料不适合填写到当前输入框')
+          const source = observation.windows?.find(item=>item.index===fact.source)
+          if (!source) throw new Error('来源窗口已离开本次授权范围')
+          this.pending = {action:{...decision.action,text:fact.text},revision:observation.revision,observation}
+          this.update('waiting','请核对从「'+source.title+'」带到「'+observation.windowTitle+'」的内容。',control.name)
+          break
+        }
         this.update('acting', decision.action.operation === 'fill' ? '正在填写普通输入框' : '正在操作当前控件', control?.name)
         try {
           this.actions += 1

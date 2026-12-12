@@ -30,12 +30,12 @@ export function nextOccurrence(task: AgentTask, now = Date.now()): Partial<Agent
   const at = schedule.at + (Math.floor(elapsed / period) + 1) * period
   const summary = task.steps.flatMap(step => Array.isArray(step.result) ? [step.title + ' ' + step.result.length + ' 项'] : []).join('，')
   return {
-    status: 'queued', runId: undefined, completedAt: undefined, currentStep: 0, replanCount: 0,
+    status: 'queued', runId: undefined, completedAt: undefined, currentStep: 0, replanCount: 0, replanSeen: undefined,
     schedule: { at, repeat: schedule.repeat, lastRun: now, summary: summary || '上次执行完毕' },
     steps: task.steps.map(step => ({
       ...step, status: 'pending', startedAt: undefined, completedAt: undefined, error: undefined,
       result: undefined, confirmed: undefined, confirmationRequired: undefined, dispatchPending: undefined,
-      waitUntil: undefined, blocked: undefined,
+      waitUntil: undefined, blocked: undefined, conditionCheck: undefined,
     })),
   }
 }

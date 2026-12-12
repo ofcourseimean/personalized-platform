@@ -233,7 +233,17 @@ export interface CompanionCharacterPackage {
 export type AgentTaskStatus = 'queued' | 'preparing' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 export type AgentTaskStepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
 export type AgentTaskFailurePolicy = 'retry' | 'replan' | 'ask' | 'stop'
-export type AgentTaskAction = 'browser.query' | 'app.open' | 'speech.say' | 'wait' | 'screen.record_start' | 'screen.record_stop' | 'tool.call'
+export type AgentTaskAction = 'browser.query' | 'app.open' | 'speech.say' | 'wait' | 'wait_until' | 'screen.record_start' | 'screen.record_stop' | 'tool.call'
+export interface AgentTaskCondition {
+  toolName: string
+  arguments: Record<string, unknown>
+  path?: string
+  operator: 'empty' | 'nonempty' | 'equals'
+  /** JSON string, number, boolean, or null literal for strict equality. */
+  equals?: string
+  intervalMs?: number
+  timeoutMs?: number
+}
 export interface AgentTaskStep {
   id: string
   title: string
@@ -250,6 +260,7 @@ export interface AgentTaskStep {
   result?: unknown
   confirmed?: boolean
   confirmationRequired?: boolean
+  replanned?: boolean
   startedAt?: string
   completedAt?: string
   error?: string
@@ -257,6 +268,8 @@ export interface AgentTaskStep {
   blocked?: 'waiting' | 'uncertain'
   remoteTaskId?: string
   waitUntil?: number
+  condition?: AgentTaskCondition
+  conditionCheck?: { deadline: number; attempts: number }
 }
 export interface AgentTaskArtifact {
   id: string
@@ -264,6 +277,7 @@ export interface AgentTaskArtifact {
   label: string
   path: string
   createdAt: string
+  stepId?: string
 }
 export interface AgentTask {
   id: string
@@ -279,6 +293,7 @@ export interface AgentTask {
   error?: string
   runId?: string
   replanCount?: number
+  replanSeen?: string[]
   schedule?: { at: number; repeat: 'once' | 'daily' | 'weekly'; lastRun?: number; summary?: string }
 }
 export type CompanionPetSide = 'right-edge' | 'left-edge' | 'bottom-edge'

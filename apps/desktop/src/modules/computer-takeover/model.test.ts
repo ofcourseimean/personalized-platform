@@ -58,3 +58,13 @@ it('switches only to an index in the current scope and checks evidence before ca
   await expect(fixture('takeover.switch_window', { windowIndex: 1, evidenceElementId: 'e2', evidenceQuote: '编造报告' }).run(true, snapshot)).rejects.toThrow('逐字')
   await expect(fixture('takeover.act', { operation:'fill', elementId: 'e1', text: '报告' }).run(true, { ...snapshot, windowUnavailable: true })).rejects.toThrow('范围')
 })
+
+it('does not allow a model to override a local reference or fill from an unrelated session',async()=>{
+  const windows=[{index:0,title:'资料'},{index:1,title:'查询'}]
+  const target={...observation,windowIndex:1,windows}
+  const args={operation:'fill',elementId:'e1',factId:'fact-1'}
+  await expect(fixture('takeover.act',args).run(true,target)).resolves.toEqual({type:'action',action:{elementId:'e1',operation:'fill'},factId:'fact-1'})
+  await expect(fixture('takeover.act',{...args,text:'changed'}).run(true,target)).rejects.toThrow('引用无效')
+  await expect(fixture('takeover.act',args).run(true)).rejects.toThrow('引用无效')
+  await expect(fixture('takeover.result',{status:'wait',evidence:'正在加载'}).run()).resolves.toEqual({type:'wait'})
+})

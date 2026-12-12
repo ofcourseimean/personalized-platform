@@ -182,3 +182,29 @@ it('waits for a slow window and stops before dispatching the same action twice',
   expect(f.progress.at(-1)?.message).toContain('停止重复')
   expect(f.decide.mock.calls.at(-1)?.[1]).not.toContain('报告')
 })
+
+it('resolves a cross-window quote locally, with one confirmation and no clipboard',async()=>{
+  const windows = [{index:0,title:'资料'},{index:1,title:'搜索'}]
+  const f=fixture([{type:'switch',windowIndex:1,evidence:'报告 42'},
+    {type:'action',action:{elementId:'e0',operation:'fill'},factId:'fact-1'},done])
+  f.native.observe.mockResolvedValueOnce({...observation,windows,windowIndex:0})
+    .mockResolvedValue({...observation,windows,windowIndex:1,revision:3})
+  const runner = new TakeoverRunner({windowId:'w1',scope:{additionalWindowIds:['w2'],foreground:false},control:true,
+    native:{...f.native,switchWindow:async()=>({windowIndex:1,foreground:false})},progress:()=>{},assertAllowed:f.assertAllowed,decide:f.decide})
+  await runner.start()
+  expect(f.native.act).not.toHaveBeenCalled()
+  expect(f.decide.mock.calls[1][1]).toContain('fact-1')
+  await runner.confirmAction()
+  expect(f.native.act).toHaveBeenCalledExactlyOnceWith('s1',3,{elementId:'e0',operation:'fill',text:'报告 42'},true)
+})
+
+it('bounds model waits without dispatching any input',async()=>{
+  vi.useFakeTimers()
+  const f=fixture(Array(4).fill({type:'wait'}))
+  const run=f.runner.start()
+  await vi.advanceTimersByTimeAsync(3000)
+  await run
+  expect(f.native.observe).toHaveBeenCalledTimes(4)
+  expect(f.native.act).not.toHaveBeenCalled()
+  expect(f.native.end).toHaveBeenCalledOnce()
+})

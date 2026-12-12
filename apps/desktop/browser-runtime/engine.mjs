@@ -12,6 +12,7 @@ import { BrowserJourney } from './journey.mjs'
 import { creatorSites, readCreatorActivity } from './creator-activity.mjs'
 import { onSite, ordinaryPage, ReturnNavigation } from './return-navigation.mjs'
 import { pageReadiness, settleAction, settlePage } from './page-readiness.mjs'
+import { BrowserForms, validateFormRequest } from './forms.mjs'
 
 export class BrowserEngine {
   constructor(profile, launcher=options=>chromium.launchPersistentContext(profile,options)) {
@@ -20,8 +21,10 @@ export class BrowserEngine {
     this.pages=new Map();this.observations=new Map();this.sequence=0;this.taskSite=null;this.logins=[];this.loginAttempts=new Set()
     this.readOnlyPages = new WeakSet()
     this.navigation = new ReturnNavigation()
+    this.forms = new BrowserForms()
   }
   async close() {
+    await this.forms.clear()
     await this.recorder?.stop();this.recorder=undefined
     const context=this.context;this.context=null;this.mode='idle';this.taskSite=null
     for(const observation of this.observations.values())await release(observation)
@@ -44,6 +47,8 @@ export class BrowserEngine {
     const network=networkPolicy(this.sites,{manualLogin:mode==='login'})
     await context.route('**/*',async route=>{
       const request = route.request()
+      const guardedForm = this.forms.route(route, network)
+      if (guardedForm) return guardedForm
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
         let readOnly = this.readOnlyAction
         try { readOnly ||= this.readOnlyPages.has(request.frame().page()) } catch { /* A new navigation may not have a frame yet. */ }
@@ -145,6 +150,28 @@ export class BrowserEngine {
     throw new Error('BROWSER_ARGUMENT')
   }
 
+  async form(request) {
+    validateFormRequest(request)
+    const site = origin(request.origin)
+    if (request.origin !== site || !this.sites.includes(site) || !this.interactions.includes(site)) throw new Error('BROWSER_SITE_PERMISSION')
+    if (this.recorder || this.mode === 'login' || this.mode === 'recording') throw new Error('BROWSER_LOGIN_ACTIVE')
+    const page = this.pages.get(request.tabId)
+    if (this.mode !== 'background' || this.taskSite !== site || !page || !onSite(page, site)) throw new Error('BROWSER_STALE')
+    if (request.kind === 'commit') {
+      const result = await this.forms.commit(page, request)
+      const seen = this.observations.get(request.tabId)
+      this.observations.delete(request.tabId)
+      await release(seen)
+      return result
+    }
+    const observation = this.observations.get(request.tabId)
+    const stillCurrent = () => Boolean(observation && this.observations.get(request.tabId) === observation
+      && observation.observationId === request.observationId && Date.now() - observation.created <= 90000
+      && !observation.value.loading && (!observation.value.loginState || observation.value.loginState === 'continued')
+      && observation.navigation?.revision === this.navigation.revision(page) && observation.url === page.url() && onSite(page, site))
+    return this.forms.preview(page, request, stillCurrent)
+  }
+
   async act(page, request, site) {
     const { tabId, interaction } = request
     const observation = this.observations.get(tabId)
@@ -159,7 +186,7 @@ export class BrowserEngine {
       catch { await candidate.close().catch(() => {}); throw new Error('BROWSER_ACTION_BLOCKED') }
     }
     const operation = interaction?.operation
-    this.readOnlyAction = ['navigate', 'search', 'invoke', 'scroll'].includes(operation)
+    this.readOnlyAction = true
     if (['navigate', 'search'].includes(operation)) this.readOnlyPages.add(page)
     page.on('popup', capture)
     try {

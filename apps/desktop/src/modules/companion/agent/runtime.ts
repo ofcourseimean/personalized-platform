@@ -12,6 +12,7 @@ import { publicReadTools } from './publicReadTools'
 import { BrowserReadBudget, BROWSER_PROMPT,BROWSER_CONTINUATION_PROMPT } from '../../browser-connection/budget'
 import { followedLiveIntent } from '../../browser-connection/goal'
 import { ExecutionSession } from '../../task-kernel/session'
+import { formReply } from '../../browser-connection/forms/tool'
 import { browserTaskPrompt } from '../../browser-connection/taskGoal'
 import { isBrowserConnectionCheck } from '../../browser-connection/taskIntent'
 import { BrowserQueryFlow, browserPurposeBlock, unboundBrowserToolBlock } from '../../browser-connection/queryFlow'
@@ -150,11 +151,12 @@ export async function runAgent(input: RunAgentInput) {
     execution.transition('clarifying')
     return finishLocal('你想查哪位主播？告诉我直播昵称就可以。', true)
   }
-  const publicSite = !input.operation && browserTask?.publicSearch && browserTask.origins.length === 1 ? new PublicSiteFlow(browserTask.origins[0], command) : undefined
+  const formTurn = !input.operation && !!input.registry.lookup('browser.review_form')
+  const publicSite = !formTurn && !input.operation && browserTask?.publicSearch && browserTask.origins.length === 1 ? new PublicSiteFlow(browserTask.origins[0], command) : undefined
   const creatorCall: AgentToolCall | undefined = !input.operation && browserTask?.creator
     ? { id: `browser-creator-${crypto.randomUUID()}`, name: 'browser.creator_activity', arguments: {} }
     : undefined
-  const librarySeats = !input.operation && browserTask?.origins[0] === librarySeatOrigin && browserTask.origins.length === 1
+  const librarySeats = !formTurn && !input.operation && browserTask?.origins[0] === librarySeatOrigin && browserTask.origins.length === 1
     && !browserTask.explicitPage ? prepareLibrarySeatQuery(command) : undefined
   if (librarySeats?.reply) return finishLocal(librarySeats.reply, true)
   if (browserTask && !publicSite) messages.push({ role: 'system', content: '授权页面的多步查询直接使用浏览器工具。控件名称被隐藏或有多个相似结果时，先用 browser.locate 逐字匹配用户给出的课程名、资料名等。候选只表示名称匹配，不代表目标已完成。需要更多信息时按当前控件切换区域、上翻下翻、返回列表或查看详情。只用最新观察引用。找不到时换路径，不能反复点击或用公开搜索代替。' })
@@ -169,7 +171,7 @@ export async function runAgent(input: RunAgentInput) {
   }
   messages.push({ role: 'system', content: OPERATION_PROMPT })
   const operationSearch = input.registry.lookup('operation.search')
-  if (!folderFlow && !publicSite && !librarySeats && !input.operation && operationSearch && input.permissions.check(operationSearch.definition, { query: input.message }).allowed) {
+  if (!formTurn && !folderFlow && !publicSite && !librarySeats && !input.operation && operationSearch && input.permissions.check(operationSearch.definition, { query: input.message }).allowed) {
     const candidates = input.services.findOperations?.(input.message) ?? []
     experience = automaticMethodHint(input.message, candidates, input.services)
     if (input.context.page === 'browser-query' && experience?.scope !== 'browser') experience = undefined
@@ -184,6 +186,8 @@ export async function runAgent(input: RunAgentInput) {
   messages.push({ role: 'system', content: QUERY_INTENT_PROMPT })
   messages.push({ role: 'system', content: `本轮权限状态：${JSON.stringify(input.permissions.summary())}。完整程序权限仅授权已登记的程序内 Tool，不是全部 UI 或电脑的万能权限。必须区分“未接入动作”“用户关闭授权”“需要执行确认”“模块已关闭”和“执行失败”；没有 PermissionDenied 结果不得声称无权限。app.capabilities 可核对各模块的查询与写入。fortune.draw、truth.draw、answer_book.draw 是本地真实抽取，用户要求时调用对应 Tool；不自行生成签文，也不把 app.open 当作抽取完成。` })
   const scheduling = input.context.page === 'scheduled-task'
+  if (formTurn) messages.push({role:'system',content:'本次为本地核对表单。先导航到用户目标页，再用最新观察的 origin、tabId 和 observationId 调用 browser.review_form。它只打开核对面板，由用户自行确认。不要通过 act 提交，不用 verify 代替提交，不索取字段或附件。'})
+  if (!browserTask && !scheduling && input.registry.lookup('task.create')) messages.push({role:'system',content:'需要等待本地条件时用 task.create 步骤 action=wait_until，condition 包含 toolName、arguments、可选 path、operator(empty、nonempty 或 equals)，equals 是 JSON 序列化字符串，intervalMs 至少5000，timeoutMs 最多86400000。仅限已授权本地只读条件。后续参数可用 {{last.id}}、{{steps.0.id}} 或已验证的 {{steps.0.artifact.path}}。找资料时可对只读 tool.call 设置 failurePolicy=replan，在原计划的授权范围内更换查找方式。'})
   if (scheduling) messages.push({ role: 'system', content: '本轮只制定未来执行的计划，必须明确首次北京时间及周期。按用户意图用 task.create 的 schedule 与 browser.query、speech.say 或只读列表 todo.list、assignment.list、course.list、calendar.list_events。不要自行执行查询或声称已取得结果。时间缺失或任务不支持时说明限制。' })
   const actionIntent = input.operation || scheduling ? { expectsTool: false } : detectActionIntent(input.message, toolDefinitions, input.context.companion.name)
   const followedQuery = !input.operation && Boolean(input.registry.lookup('browser.followed_live')) &&
@@ -203,7 +207,7 @@ export async function runAgent(input: RunAgentInput) {
     ? unboundBrowserToolBlock(command, name) : undefined
   const browserCheck: AgentToolCall | undefined = !input.operation && !browserTask && isBrowserConnectionCheck(command) && input.registry.lookup('browser.status')
     ? { id: `browser-check-${crypto.randomUUID()}`, name: 'browser.status', arguments: {} } : undefined
-  const taskPlanRequired = !followedQuery && Boolean(actionIntent.requiresTaskPlan)
+  const taskPlanRequired = !formTurn && !followedQuery && Boolean(actionIntent.requiresTaskPlan)
   const modelToolDefinitions = (taskPlanRequired
     ? toolDefinitions.filter((tool) => tool.name === 'task.create') : toolDefinitions).filter(tool => (!input.operation || operationAllows(input.operation.scope, tool)) && (!experience || operationAllows(experience.scope, tool)) && !browserBlock(tool.name) && !browserPurposeBlock(input.message, {id:'definition',name:tool.name,arguments:{}}, browserTask))
   let directAction = folderStart?.nextCall ?? creatorCall ?? browserFlow?.initialCall ?? publicSite?.initialCall ?? librarySeats?.call ?? browserCheck ?? (followedQuery ? {id:`browser-direct-${crypto.randomUUID()}`,name:'browser.followed_live',arguments:{}} : liveRoomFlow?.initialCall ?? actionIntent.directCall)
@@ -226,7 +230,7 @@ export async function runAgent(input: RunAgentInput) {
       try {
         const roundLimit=browserTask?BROWSER_AGENT_LIMITS.modelRounds:10
         if (++modelRounds > roundLimit) throw new AgentRuntimeError('AgentStepLimit', `已达到${roundLimit}次模型轮次上限，本轮安全停止`)
-        const bufferActionResponse = actionIntent.expectsTool && !toolAttempted
+        const bufferActionResponse = formTurn || actionIntent.expectsTool && !toolAttempted
         const answerInstruction = reply.answerInstruction
         response = await withCancellation(input.provider.generate(
           { messages: answerInstruction ? [...messages, { role: 'system', content: answerInstruction }] : messages, context: input.context, tools: answerRepairUsed ? [] : modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : !verificationOnly(tool.name) && publicReads.allows(tool) && browserReads.allows(tool)) },
@@ -260,6 +264,14 @@ export async function runAgent(input: RunAgentInput) {
     }
     if (response.type === 'text') {
       guard()
+      if (formTurn) {
+        if (!verificationRetry && !browserFlow?.observationOnly) {
+          verificationRetry = true
+          messages.push({ role:'system', content:'尚未核对表单。请继续定位或调用 browser.review_form。' })
+          continue
+        }
+        return finishLocal('还没有找到可核对的表单，没有提交。请提供表单所在页面或入口名称。',true)
+      }
       if (publicSite && !publicSite.hasPageEvidence) {
         if (!verificationRetry) {
           verificationRetry = true
@@ -325,7 +337,8 @@ export async function runAgent(input: RunAgentInput) {
     const verificationBeforeDownload=attachmentFlow&&['browser.verify','browser.verify_collection','browser.extract'].includes(call.name)?'本轮需要下载文件，页面文字不能替代下载回执':undefined
     const siteBlock = publicSite?.authorize(call)
     const trustedPublicOpen = Boolean(publicSite && call.name === 'system.open' && !siteBlock)
-    const readBlock = (verificationOnly(call.name) ? '上一步可能已执行，当前只能观察和核验。' : undefined) ?? purposeBlock ?? scopeBlock ?? siteBlock ?? verificationBeforeDownload ?? (localDelivery ? undefined : browserReads.check(call, tool?.definition) ?? (trustedRoomOpen || trustedPublicOpen ? undefined : publicReads.check(call, tool?.definition)))
+    const readBlock = (formTurn && ['browser.verify','browser.verify_collection','browser.extract'].includes(call.name)
+      ? '本轮需调用 browser.review_form 交由本机核对。' : undefined) ?? (verificationOnly(call.name) ? '上一步可能已执行，当前只能观察和核验。' : undefined) ?? purposeBlock ?? scopeBlock ?? siteBlock ?? verificationBeforeDownload ?? (localDelivery ? undefined : browserReads.check(call, tool?.definition) ?? (trustedRoomOpen || trustedPublicOpen ? undefined : publicReads.check(call, tool?.definition)))
     let decision = tool ? input.permissions.check(tool.definition, call.arguments) : { allowed: true, reason: '工具不存在，由 Registry 返回错误' }
     if (readBlock) decision = { allowed: false, reason: readBlock }
     let confirmed = false
@@ -363,6 +376,10 @@ export async function runAgent(input: RunAgentInput) {
     audit.push(auditRecord)
     input.onAudit?.(auditRecord)
     session.events.push({ type: 'tool_result', callId: call.id, name: call.name, result, timestamp: new Date().toISOString() })
+    if (formTurn && call.name === 'browser.review_form') {
+      if (result.success && (result.data as {status?:string})?.status === 'verified') execution.transition('verified')
+      return finishLocal(formReply(result.data), true)
+    }
     if (scheduling && call.name === 'task.create' && result.success) {
       return finishLocal('已安排定时任务。你可以在任务卡查看时间、暂停或停止。一隅关闭期间错过的多轮任务，重新打开时只执行一次。', true)
     }

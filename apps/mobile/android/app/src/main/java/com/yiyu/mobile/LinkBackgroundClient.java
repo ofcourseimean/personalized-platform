@@ -14,16 +14,13 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -46,17 +43,6 @@ final class LinkBackgroundClient {
         }
     );
     private static final Set<String> PROCESSED_IDS = Collections.synchronizedSet(new HashSet<>());
-    private static final Map<String, PendingFile> PENDING_FILES = new ConcurrentHashMap<>();
-
-    private static final class PendingFile {
-        final String id, from, to, name, mime, digest;
-        final long expires, size;
-        PendingFile(String id, String from, String to, long expires, String name, String mime, long size, String digest) {
-            this.id = id; this.from = from; this.to = to; this.expires = expires;
-            this.name = name; this.mime = mime; this.size = size; this.digest = digest;
-        }
-    }
-
     private LinkBackgroundClient() {}
 
     private static JSONObject loadKeyPair(Context context) throws Exception {
@@ -102,6 +88,7 @@ final class LinkBackgroundClient {
                 }
             }
             LinkRemoteTasks.flushSoon(context);
+            LinkReceivedFiles.schedule(context, 0);
             return true;
         } catch (Exception unavailable) { return false; }
     }
@@ -235,8 +222,9 @@ final class LinkBackgroundClient {
         updatePeersFromResponse(context, cfg, resp.optJSONArray("peers"));
 
         LinkRemoteTasks.flushSoon(context);
+        LinkReceivedFiles.schedule(context, 0);
         JSONArray events = resp.optJSONArray("events");
-        if (events == null || events.length() == 0) return;
+        if (events == null || events.length() == 0) { LinkFileInbox.poll(context, cfg); return; }
         JSONArray acks = new JSONArray();
         String myId = cfg.getString("device");
         for (int i = 0; i < events.length(); i++) {
@@ -257,6 +245,7 @@ final class LinkBackgroundClient {
         if (acks.length() > 0) {
             callHub(cfg, new JSONObject().put("v", 1).put("operation", "poll").put("ack", acks), 10_000);
         }
+        LinkFileInbox.poll(context, cfg);
     }
 
     private static void registerSelf(Context context, JSONObject cfg) throws Exception {
@@ -275,12 +264,8 @@ final class LinkBackgroundClient {
 
     private static boolean handleIncomingEnvelope(Context context, JSONObject cfg, JSONObject env, String from, String id, long expires) {
         try {
-            String peerPub = peerKey(context, cfg, from);
-            if (peerPub.isEmpty()) return false;
-            byte[] aad = LinkNativeCrypto.eventContext(id, from, cfg.getString("device"), expires);
-            byte[] aes = derivePeerAesKey(context, cfg, from, peerPub);
-            byte[] plain = LinkNativeCrypto.open(aes, aad, env.optString("iv", ""), env.optString("body", ""));
-            JSONObject payload = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            JSONObject payload = openPayload(context, cfg, env);
+            if (payload == null) return false;
             String type = payload.optString("type", "");
             if ("notify_reply".equals(type)) {
                 String nId = payload.optString("notificationId", "");
@@ -291,14 +276,9 @@ final class LinkBackgroundClient {
                 postIncomingNotification(context, "收到跨端随手记", text, null);
                 recordBgEvent(context, new JSONObject().put("kind", "snippet").put("from", from).put("text", text).put("at", System.currentTimeMillis()));
             } else if ("file".equals(type)) {
-                PendingFile pf = new PendingFile(id, from, cfg.getString("device"), expires,
-                    payload.optString("name", "file.bin"), payload.optString("mime", "application/octet-stream"),
-                    payload.optLong("size", 0L), payload.optString("digest", ""));
-                PENDING_FILES.put(id, pf);
-                if (pf.size == 0L) downloadAndSaveFile(context, cfg, pf);
-            } else if ("file_status".equals(type) && "uploaded".equals(payload.optString("state", ""))) {
-                PendingFile pf = PENDING_FILES.remove(payload.optString("file", ""));
-                if (pf != null) downloadAndSaveFile(context, cfg, pf);
+                try { LinkFileOffer.parse(env, payload); }
+                catch (Exception malformed) { return true; }
+                return LinkBufferedInbox.retain(context, cfg, env) && LinkFileInbox.retain(context, cfg, env);
             } else if ("task".equals(type)) {
                 String action = payload.optString("action");
                 return LinkRemoteTasks.nativeAction(action)
@@ -318,35 +298,38 @@ final class LinkBackgroundClient {
         }
     }
 
-    private static void downloadAndSaveFile(Context context, JSONObject cfg, PendingFile pf) {
-        try {
-            JSONObject peer = cfg.optJSONObject("peers") != null ? cfg.optJSONObject("peers").optJSONObject(pf.from) : null;
-            String peerPub = peer != null ? peer.optString("publicKey", "") : "";
-            if (peerPub.isEmpty()) return;
-            String stateStr = callHub(cfg, new JSONObject().put("v", 1).put("operation", "file_state").put("file", pf.id), 12_000);
-            JSONObject state = new JSONObject(stateStr);
-            if (state.optBoolean("closed", false)) return;
-            int total = state.optInt("total", 0);
-            ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(pf.size, 8 * 1024 * 1024));
-            byte[] aes = derivePeerAesKey(context, cfg, pf.from, peerPub);
-            for (int index = 0; index < total; index++) {
-                String getStr = callHub(cfg, new JSONObject().put("v", 1).put("operation", "file_get").put("file", pf.id).put("index", index), 15_000);
-                JSONObject part = new JSONObject(getStr).optJSONObject("part");
-                if (part == null) return;
-                byte[] aad = LinkNativeCrypto.partContext(pf.id, pf.from, pf.to, pf.expires, index);
-                out.write(LinkNativeCrypto.open(aes, aad, part.getString("iv"), part.getString("body")));
-            }
-            byte[] all = out.toByteArray();
-            if (all.length != pf.size || !LinkNativeCrypto.sha256Hex(all).equals(pf.digest)) {
-                sendEncrypted(context, cfg, pf.from, new JSONObject().put("type", "file_status").put("file", pf.id).put("state", "rejected").put("text", "文件完整性校验失败。"), REPLY_TTL);
-                return;
-            }
-            JSONObject saved = DeviceLinkActions.saveBytesToDownloads(context, pf.name, pf.mime, all);
-            sendEncrypted(context, cfg, pf.from, new JSONObject().put("type", "file_status").put("file", pf.id).put("state", "verified").put("text", "接收设备已自动落盘保存。"), REPLY_TTL);
-            try { callHub(cfg, new JSONObject().put("v", 1).put("operation", "file_close").put("file", pf.id), 8_000); } catch (Exception ignored) { }
-            postIncomingNotification(context, "已自动保存跨端文件", pf.name + " → Download/一隅", saved.optString("uri", ""));
-            recordBgEvent(context, new JSONObject().put("kind", "file").put("from", pf.from).put("name", pf.name).put("savedPath", saved.optString("label", "")).put("at", System.currentTimeMillis()));
-        } catch (Exception ignored) { }
+    static JSONObject openPayload(Context context, JSONObject cfg, JSONObject env) throws Exception {
+        String from = env.getString("from"), to = cfg.getString("device");
+        String peer = peerKey(context, cfg, from);
+        if (peer.isEmpty() || !to.equals(env.optString("to"))) return null;
+        byte[] aad = LinkNativeCrypto.eventContext(env.getString("id"), from, to, env.getLong("expires"));
+        byte[] data = LinkNativeCrypto.open(derivePeerAesKey(context, cfg, from, peer), aad, env.getString("iv"), env.getString("body"));
+        return new JSONObject(new String(data, StandardCharsets.UTF_8));
+    }
+
+    static boolean fileConfigActive(Context context, JSONObject expected, LinkFileOffer offer) {
+        JSONObject current = readConfig(context);
+        if (!sameConfig(current, expected) || !offer.to().equals(current.optString("device"))) return false;
+        String key = peerKey(context, current, offer.from());
+        return !key.isEmpty() && key.equals(peerKey(context, expected, offer.from()));
+    }
+
+    static JSONObject fileCall(JSONObject cfg, String operation, String id, int index) throws Exception {
+        JSONObject body = new JSONObject().put("v", 1).put("operation", operation).put("file", id);
+        if (index >= 0) body.put("index", index);
+        return new JSONObject(callHub(cfg, body, 12_000));
+    }
+
+    static byte[] openFilePart(Context context, JSONObject cfg, LinkFileOffer offer, int index, JSONObject part) throws Exception {
+        String peer = peerKey(context, cfg, offer.from());
+        byte[] aad = LinkNativeCrypto.partContext(offer.id(), offer.from(), offer.to(), offer.expires(), index);
+        byte[] plain = LinkNativeCrypto.open(derivePeerAesKey(context, cfg, offer.from(), peer), aad, part.getString("iv"), part.getString("body"));
+        if (plain.length != offer.partBytes(index)) throw new IllegalArgumentException("invalid part length");
+        return plain;
+    }
+
+    static void fileSavedNotification(Context context, LinkFileOffer offer, String uri) {
+        postIncomingNotification(context, "已自动保存跨端文件", offer.name(), uri.startsWith("content:") ? uri : null);
     }
 
     static String peerKey(Context context, JSONObject cfg, String peerId) {
@@ -371,7 +354,8 @@ final class LinkBackgroundClient {
     }
 
     static void sendEnvelope(JSONObject cfg, JSONObject envelope) throws Exception {
-        callHub(cfg, new JSONObject().put("v", 1).put("operation", "send").put("envelope", envelope), 12_000);
+        JSONObject response = new JSONObject(callHub(cfg, new JSONObject().put("v", 1).put("operation", "send").put("envelope", envelope), 12_000));
+        if (!response.optBoolean("stored")) throw new IllegalStateException("hub did not confirm receipt");
     }
 
     private static void sendEncrypted(Context context, JSONObject cfg, String to, JSONObject payload, long ttlMs) throws Exception {

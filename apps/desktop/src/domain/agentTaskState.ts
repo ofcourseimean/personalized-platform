@@ -26,12 +26,15 @@ export function restoreAgentTasks(tasks: AgentTask[] = []) {
   return retainAgentTasks(tasks.map((task) => {
     const interrupted = task.status === 'running' || task.status === 'preparing'
     const steps = task.steps.map(step => ({ ...interruptTaskStep(step, !task.runId), confirmed: undefined }))
+    const current = steps[task.currentStep]
+    const resumableCondition = current?.action === 'wait_until' && current.status === 'pending' && current.conditionCheck
+      && !steps.some(step => step.blocked || step.dispatchPending)
     return {
       ...task,
       runId: undefined,
       ...(interrupted ? {
-        status: 'paused' as const,
-        error: steps[task.currentStep]?.blocked ? uncertainTaskStep : '应用重新启动，任务已安全暂停',
+        status: resumableCondition ? 'queued' as const : 'paused' as const,
+        error: resumableCondition ? undefined : current?.blocked ? uncertainTaskStep : '应用重新启动，任务已安全暂停',
       } : {}),
       steps,
     }

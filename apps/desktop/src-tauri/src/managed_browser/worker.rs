@@ -1,6 +1,7 @@
 use std::{io::{BufRead,BufReader,Read,Write},path::Path,process::{Child,ChildStdin,Command,Stdio},sync::{atomic::{AtomicU64,Ordering},mpsc::{self,Receiver}},time::{Instant,Duration}};
 use serde_json::{Value,json};
 use super::job::ProcessJob;
+use super::forms::MAX_FORM_COMMAND;
 pub struct Worker { child:Child,input:ChildStdin,output:Receiver<Result<Value,String>>,sequence:u64,_job:ProcessJob,pub login:bool,pub recording:bool }
 impl Worker {
     pub fn start(directory:&Path,profile:&Path)->Result<Self,String>{
@@ -27,18 +28,21 @@ impl Worker {
     }
     pub fn call(&mut self,mut command:Value,epoch:&AtomicU64,expected:u64)->Result<Value,String>{
         if epoch.load(Ordering::SeqCst)!=expected{return Err("BROWSER_CANCELLED:".into())}
+        let form_commit=command["kind"]=="form"&&command["request"]["kind"]=="commit";
+        let after_dispatch=|code:&str|if form_commit{"BROWSER_FORM_UNKNOWN:".into()}else{String::from(code)};
         self.sequence+=1;command["id"]=json!(self.sequence);
         let mut bytes=serde_json::to_vec(&command).map_err(|_|"BROWSER_ARGUMENT:")?;
-        if bytes.len()>16384{return Err("BROWSER_ARGUMENT:".into())}bytes.push(b'\n');
-        self.input.write_all(&bytes).and_then(|_|self.input.flush()).map_err(|_|"BROWSER_RUNTIME:")?;
+        if bytes.len()>if form_commit{MAX_FORM_COMMAND}else{16384}{return Err("BROWSER_ARGUMENT:".into())}bytes.push(b'\n');
+        self.input.write_all(&bytes).and_then(|_|self.input.flush()).map_err(|_|after_dispatch("BROWSER_RUNTIME:"))?;
+        drop(bytes);
         let deadline=Instant::now()+Duration::from_secs(40);
         loop {
-            if epoch.load(Ordering::SeqCst)!=expected{return Err("BROWSER_CANCELLED:".into())}
-            if Instant::now()>deadline{return Err("BROWSER_TIMEOUT:".into())}
+            if epoch.load(Ordering::SeqCst)!=expected{return Err(after_dispatch("BROWSER_CANCELLED:"))}
+            if Instant::now()>deadline{return Err(after_dispatch("BROWSER_TIMEOUT:"))}
             match self.output.recv_timeout(Duration::from_millis(50)) {
-                Ok(result)=>{let value=result?;if value["id"].as_u64()!=Some(self.sequence){return Err("BROWSER_RESULT:".into())}if value["ok"]==true{return Ok(value["data"].clone())}let code=value["error"].as_str().unwrap_or("BROWSER_RUNTIME");return Err(match code {"BROWSER_BUSY"|"BROWSER_LOGIN_ACTIVE"|"BROWSER_MANAGED_LOGIN"|"BROWSER_STALE"|"BROWSER_ACTION_BLOCKED"|"BROWSER_ACTION_UNKNOWN"|"BROWSER_DOWNLOAD_FAILED"|"BROWSER_TAB_CHANGED"|"BROWSER_SITE_PERMISSION"|"BROWSER_PAGE_PENDING"|"BROWSER_PAGE_OPEN"|"BROWSER_ARGUMENT"=>format!("{code}:"),_=>"BROWSER_MANAGED_FAILED:".into()})},
+                Ok(result)=>{let value=result.map_err(|error|after_dispatch(&error))?;if value["id"].as_u64()!=Some(self.sequence){return Err(after_dispatch("BROWSER_RESULT:"))}if value["ok"]==true{return Ok(value["data"].clone())}let code=value["error"].as_str().unwrap_or("BROWSER_RUNTIME");return Err(match code {"BROWSER_BUSY"|"BROWSER_LOGIN_ACTIVE"|"BROWSER_MANAGED_LOGIN"|"BROWSER_STALE"|"BROWSER_ACTION_BLOCKED"|"BROWSER_ACTION_UNKNOWN"|"BROWSER_FORM_UNAVAILABLE"|"BROWSER_DOWNLOAD_FAILED"|"BROWSER_TAB_CHANGED"|"BROWSER_SITE_PERMISSION"|"BROWSER_PAGE_PENDING"|"BROWSER_PAGE_OPEN"|"BROWSER_ARGUMENT"=>format!("{code}:"),_=>after_dispatch("BROWSER_MANAGED_FAILED:")})},
                 Err(mpsc::RecvTimeoutError::Timeout)=>continue,
-                Err(_)=>return Err("BROWSER_RUNTIME:".into()),
+                Err(_)=>return Err(after_dispatch("BROWSER_RUNTIME:")),
             }
         }
     }

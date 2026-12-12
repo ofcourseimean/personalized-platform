@@ -34,6 +34,7 @@ export class LinkTransfers {
     const signal = outerSignal ? AbortSignal.any([outerSignal, controller.signal]) : controller.signal
     try {
       signal.throwIfAborted()
+      await this.link.importNativeFileReceipts()
       const row = await this.link.row(id)
       if (row?.payload.type !== 'file' || ['verified', 'cancelled', 'rejected'].includes(row.transfer ?? '') || row.route.expires <= Date.now()) return
       const outgoing = row.route.from === this.link.options.config.device
@@ -48,6 +49,7 @@ export class LinkTransfers {
         await this.download(row.route, row.payload.name, row.payload.size, row.payload.digest, row.payload.mime, state, signal)
       }
     } catch (error) {
+      await this.link.importNativeFileReceipts()
       await this.link.update(id, row => ['cancelled', 'verified', 'rejected'].includes(row.transfer ?? '') ? row : {
         ...row, transfer: 'paused', answer: signal.aborted ? '已暂停，可继续传输。' : error instanceof Error ? error.message : '传输中断，可继续传输。',
       })
@@ -117,12 +119,15 @@ export class LinkTransfers {
       catch { savedPath = undefined }
     }
     if (!savedPath) await this.link.vault.set(`file/${route.id}`, blob)
-    await this.link.control(route.from, { type: 'file_status', file: route.id, state: 'verified', text: savedPath ? '接收设备已自动落盘保存。' : '接收设备已校验完整文件。' })
+    const nativeReceipt = Boolean(savedPath && this.link.options.readNativeFileReceipts)
+    if (!nativeReceipt) {
+      await this.link.control(route.from, { type: 'file_status', file: route.id, state: 'verified', text: savedPath ? '接收设备已自动落盘保存。' : '接收设备已校验完整文件。' })
+    }
     const updated = await this.link.update(route.id, row => ['cancelled', 'rejected'].includes(row.transfer ?? '') ? row : {
       ...row, transfer: 'verified', progress: 100, savedPath: savedPath ?? row.savedPath, answer: undefined,
     })
     await this.removeParts(route, state.total)
-    await this.link.call('file_close', { file: route.id }).catch(() => undefined)
+    if (!nativeReceipt) await this.link.call('file_close', { file: route.id }).catch(() => undefined)
     if (updated) this.link.options.onIncomingEvent?.(updated)
     void this.link.tick()
   }

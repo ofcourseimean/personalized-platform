@@ -5,6 +5,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -31,24 +32,35 @@ final class PhoneTaskSnapshot {
             return label.equals(next.label) && Objects.equals(viewId, next.viewId) && type.equals(next.type) && bounds.equals(next.bounds)
                 && editable == next.editable && checkable == next.checkable && checked == next.checked && actions.equals(next.actions);
         }
+        boolean sameSurface(Control next) {
+            return viewId.equals(next.viewId) && type.equals(next.type) && bounds.equals(next.bounds) && Arrays.equals(path, next.path);
+        }
     }
+    private record VisibleLine(int[] path, String text, Rect bounds) { }
 
     final long revision;
     final int window;
     final String owner;
     final List<Control> controls = new ArrayList<>();
     final List<String> lines = new ArrayList<>();
+    private final List<VisibleLine> visibleLines = new ArrayList<>();
+    private final PhoneTaskSnapshot.Control scrollAnchor;
+    private final int firstVisible;
     boolean sensitive, truncated;
     private int visited;
 
-    private PhoneTaskSnapshot(long revision, AccessibilityNodeInfo root) {
+    private PhoneTaskSnapshot(long revision, AccessibilityNodeInfo root, Control scrollAnchor, int firstVisible) {
         this.revision = revision; window = root.getWindowId(); owner = value(root.getPackageName());
+        this.scrollAnchor = scrollAnchor; this.firstVisible = firstVisible;
         scan(root, new int[0]);
     }
-    static PhoneTaskSnapshot read(long revision, AccessibilityNodeInfo root) { return new PhoneTaskSnapshot(revision, root); }
+    static PhoneTaskSnapshot read(long revision, AccessibilityNodeInfo root) { return read(revision, root, null, -1); }
+    static PhoneTaskSnapshot read(long revision, AccessibilityNodeInfo root, Control anchor, int firstVisible) {
+        return new PhoneTaskSnapshot(revision, root, anchor, firstVisible);
+    }
 
     private void scan(AccessibilityNodeInfo node, int[] path) {
-        if (visited++ >= 240 || path.length > 24) { truncated = true; return; }
+        if (visited++ >= 400 || path.length > 24) { truncated = true; return; }
         if (!owner.equals(value(node.getPackageName()))) return;
         boolean protectedNode = protectedNode(node);
         if (node.isVisibleToUser() && protectedNode) { sensitive = true; return; }
@@ -57,18 +69,25 @@ final class PhoneTaskSnapshot {
             if (!label.isEmpty() && !lines.contains(label)) {
                 if (lines.size() < 36) lines.add(label); else truncated = true;
             }
+            if (!label.isEmpty() && visibleLines.size() < 120) {
+                Rect bounds = new Rect(); node.getBoundsInScreen(bounds);
+                visibleLines.add(new VisibleLine(path, label, bounds));
+            }
             if (node.isEnabled() && !supported(node).isEmpty()) {
                 if (controls.size() < 55) controls.add(new Control("c" + (controls.size() + 1), node, path)); else truncated = true;
             }
         }
-        int count = Math.min(36, node.getChildCount());
-        if (count < node.getChildCount()) truncated = true;
-        for (int index = 0; index < count && visited < 240; index++) {
+        int count = node.getChildCount();
+        int start = count > 72 && scrollAnchor != null && Arrays.equals(scrollAnchor.path, path) && firstVisible < count ? Math.max(0, firstVisible - 4) : 0;
+        int end = Math.min(count, start + 72);
+        if (start > 0 || end < count) truncated = true;
+        for (int index = start; index < end && visited < 400; index++) {
             AccessibilityNodeInfo child = node.getChild(index);
             if (child == null) continue;
-            int[] childPath = java.util.Arrays.copyOf(path, path.length + 1); childPath[path.length] = index;
+            int[] childPath = Arrays.copyOf(path, path.length + 1); childPath[path.length] = index;
             try { scan(child, childPath); } finally { child.recycle(); }
         }
+        if (visited >= 400) truncated = true;
     }
 
     JSONObject json() throws Exception {
@@ -87,15 +106,33 @@ final class PhoneTaskSnapshot {
     }
 
     boolean supportsEvidence(String text) {
-        if (text.length() < 2 || !PhoneActionPolicy.outbound(text, 120).equals(text) || text.startsWith("[私密信息") || text.startsWith("[邮箱")) return false;
+        if (!PhoneTaskEvidence.meaningful(text)) return false;
         for (String line : lines) if (line.contains(text)) return true;
         return false;
     }
 
     boolean hasContent() { return !lines.isEmpty() || !controls.isEmpty(); }
+    boolean hasSurface(Control target) {
+        return controls.stream().anyMatch(target::sameSurface);
+    }
+    String surfaceKey(Control target) {
+        StringBuilder key = new StringBuilder();
+        for (VisibleLine line : visibleLines) {
+            if (line.path.length > target.path.length && below(line.path, target.path)) {
+                key.append(line.text).append('|').append(line.bounds).append('\n');
+            }
+        }
+        return key.toString();
+    }
+    private static boolean below(int[] path, int[] ancestor) {
+        for (int index = 0; index < ancestor.length; index++) if (path[index] != ancestor[index]) return false;
+        return true;
+    }
     String key() {
         StringBuilder value = new StringBuilder(owner).append(':').append(window).append(':').append(lines);
-        for (Control control : controls) value.append('\n').append(control.label).append('|').append(control.viewId).append('|').append(control.bounds).append('|').append(control.checked);
+        for (Control control : controls) value.append('\n').append(control.label).append('|').append(control.viewId)
+            .append('|').append(control.type).append('|').append(control.bounds).append('|').append(Arrays.toString(control.path))
+            .append('|').append(control.checked).append('|').append(control.actions);
         return value.toString();
     }
 

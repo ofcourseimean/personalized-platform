@@ -36,6 +36,13 @@ export type DeviceLinkReplyStatus = {
 
 export type DeviceLinkRowPayload = Extract<LinkPayload, { type: 'snippet' | 'notification' | 'task' | 'file' | 'message' }>
 
+export type NativeFileReceipt = {
+  route: LinkRoute
+  payload: Extract<LinkPayload, { type: 'file' }>
+  savedPath: string
+  at: number
+}
+
 export type DeviceLinkRow = {
   route: LinkRoute
   payload: DeviceLinkRowPayload
@@ -68,6 +75,9 @@ export type DeviceLinkOptions = {
   crypto?: LinkCryptoProvider
   autoReceiveFile?: (row: DeviceLinkRow) => boolean
   saveReceivedFile?: (name: string, blob: Blob, row: DeviceLinkRow) => Promise<string | undefined>
+  /** A local native store owns landed files and sends their durable receipts. */
+  readNativeFileReceipts?: () => readonly NativeFileReceipt[]
+  retainNativeFileOffer?: (envelope: LinkEnvelope) => void
   autoExecuteTask?: AutoExecuteTask
   cancelNativeTask?: (id: string, from: string) => void
   replyNotification?: (request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string) => Promise<{ ok: boolean; note: string }>

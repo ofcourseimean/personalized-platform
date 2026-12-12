@@ -3,14 +3,17 @@ import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTask } from '../../../domain/models'
 import { createSeedLibrary } from '../../../domain/seed'
+import { restoreAgentTasks } from '../../../domain/agentTaskState'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { createAgentTaskFromDraft } from '../agent/taskPlan'
+import { createCompanionToolRegistry } from '../agent/tools'
 import { AgentTaskRuntime } from './AgentTaskRuntime'
 
-const mocks = vi.hoisted(() => ({ emit: vi.fn(), save: vi.fn(), browser: vi.fn() }))
+const mocks = vi.hoisted(() => ({ emit: vi.fn(), save: vi.fn(), browser: vi.fn(), generate: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ emitTo: mocks.emit }))
 vi.mock('../../../infrastructure/libraryRepository', () => ({ libraryRepository: { save: mocks.save } }))
 vi.mock('./browserStep', () => ({ runBrowserStep: mocks.browser }))
+vi.mock('../../../infrastructure/companionProvider', () => ({ createCompanionProvider: () => ({ id: 'fixture', generate: mocks.generate }) }))
 
 function readTasks() {
   return useLibraryStore.getState().data.companion.tasks
@@ -27,6 +30,7 @@ beforeEach(() => {
   mocks.save.mockReset().mockResolvedValue(undefined)
   mocks.emit.mockReset().mockResolvedValue(undefined)
   mocks.browser.mockReset().mockResolvedValue({ verified: true })
+  mocks.generate.mockReset()
 })
 
 afterEach(() => {
@@ -78,4 +82,88 @@ it('discards a browser receipt that arrives after the user stops the last step',
   await act(async () => { resolveBrowser({ verified: true }) })
   expect(readTasks()[0]).toMatchObject({ status: 'cancelled', steps: [{ status: 'pending' }] })
   expect(mocks.emit.mock.calls.filter(([, event]) => event === 'companion:transient-message')).toHaveLength(0)
+})
+
+function conditionalTask() {
+  return createAgentTaskFromDraft({
+    title: '等待待办', goal: '出现新的待办时核对其结果',
+    steps: [
+      { title: '等待待办出现', action: 'wait_until', condition: {
+        toolName: 'todo.list', arguments: { status: 'pending' }, path: '0.id', operator: 'nonempty', intervalMs: 5000, timeoutMs: 20000,
+      } },
+      { title: '再次核对', action: 'tool.call', toolName: 'todo.list', arguments: { status: 'pending', date: '{{steps.0.0.dueDate}}' } },
+    ],
+  }, new Date(), createCompanionToolRegistry().definitions())
+}
+
+it('resumes a saved condition after restart and passes only the completed probe result to the next step', async () => {
+  const task = conditionalTask()
+  installTasks([task])
+  useLibraryStore.getState().data.planner.todos = []
+  const view = render(<AgentTaskRuntime />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(readTasks()[0]).toMatchObject({
+    status: 'queued', currentStep: 0, steps: [{ waitUntil: expect.any(Number), conditionCheck: { attempts: 1, deadline: expect.any(Number) } }, { status: 'pending' }],
+  })
+  const saved = JSON.parse(JSON.stringify(readTasks())) as AgentTask[]
+  view.unmount()
+  const restarted = restoreAgentTasks(saved)
+  installTasks(restarted)
+  useLibraryStore.getState().data.planner.todos = [{
+    id: 'new-todo', title: '新待办', note: '', createdAt: new Date().toISOString(), dueDate: '2026-12-13', priority: 'low', completed: false,
+  }]
+  render(<AgentTaskRuntime />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(readTasks()[0]).toMatchObject({ status: 'completed', steps: [
+    { conditionCheck: { attempts: 2 }, result: [{ id: 'new-todo' }] }, { status: 'completed' },
+  ] })
+})
+
+it.each(['revoke', 'cancel', 'timeout'] as const)('stops a pending condition on %s', async cause => {
+  const task = conditionalTask()
+  installTasks([task])
+  useLibraryStore.getState().data.planner.todos = []
+  render(<AgentTaskRuntime />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(readTasks()[0].status).toBe('queued')
+  if (cause === 'revoke') {
+    useLibraryStore.getState().data.companion.permissions.fullAccess = false
+    useLibraryStore.getState().data.companion.permissions.todos = false
+  }
+  if (cause === 'cancel') await act(async () => { await useLibraryStore.getState().cancelAgentTask(task.id) })
+  // Advance in stages so each queued checkpoint can schedule the next tick.
+  for (let index = 0; index < 4; index++) await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  const current = readTasks()[0]
+  expect(current.status).toBe(cause === 'cancel' ? 'cancelled' : 'failed')
+  if (cause === 'revoke') expect(current.error).toContain('未授权')
+  if (cause === 'timeout') expect(current.error).toContain('截止时间')
+  expect(current.steps[1].status).toBe('pending')
+  expect(mocks.emit.mock.calls.some(([, event]) => event === 'companion:transient-message')).toBe(false)
+})
+
+it('runs an expanded read suffix without replaying its persisted write prefix', async () => {
+  const task = createAgentTaskFromDraft({
+    title: '待办与查询', goal: '只建立一次待办后核对查询',
+    steps: [
+      { title: '建立待办', action: 'tool.call', toolName: 'todo.create', arguments: { title: '保留这一次写入' } },
+      { title: '核对状态', action: 'tool.call', toolName: 'todo.list', arguments: { status: 'old-format' }, failurePolicy: 'replan' },
+    ],
+  }, new Date(), new Set(['todo.create', 'todo.list']))
+  installTasks([task])
+  const data = useLibraryStore.getState().data
+  data.companion.permissions.writePolicy = 'balanced'
+  data.companion.provider.providerId = 'custom'
+  data.settings.trust.externalAiProcessing = true
+  mocks.generate.mockResolvedValue({ type: 'tool_call', call: { id: 'change', name: 'task.replace_read_steps', arguments: {
+    replaceCount: 1, steps: [
+      { title: '重新读取待办', toolName: 'todo.list', arguments: { status: 'all' } },
+      { title: '查作业', toolName: 'assignment.list', arguments: { status: 'pending' } },
+    ],
+  } } })
+  render(<AgentTaskRuntime />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(readTasks()[0]).toMatchObject({ status: 'completed', replanCount: 1, steps: [
+    { id: task.steps[0].id, status: 'completed' }, { toolName: 'todo.list', status: 'completed' }, { toolName: 'assignment.list', status: 'completed' },
+  ] })
+  expect(useLibraryStore.getState().data.planner.todos.filter(item => item.title === '保留这一次写入')).toHaveLength(1)
 })

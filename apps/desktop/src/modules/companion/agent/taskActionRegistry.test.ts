@@ -180,4 +180,43 @@ describe('TaskActionRegistry', () => {
     })).rejects.toBeInstanceOf(TaskBusinessFailure)
     expect(execute).not.toHaveBeenCalled()
   })
+  it('checks the original read permission again when a later step consumes its saved result', async () => {
+    const data = createSeedLibrary()
+    data.companion.permissions.fullAccess = false
+    data.companion.permissions.todos = false
+    const task = createAgentTaskFromDraft({
+      title: '复用结果', goal: '核对权限撤销后的产物来源',
+      steps: [
+        { title: '旧读取', action: 'tool.call', toolName: 'todo.list', arguments: {} },
+        { title: '后续读取', action: 'tool.call', toolName: 'test.next', arguments: { id: '{{steps.0.0.id}}' } },
+      ],
+    }, new Date(), new Set(['todo.list', 'test.next']))
+    task.steps[0] = { ...task.steps[0], status: 'completed', result: [{ id: 'private-id' }] }
+    const next = vi.fn()
+    const tools = createCompanionToolRegistry().register({
+      definition: { name: 'test.next', description: 'read', inputSchema: objectSchema, capability: 'read', risk: 'read_only', scope: 'none' },
+      execute: next,
+    })
+    const actions = new TaskActionRegistry(tools, new AgentPermissionEngine({
+      policy: { autoAllow: ['read'] }, resourcePermissions: data.companion.permissions, access: buildAgentAccess(data, []),
+    }), {} as AgentApplicationServices, 'revoked', vi.fn())
+    await expect(actions.execute(task.steps[1], task, 1)).rejects.toThrow('前序结果的授权已改变')
+    expect(next).not.toHaveBeenCalled()
+  })
+  it('rejects a replanned read if its resolved dependency repeats actual prior arguments', async () => {
+    const toolName = 'test.read'
+    const execute = vi.fn()
+    const tools = new AgentToolRegistry().register({
+      definition: { name: toolName, description: 'read', inputSchema: objectSchema, capability: 'read', risk: 'read_only', scope: 'none' },
+      execute,
+    })
+    const task = createAgentTaskFromDraft({ title: '读取一次', goal: '核对重规划去重', steps: [
+      { title: '已完成', action: 'tool.call', toolName, arguments: { id: 'same-id' } },
+      { title: '待核对', action: 'tool.call', toolName, arguments: { id: '{{steps.0.id}}' } },
+    ] }, new Date(), new Set([toolName]))
+    task.steps[0] = { ...task.steps[0], status: 'completed', result: { id: 'same-id' } }
+    task.steps[1].replanned = true
+    await expect(taskRegistry(tools).execute(task.steps[1], task, 1)).rejects.toThrow('重复')
+    expect(execute).not.toHaveBeenCalled()
+  })
 })

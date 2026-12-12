@@ -19,6 +19,7 @@ const ttlFor = (payload: LinkPayload) => {
 
 export class DeviceLinkClient {
   private listeners = new Set<() => void>()
+  private nativeFileReceipts = new Set<string>()
   private keys = new Map<string, { publicKey: string; promise: Promise<CryptoKey> }>()
   private readonly tasks = new LinkTaskLifecycle(this)
   private readonly lifecycle = new AbortController()
@@ -290,6 +291,7 @@ export class DeviceLinkClient {
       let payload: LinkPayload
       try { payload = await this.openEnvelope(envelope.from, envelope) }
       catch { receipts.push(envelope.id); continue }
+      if (payload.type === 'file') this.options.retainNativeFileOffer?.(envelope)
       await this.receive(envelope, payload)
       await this.vault.set(`receipt/${envelope.id}`, envelope.expires)
       receipts.push(envelope.id)
@@ -311,8 +313,12 @@ export class DeviceLinkClient {
       })
       if (created && row) {
         if (payload.type === 'notification' || payload.type === 'snippet') this.options.onIncomingEvent?.(row)
-        if (payload.type === 'file' && payload.size === 0 && this.options.autoReceiveFile?.(row)) {
-          void this.files.transfer(route.id)
+        if (payload.type === 'file') {
+          const field = this.fileUploadMarker(route.from, route.id)
+          const marker = await this.vault.get<{ key: string; expires: number }>(field)
+          if (marker) await this.vault.set(field, undefined)
+          const uploaded = marker && marker.expires > Date.now()
+          if ((payload.size === 0 || uploaded) && this.options.autoReceiveFile?.(row)) void this.files.transfer(route.id)
         }
 
       }
@@ -338,6 +344,10 @@ export class DeviceLinkClient {
     if (payload.type === 'file_status') {
       if (payload.state === 'uploaded') {
         const row = await this.row(payload.file)
+        if (!row) {
+          const key = this.fileUploadMarker(route.from, payload.file)
+          await this.vault.set(key, { key, expires: route.expires })
+        }
         if (row?.payload.type === 'file' && row.route.from === route.from && row.route.to === this.view.me
           && !['verified', 'cancelled', 'rejected', 'downloading'].includes(row.transfer ?? '')
           && this.options.autoReceiveFile?.(row)) {
@@ -350,6 +360,30 @@ export class DeviceLinkClient {
         && (row.route.to === route.from || payload.state === 'cancelled')
         ? { ...row, transfer: payload.state, answer: payload.text } : row)
     }
+  }
+
+  private fileUploadMarker(from: string, file: string) { return `file-upload/${from}/${file}` }
+
+  async importNativeFileReceipts() {
+    if (!this.options.readNativeFileReceipts || this.stopped) return
+    const receipts = this.options.readNativeFileReceipts()
+    let changed = false
+    for (const receipt of receipts) {
+      const { route, payload, savedPath, at } = receipt
+      if (!validRoute(route) || route.to !== this.view.me || !validPayload(payload) || payload.type !== 'file'
+        || typeof savedPath !== 'string' || !savedPath || savedPath.length > 2048 || !Number.isSafeInteger(at)
+        || this.nativeFileReceipts.has(route.id)) continue
+      await this.vault.change<DeviceLinkRow>(`rows/${route.id}`, row => {
+        if (row && (row.route.from !== route.from || row.route.to !== route.to || row.route.expires !== route.expires
+          || row.payload.type !== 'file' || row.payload.digest !== payload.digest || row.payload.size !== payload.size
+          || row.payload.name !== payload.name || row.payload.mime !== payload.mime || row.payload.task !== payload.task)) return row
+        const verified = { ...(row ?? newRow(route, payload, 'received')), at: row?.at ?? at, transfer: 'verified' as const, progress: 100, savedPath, answer: undefined }
+        changed ||= row?.transfer !== 'verified' || row.savedPath !== savedPath
+        return verified
+      })
+      this.nativeFileReceipts.add(route.id)
+    }
+    if (changed) await this.refresh()
   }
 
   tick() {
@@ -390,6 +424,10 @@ export class DeviceLinkClient {
     if (cached?.length) this.publish({ peers: cached, ready: true })
     const now = Date.now()
     await this.tasks.restore(now)
+    await this.importNativeFileReceipts()
+    for (const marker of await this.vault.entries<{ key: string; expires: number }>('file-upload/')) {
+      if (marker.expires <= now) await this.vault.set(marker.key, undefined)
+    }
     for (const row of await this.vault.entries<DeviceLinkRow>('rows/')) {
       if (row.payload.type === 'notification' && row.route.expires + 86_400_000 < now) {
         await this.vault.set(`rows/${row.route.id}`, undefined)
@@ -404,9 +442,11 @@ export class DeviceLinkClient {
   }
 
   private async syncOnce(waitMs: number) {
+    await this.importNativeFileReceipts()
     await this.ensureReady()
     await this.flushOutbox()
     let ack = await this.poll([], waitMs)
+    await this.importNativeFileReceipts()
     for (let batch = 0; ack.length && batch < 4; batch++) ack = await this.poll(ack, 0)
     await this.tasks.publishPendingNotices()
     await this.flushOutbox()

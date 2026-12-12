@@ -1,3 +1,4 @@
+import { requestsForm } from './forms/model'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { interpretLiveStatus, isBilibiliActivityRequest } from '../../domain/liveStatusIntent'
 import { parseLiveRoomIntent } from '../companion/agent/liveRoomIntent'
@@ -13,6 +14,7 @@ export function isBrowserConnectionCheck(message: string) {
 export function browserObjective(message: string, companionName?: string): BrowserObjective | undefined {
   message = stripCompanionAddress(message, companionName).normalize('NFKC')
   if (discussion.test(message) || isBrowserConnectionCheck(message)) return
+  if (requestsForm(message)) return 'page'
   if (isBilibiliActivityRequest(message)) return 'updates'
   const live = interpretLiveStatus(message)
   if (live?.kind === 'followed') return 'followed_live'

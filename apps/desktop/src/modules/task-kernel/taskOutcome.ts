@@ -11,6 +11,9 @@ export class TaskStepBlocked extends Error {
 
 /** A failure reported by the destination, distinct from a lost dispatch receipt. */
 export class TaskBusinessFailure extends Error {}
+export class TaskAccessDenied extends TaskBusinessFailure {}
+export class TaskArgumentError extends TaskBusinessFailure {}
+export class TaskDuplicateRead extends TaskArgumentError {}
 
 export interface DeviceTaskReceipt {
   phase?: unknown

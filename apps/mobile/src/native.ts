@@ -11,6 +11,9 @@ export interface MobileNative {
   linkSave?(id: string): void
   linkDiscard?(id: string): void
   linkAutoSave?(id: string, name: string, mime: string): string
+  linkCommitReceivedFile?(id: string, route: string, payload: string): string
+  linkReceivedFiles?(space: string, device: string): string
+  linkRetainFileOffer?(envelope: string): boolean
   linkOpenSaved?(target: string): boolean
   linkPublicKey?(): string
   linkSeal?(peerId: string, peerPublicKey: string, aadB64: string, dataB64: string): string

@@ -145,7 +145,7 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
     .register({
       definition: {
         name: 'task.create',
-        description: '为需要多个步骤、等待、页面切换、旁白、录屏或组合多个现有 Tool 的目标创建可暂停恢复的后台任务。普通 Tool 用 tool.call、toolName 和 arguments 表示；后续步骤可用 {{last.id}} 或 {{steps.0.id}} 引用先前结果',
+        description: '创建持久的多步骤后台任务。普通 Tool 用 tool.call。条件等待用 wait_until 轮询本机只读工具。可用 {{last.id}} 或 {{steps.0.id}} 引用核验过的前序结果，或用 {{steps.0.artifact.path}} 引用本任务已保存的唯一产物。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -154,16 +154,22 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
             schedule: { type: 'object', description: '仅明确要求预约时提供。支持已授权网站 browser.query 只读核验（text 填简短目标，不含时间安排、隐私原文或凭据，不可下载，结果不传给其他步骤）、待办、作业、课程、日程的本机列表查询，或固定旁白提醒。应用运行时执行，错过多轮只补最近一次。', required: ['at', 'repeat'], additionalProperties: false,
               properties: { at: { type: 'string', description: '首次执行北京时间，例如 2026-12-13T20:00:00+08:00' }, repeat: { type: 'string', enum: ['once', 'daily', 'weekly'] } } },
             steps: { type: 'array', items: { type: 'object', properties: {
-              title: { type: 'string', minLength: 1 }, action: { type: 'string', enum: ['browser.query', 'app.open', 'speech.say', 'wait', 'screen.record_start', 'screen.record_stop', 'tool.call'] },
+              title: { type: 'string', minLength: 1 }, action: { type: 'string', enum: ['browser.query', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'] },
               failurePolicy: { type: 'string', enum: ['retry', 'replan', 'ask', 'stop'] }, destination: { type: 'string', enum: agentDestinations },
               text: { type: 'string' }, durationMs: { type: 'number', minimum: 250, maximum: 60000 }, source: { type: 'string', description: 'desktop 或 window:窗口标题' }, fps: { type: 'number', minimum: 5, maximum: 60, description: '仅录屏开始步骤使用，默认 30' }, toolName: { type: 'string', description: 'tool.call 要执行的现有 Tool 名称' }, arguments: { type: 'object', description: '符合目标 Tool schema 的参数；可引用先前步骤结果', additionalProperties: true },
+              condition: { type: 'object', description: '仅 wait_until 使用。到期或失去权限时停止，仍不满足时重新排队。', required: ['toolName', 'arguments', 'operator'], additionalProperties: false, properties: {
+                toolName: { type: 'string', minLength: 1 }, arguments: { type: 'object', additionalProperties: true },
+                path: { type: 'string', description: '可选字段路径，如 0.status。省略时检查完整结果。' },
+                operator: { type: 'string', enum: ['empty', 'nonempty', 'equals'] }, equals: { type: 'string', description: 'equals 运算的 JSON 字面量，例如 true、3 或 "completed"。' },
+                intervalMs: { type: 'number', minimum: 5000, maximum: 3600000 }, timeoutMs: { type: 'number', minimum: 5000, maximum: 86400000 },
+              } },
             }, required: ['title', 'action'], additionalProperties: false } },
           },
           required: ['title', 'goal', 'steps'], additionalProperties: false,
         },
         capability: 'create', risk: 'medium', scope: 'none',
       },
-      execute: (args, services) => requireService(services.createTask, '自主任务')!(createAgentTaskFromDraft({ title: String(args.title), goal: String(args.goal), schedule: args.schedule, steps: args.steps as AgentTaskStepDraft[] }, new Date(), new Set(registry.definitions().filter(isTaskToolEligible).map((tool) => tool.name)))),
+      execute: (args, services) => requireService(services.createTask, '自主任务')!(createAgentTaskFromDraft({ title: String(args.title), goal: String(args.goal), schedule: args.schedule, steps: args.steps as AgentTaskStepDraft[] }, new Date(), registry.definitions().filter(isTaskToolEligible))),
     })
     .register({
       definition: { name: 'app.open', description: '打开一隅中的页面或具体视图；可携带日期、周/月范围、记录 ID、筛选或设置分区', inputSchema: { type: 'object', properties: { destination: { type: 'string', enum: agentDestinations, description: '受控页面目标' }, date: { type: 'string', description: '可选日期 YYYY-MM-DD' }, range: { type: 'string', enum: ['week', 'month'] }, targetId: { type: 'string' }, filter: { type: 'string' }, section: { type: 'string' } }, required: ['destination'], additionalProperties: false }, capability: 'presentation', risk: 'low', scope: 'none' },

@@ -6,6 +6,7 @@ const messages: Record<string, string> = {
   BROWSER_MANAGED_LOGIN:'小鱼专用浏览器的账号尚未登录或已失效。请在浏览器设置中点对应网站“登录”，完成后点“结束登录”。日常Edge账号不会自动继承。',
   BROWSER_LOGIN_ACTIVE:'专用浏览器正在手动登录。请完成登录后回到设置点“结束登录”，再查询；不会自动切走你的登录窗口。',
   BROWSER_RUNTIME_INTEGRITY:'专用浏览器运行文件校验未通过，已停止执行。请更新或重新安装一隅，不会继续运行被改变的文件。',
+  BROWSER_FORM_UNAVAILABLE:'当前页面没有可供核对的普通表单。',
   BROWSER_STALE:'页面或控件已经变化，旧操作引用已作废；需要重新观察后再操作。',
   BROWSER_ACTION_BLOCKED:'控件尚不能安全点击，没有派发操作；可重新观察当前页面。',
   BROWSER_ACTION_UNKNOWN:'已经尝试操作，但页面结果尚未确认。本轮只能观察核验，不能重新执行。',

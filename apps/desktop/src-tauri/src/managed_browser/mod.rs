@@ -1,6 +1,7 @@
 mod assets;
 mod attachment;
 mod creator_activity;
+pub(crate) mod forms;
 mod job;
 mod worker;
 mod policy;
@@ -66,10 +67,12 @@ fn execute(app:&AppHandle,runtime:&Runtime,expected:u64,command:Value)->Result<V
         let output=worker.call(command.clone(),&runtime.epoch,expected)?;
         if command["kind"]=="login"{worker.login=true;}else if command["kind"]=="finish"||command["kind"]=="request"{worker.login=false;}
         if command["kind"]=="record"{worker.recording=!output.is_null();}
-        if runtime.epoch.load(Ordering::SeqCst)!=expected{return Err("BROWSER_CANCELLED:".into())}Ok(output)
+        if runtime.epoch.load(Ordering::SeqCst)!=expected{
+            return Err(if command["kind"]=="form"&&command["request"]["kind"]=="commit"{"BROWSER_FORM_UNKNOWN:"}else{"BROWSER_CANCELLED:"}.into())
+        }Ok(output)
     })();
     // Broken/cancelled workers cannot leave stale output or browser instances.
-    if result.as_ref().is_err_and(|error:&String|!["BROWSER_BUSY:","BROWSER_LOGIN_ACTIVE:","BROWSER_STALE:","BROWSER_ACTION_BLOCKED:","BROWSER_ACTION_UNKNOWN:","BROWSER_PAGE_PENDING:","BROWSER_ARGUMENT:","BROWSER_SITE_PERMISSION:"].contains(&error.as_str())){*slot=None;}
+    if result.as_ref().is_err_and(|error:&String|!["BROWSER_BUSY:","BROWSER_LOGIN_ACTIVE:","BROWSER_STALE:","BROWSER_ACTION_BLOCKED:","BROWSER_ACTION_UNKNOWN:","BROWSER_FORM_UNAVAILABLE:","BROWSER_PAGE_PENDING:","BROWSER_ARGUMENT:","BROWSER_SITE_PERMISSION:"].contains(&error.as_str())){*slot=None;}
     result
 }
 #[tauri::command]

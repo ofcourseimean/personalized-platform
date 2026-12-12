@@ -81,6 +81,7 @@ export class AgentPermissionEngine {
     if (tool.capability === 'delete' || tool.capability === 'system' || tool.risk === 'high' || tool.risk === 'critical') return { allowed: false, reason: '高风险、删除或系统操作不向伙伴开放' }
     if (tool.capability === 'external' && tool.scope !== 'web') return { allowed: false, reason: '未登记的外部能力不向伙伴开放' }
     const full = this.environment.resourcePermissions.fullAccess
+    if (tool.name === 'browser.review_form' && !full && !this.environment.resourcePermissions.writeActions) return { allowed:false, reason:'未开启写入操作' }
     if ((tool.scope === 'fortune' || tool.scope === 'truth') && !full) return { allowed: false, reason: '请先在 AI 伙伴设置中开启“完整程序权限”以使用本地抽签或抽卡' }
     if (tool.scope === 'active_work' && !this.environment.access.activeWorkAllowed) return { allowed: false, reason: '当前作品未授权给伙伴访问' }
     if (tool.scope === 'records' && !full && !this.environment.resourcePermissions.records) return { allowed: false, reason: '人物资料未授权给伙伴读取' }

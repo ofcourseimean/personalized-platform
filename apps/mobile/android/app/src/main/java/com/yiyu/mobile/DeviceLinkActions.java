@@ -215,6 +215,22 @@ final class DeviceLinkActions {
         }
     }
 
+    String commitReceived(String id, String route, String payload) {
+        if (route == null || payload == null || route.length() > 512 || payload.length() > 1024) return "";
+        final Stage current;
+        synchronized (this) {
+            if (stage == null || !stage.id.equals(id) || stage.selecting || closed) return "";
+            current = stage; stage = null;
+        }
+        try (FileInputStream input = new FileInputStream(current.file)) {
+            LinkFileOffer offer = LinkFileOffer.parse(new JSONObject(route), new JSONObject(payload));
+            JSONObject config = LinkBackgroundClient.readConfig(activity);
+            if (config == null || !offer.name().equals(current.name) || offer.size() != current.size) return "";
+            return LinkReceivedFiles.save(activity, config, offer, input);
+        } catch (Exception unavailable) { return ""; }
+        finally { current.file.delete(); }
+    }
+
     static JSONObject saveBytesToDownloads(Context context, String name, String mime, byte[] data) throws Exception {
         try (ByteArrayInputStream input = new ByteArrayInputStream(data)) {
             return saveStreamToDownloads(context, name, mime, input);

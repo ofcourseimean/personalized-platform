@@ -6,7 +6,8 @@ import { sendCompanionTurn } from '../../companion/companionConversation'
 import { forgetBrowserTurn } from '../taskSession'
 import type { AgentModelRequest } from '../../companion/agent/types'
 
-const calls = vi.hoisted(() => ({ native: vi.fn(), generate: vi.fn() }))
+const calls = vi.hoisted(() => ({ review: vi.fn(), native: vi.fn(), generate: vi.fn() }))
+vi.mock('../forms/panel', () => ({ requestReview: calls.review }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: calls.native }))
 vi.mock('../../../infrastructure/companionProvider', () => ({
   createCompanionProvider: () => ({ id: 'deepseek', generate: calls.generate, testConnection: async () => '' }),
@@ -147,4 +148,44 @@ it('recovers a missing excerpt, locates the matching private control and reads i
   })
   expect(await sendCompanionTurn('去测试学堂查一下高等数学的矩阵作业什么时候截止')).toContain('截止 12月1日')
   expect(turn).toBe(4)
+})
+
+it.each(['verified','cancelled','revoked','uncertain','stale','invented'])('requires a local review before one form submission (%s)', async mode => {
+  const origin = 'https://lesson.example.com'
+  const data = useLibraryStore.getState().data
+  useLibraryStore.setState({data:{...data,companion:{...data.companion,permissions:{...data.companion.permissions,writeActions:true}}}})
+  useLibraryStore.getState().setCompanionBrowser({
+    sites:[origin],interactionSites:[origin],semanticRouting:false,profiles:[{origin,label:'测试学堂',role:'portal'}],
+  })
+  calls.review.mockImplementation(async () => {
+    if (mode==='revoked') useLibraryStore.getState().setCompanionBrowser({interactionSites:[]})
+    return mode==='cancelled' ? undefined : {values:{'field-1':'本机输入值'}}
+  })
+  calls.native.mockImplementation(async (command,args) => {
+    if (command==='managed_browser_configure') return {epoch:7}
+    const req=args.request
+    if (command==='managed_browser_form') {
+      if (req.kind==='preview') return {origin,previewId:'preview',destination:origin+'/submit'}
+      if (mode==='uncertain') throw new Error('offline')
+      return {status:'verified', evidence:'私密回执'}
+    }
+    const data=req.kind==='tabs'?[{tabId:3}]:{origin,tabId:3,observationId:'observed',url:origin+'/form',title:'报名',text:'报名表',controls:[]}
+    return {verified:true,privateBrowser:true,origin,data}
+  })
+  calls.generate.mockImplementation(async () => mode==='invented'?{type:'text',text:'报名成功'}:{
+    type:'tool_call',call:{id:'review',name:'browser.review_form',arguments:{origin,tabId:3,observationId:mode==='stale'?'old':'observed'}}})
+  const turn = sendCompanionTurn('去测试学堂提交报名表单')
+  if (mode==='revoked') {
+    await expect(turn).rejects.toThrow('设置已改变')
+    expect(calls.review).toHaveBeenCalledOnce()
+    expect(calls.native.mock.calls.some(([,args])=>args?.request?.kind==='commit')).toBe(false)
+    return
+  }
+  const reply = await turn
+  expect(reply).toContain(mode==='verified'?'业务回执编号':mode==='uncertain'?'避免重复提交':'没有提交')
+  expect(calls.generate.mock.calls[0][0].tools.some((tool:{name:string})=>tool.name==='browser.review_form')).toBe(true)
+  const commits=calls.native.mock.calls.filter(([name,args])=>name==='managed_browser_form' && args.request.kind==='commit')
+  expect(commits).toHaveLength(['verified','uncertain'].includes(mode)?1:0)
+  if (commits.length) expect(commits[0][1]).toEqual({expectedEpoch:7,request:{kind:'commit',origin,tabId:3,previewId:'preview',confirmed:true,values:{'field-1':'本机输入值'}}})
+  expect(JSON.stringify([calls.generate.mock.calls,useLibraryStore.getState().data,reply])).not.toMatch(/本机输入值|私密回执/u)
 })

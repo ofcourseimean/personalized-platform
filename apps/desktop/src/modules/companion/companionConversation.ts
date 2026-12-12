@@ -1,3 +1,5 @@
+import { createFormTool } from '../browser-connection/forms/tool'
+import { requestsForm } from '../browser-connection/forms/model'
 import type { CompanionMessage, CompanionVideoState } from '../../domain/models'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { needsLiveStatusTarget } from '../../domain/liveStatusIntent'
@@ -73,6 +75,15 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     : undefined
   const chosenSite = prepared?.chosenTask ?? (pendingRoute ? await pendingRoute : undefined)
   const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled ? '' : taskText, chosenSite)
+  const formTurn = !operation && !scheduled && !folderFlow && !options.resumeBrowserTask
+    && services.browserTaskGoal?.objective === 'page' && !services.browserTaskGoal.creator && requestsForm(userText)
+  if (formTurn && !services.browserTaskGoal?.clarification) {
+    const {browser,permissions} = data.companion
+    const task = services.browserTaskGoal!
+    if (browser?.backend === 'managed' && task.origins.length === 1 && task.interactionAllowed
+        && (permissions.fullAccess || permissions.writeActions) && !task.downloadAllowed) registry.register(createFormTool(userText))
+    else services.browserTaskGoal = {...task,clarification:'请指定一个已允许页面操作的网站，使用小鱼专用浏览器并开启写入权限。下载和提交请分两次进行。'}
+  }
   const privateBrowserQuery = Boolean(services.browserTaskGoal) || operation?.scope === 'browser'
   const displayTransient = (role: CompanionMessage['role'], content: string) => {
     if (options.signal?.aborted) return
@@ -161,7 +172,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       folderFlow,
     })
     if (operation) finishOperationTurn(result, options.onOperationReceipt)
-    else if (!scheduled && !folderFlow) offerOperationTraining(clean, result)
+    else if (!formTurn && !scheduled && !folderFlow) offerOperationTraining(clean, result)
     const askingForStreamer = result.execution.phase === 'clarifying' && needsLiveStatusTarget(stripCompanionAddress(clean, data.companion.name))
     if (!operation && !options.signal?.aborted && (askingForStreamer || result.audit.some(entry => entry.toolName === 'web.live_status' || entry.toolName === 'web.search'))) {
       rememberLiveStatusTarget(clean, data.companion.name, taskChannel)
@@ -171,7 +182,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       const role=browserTask.objective==='mail'?'mail':browserTask.objective==='page'&&/(?:通知|公告|门户)/u.test(clean)?'portal':undefined
       if(role)useLibraryStore.getState().setCompanionBrowser({preferredSites:{...useLibraryStore.getState().data.companion.browser?.preferredSites,[role]:browserTask.origins[0]}})
     }
-    if(!operation&&!options.signal?.aborted&&(!browserTask?.downloadAllowed||result.execution.phase==='clarifying'))rememberBrowserTurn(browserTask,useLibraryStore.getState().data.companion,taskChannel,clean)
+    if(!formTurn&&!operation&&!options.signal?.aborted&&(!browserTask?.downloadAllowed||result.execution.phase==='clarifying'))rememberBrowserTurn(browserTask,useLibraryStore.getState().data.companion,taskChannel,clean)
     const transientReply = operation || folderFlow || privateBrowserQuery || result.audit.some(entry => entry.toolName.startsWith('browser.') && entry.toolName !== 'browser.status') || !data.settings.trust.retainConversationHistory
     if (transientReply) displayTransient('companion', result.text)
     else if (!options.signal?.aborted) {
@@ -182,7 +193,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     }
     const handoff=services.browserHandoff?.()
     const browserVerified=result.audit.some(item=>['browser.verify','browser.verify_collection'].includes(item.toolName)&&item.resultStatus==='success')
-    if(handoff&&!browserVerified&&!operation&&!options.signal?.aborted)armBrowserHandoff(channel,clean,handoff.origin,handoff.epoch)
+    if(!formTurn&&handoff&&!browserVerified&&!operation&&!options.signal?.aborted)armBrowserHandoff(channel,clean,handoff.origin,handoff.epoch)
     return result.text
   } finally {
     if(options.signal?.aborted){forgetBrowserTurn(taskChannel);clearFolderChoice(taskChannel);clearLiveStatusTarget(taskChannel)}

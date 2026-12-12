@@ -12,7 +12,20 @@ export class ProgressMemory {
   private recent: string[] = []
   private previous?: { screen: string; operation: string; index: number }
   private repeats = 0
-  private evidence = new Map<number, string[]>()
+  private evidence = new Map<number, {id:string;quote:string}[]>()
+  private nextId = 0
+  private switches = new Set<string>()
+
+  resolve(id:string, destination:number) {
+    for (const [source,items] of this.evidence) {
+      const fact = items.find(item => item.id === id)
+      if (source !== destination && fact) return {source, text:fact.quote}
+    }
+    throw new Error('跨窗口引用不属于本次任务或已过期')
+  }
+  repeatedSwitch(from:number,to:number,quote?:string) {
+    return this.switches.has(JSON.stringify([from,to,quote]))
+  }
 
   context(last: string) {
     const history = this.recent.length ? '\n近期动作：' + this.recent.join(' → ') : ''
@@ -20,9 +33,10 @@ export class ProgressMemory {
     return last + history + facts
   }
   switched(from: number, to: number, quote?: string) {
+    this.switches.add(JSON.stringify([from,to,quote]))
     if (quote) {
       const facts = this.evidence.get(from) ?? []
-      this.evidence.set(from, [...facts.filter(item => item !== quote), quote].slice(-3))
+      this.evidence.set(from, [...facts.filter(item => item.quote !== quote), {id:'fact-'+(++this.nextId), quote}].slice(-3))
     }
     this.record('切换到窗口 ' + to)
     this.previous = undefined
@@ -31,6 +45,7 @@ export class ProgressMemory {
   private record(label: string) { this.recent = [...this.recent, label].slice(-6) }
 
   dispatched(screen: TakeoverObservation, action: TakeoverAction) {
+    this.switches.clear()
     this.previous = { screen: screenKey(screen), operation: action.operation,
       index: screen.controls.findIndex(item => item.id === action.elementId) }
     this.record('窗口 ' + (screen.windowIndex ?? 0) + ' ' + action.operation)

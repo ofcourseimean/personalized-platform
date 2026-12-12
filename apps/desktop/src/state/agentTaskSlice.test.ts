@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentTask } from '../domain/models'
+import { restoreAgentTasks } from '../domain/agentTaskState'
 import { createSeedLibrary } from '../domain/seed'
 import { createAgentTaskSlice } from './agentTaskSlice'
 import type { LibraryStore } from './libraryStoreTypes'
@@ -92,5 +93,17 @@ describe('agent task state', () => {
     stopped.actions.cancelAgentTask(initial.id)
     await stopped.actions.settleAgentTaskWait(initial.id, 'remote-a', { result: { phase: 'completed' } })
     expect(stopped.read()[0].status).toBe('cancelled')
+  })
+  it('resumes a read-only condition checkpoint after a process restart and blocks legacy in-flight writes', () => {
+    const initial = task()
+    const conditionCheck = { attempts: 3, deadline: Date.now() + 1000 }
+    const [waiting, legacy] = restoreAgentTasks([
+      { ...initial, status: 'running', runId: 'condition-run', currentStep: 0, steps: [
+        { id: 'condition', title: '等待数据', action: 'wait_until', status: 'running', failurePolicy: 'stop', conditionCheck },
+      ] },
+      { ...initial, status: 'running', currentStep: 0, steps: [{ ...initial.steps[3], status: 'running' }] },
+    ])
+    expect(waiting).toMatchObject({ status: 'queued', runId: undefined, steps: [{ status: 'pending', conditionCheck }] })
+    expect(legacy).toMatchObject({ status: 'paused', steps: [{ status: 'pending', blocked: 'uncertain' }] })
   })
 })

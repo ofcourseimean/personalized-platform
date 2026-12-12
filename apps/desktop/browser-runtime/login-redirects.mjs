@@ -4,6 +4,13 @@ import { networkPolicy } from './policy.mjs'
 // response-stage guard checks Location BEFORE the browser can forward a login
 // POST (307/308) or navigate elsewhere. No response bodies/credentials are read.
 const installed=new WeakMap()
+const redirectObservers = new WeakMap()
+
+export function observeManagedRedirects(page, observer) {
+  redirectObservers.set(page, observer)
+  return () => { if (redirectObservers.get(page) === observer) redirectObservers.delete(page) }
+}
+
 export async function protectLoginRedirects(page,site) {
   if(installed.has(page))return installed.get(page)
   const start=(async()=>{
@@ -15,6 +22,7 @@ export async function protectLoginRedirects(page,site) {
           const location=event.responseHeaders?.find(header=>header.name.toLowerCase()==='location')?.value
           if(event.responseStatusCode>=300&&event.responseStatusCode<400&&location){
             const next=new URL(location,event.request.url).href
+            redirectObservers.get(page)?.({ url: event.request.url, method: event.request.method, status: event.responseStatusCode, location: next })
             return await policy({
               request:()=>({url:()=>next,isNavigationRequest:()=>event.resourceType==='Document'||!['GET','HEAD','OPTIONS'].includes(event.request.method)}),
               continue:()=>session.send('Fetch.continueResponse',params),

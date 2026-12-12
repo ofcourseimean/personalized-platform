@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,9 +30,12 @@ final class PhoneTaskController {
     private long revision, requestId, windowDeadline, turnDeadline, appSwitchEarliestCheck;
     private PhoneTaskSnapshot snapshot;
     private PhoneTaskSnapshot.Control filledControl;
-    private String filledValue = "";
+    private PhoneTaskSnapshot.Control scrollAnchor;
+    private PhoneTaskScroll scroll;
+    private int scrollWindow, firstVisible = -1;
+    private String filledValue = "", pendingAction = "";
     private ChatBackend.Request request;
-    private boolean active, paused, switching, waitingForChange;
+    private boolean active, paused, switching, waitingForChange, unresolvedDispatch, earlierUnresolved;
 
     PhoneTaskController(PhoneTaskService service, String goal, List<PhoneTaskApps.App> apps, boolean localPreview, String remoteKey, BiConsumer<String, String> outcome) {
         this.service = service; this.goal = goal; this.apps = new ArrayList<>(apps); this.localPreview = localPreview; this.outcome = outcome; this.remoteKey = remoteKey;
@@ -43,7 +47,7 @@ final class PhoneTaskController {
         if (apps.isEmpty() || apps.size() > 5 || goal.isEmpty() || !service.unlocked() || !overlay.show()) { planner.shutdownNow(); return false; }
         active = true;
         turnDeadline = SystemClock.elapsedRealtime() + TURN_LIMIT;
-        main.postDelayed(() -> finish("expired", "已经达到本次代办时间上限，结果待核对。", false), TURN_LIMIT);
+        main.postDelayed(this::expire, TURN_LIMIT);
         if (!switchApp(initiator, 0)) { finish("failed", "没能打开所选 App。", true); return false; }
         return true;
     }
@@ -52,6 +56,7 @@ final class PhoneTaskController {
         if (next < 0 || next >= apps.size() || !valid()) return false;
         if (!PhoneTaskApps.open(context, apps.get(next))) return false;
         app = next; snapshot = null; switching = true; waitingForChange = false;
+        resetScroll();
         appSwitchEarliestCheck = SystemClock.elapsedRealtime() + 450;
         windowDeadline = SystemClock.elapsedRealtime() + WINDOW_WAIT;
         status("working", "正在打开「" + apps.get(app).label + "」");
@@ -67,6 +72,11 @@ final class PhoneTaskController {
         main.removeCallbacks(checkWindow);
         main.postDelayed(checkWindow, 180);
     }
+    void scrolled(AccessibilityEvent event) {
+        if (scroll == null || paused || !valid()) return;
+        scroll.onEvent(event);
+        if (waitingForChange) schedule(180);
+    }
     private void checkWindow() {
         if (!valid() || switching) return;
         AccessibilityNodeInfo root = service.currentApplication(apps.get(app).owner());
@@ -79,14 +89,19 @@ final class PhoneTaskController {
         if (!active) return false;
         if (!LinkRemoteTasks.authorized(remoteKey)) { stop("联动授权已结束，代办已停止。", true); return false; }
         if (!service.unlocked() || PhoneTaskService.get() != service) { stop("手机代办已停止。", true); return false; }
-        if (SystemClock.elapsedRealtime() >= turnDeadline) { finish("expired", "已经达到本次代办时间上限，结果待核对。", false); return false; }
+        if (SystemClock.elapsedRealtime() >= turnDeadline) { expire(); return false; }
         return true;
     }
 
     private PhoneTaskSnapshot read() {
         AccessibilityNodeInfo root = service.currentApplication(apps.get(app).owner());
         if (root == null) return null;
-        try { return PhoneTaskSnapshot.read(++revision, root); }
+        try {
+            if (scroll != null && scroll.firstVisible >= 0 && snapshot != null && snapshot.window == root.getWindowId()) {
+                return PhoneTaskSnapshot.read(++revision, root, scroll.target, scroll.firstVisible);
+            }
+            return PhoneTaskSnapshot.read(++revision, root, root.getWindowId() == scrollWindow ? scrollAnchor : null, firstVisible);
+        }
         catch (IllegalStateException | SecurityException error) { return null; }
         finally { root.recycle(); }
     }
@@ -100,24 +115,48 @@ final class PhoneTaskController {
             if ((switching || waitingForChange) && now < windowDeadline) { schedule(240); return; }
             pause("还没确认「" + apps.get(app).label + "」在前台。你可以打开它再继续。", false); return;
         }
+        if (switching) lastAction = "已核对目标 App 在前台。请从当前界面继续任务。";
         switching = false;
         if (next.sensitive) { pause("这一页包含受保护或登录控件。请自行处理，再点继续。", false); return; }
         if (!next.hasContent()) {
             if (now < windowDeadline && (snapshot == null || waitingForChange)) { schedule(240); return; }
             snapshot = next; pause("这一页没有可读控件。请在 App 内操作，再让我继续。", true); return;
         }
-        boolean verifiedFill = waitingForChange && verifyFill(next);
-        if (waitingForChange && !verifiedFill && snapshot != null && snapshot.key().equals(next.key())) {
-            if (now < windowDeadline) { schedule(230); return; }
-            pause("动作已发出，但还没看到界面变化。你可以核对现场，再决定是否继续。", true); return;
+        if (waitingForChange) {
+            if (!verifyPending(next)) {
+                if (now < windowDeadline) { schedule(230); return; }
+                pause("动作已发出，但没有核对到预期的界面证据。请核对现场后继续。", true); return;
+            }
+            clearPending();
         }
-        if (waitingForChange && !verifiedFill) lastAction = "界面在上一步后已变化，请按当前控件核对。";
-        filledControl = null; filledValue = "";
-        waitingForChange = false;
         snapshot = next;
         if (actions >= ACTION_LIMIT) { finish("uncertain", "本轮达到操作上限，当前结果还需核对。", false); return; }
         ask(next);
     }
+
+    private boolean verifyPending(PhoneTaskSnapshot next) {
+        if ("fill".equals(pendingAction)) {
+            if (!verifyFill(next)) return false;
+            unresolvedDispatch = earlierUnresolved;
+            return true;
+        }
+        if (scroll != null) {
+            if (!scroll.verified(next)) return false;
+            scrollAnchor = scroll.target; scrollWindow = next.window; firstVisible = scroll.firstVisible;
+            lastAction = "已核对所选区域发生滚动，请查看当前位置。";
+            return true;
+        }
+        if (snapshot == null || snapshot.key().equals(next.key())) return false;
+        lastAction = "操作后观察到新的界面，请核对用户目标是否达成。";
+        return true;
+    }
+
+    private void clearPending() {
+        if (scroll != null) { scroll.close(); scroll = null; }
+        waitingForChange = false; pendingAction = ""; filledControl = null; filledValue = "";
+    }
+
+    private void resetScroll() { clearPending(); scrollAnchor = null; firstVisible = -1; }
 
     private boolean verifyFill(PhoneTaskSnapshot next) {
         if (filledControl == null || snapshot == null || next.window != snapshot.window) return false;
@@ -182,10 +221,8 @@ final class PhoneTaskController {
         if (!answer.evidence.isEmpty()) memory.remember(current, appLabel, answer.evidence);
         switch (answer.action) {
             case "finish":
-                if (current.supportsEvidence(answer.evidence) || memory.hasQuote(answer.evidence)) {
-                    String result = PhoneActionPolicy.outbound(answer.text, 400);
-                    if (!result.isEmpty()) { finish("completed", result.contains(answer.evidence) ? result : "当前界面显示「" + answer.evidence + "」。", false); return; }
-                }
+                String source = current.supportsEvidence(answer.evidence) ? appLabel : unresolvedDispatch ? "" : memory.appForQuote(answer.evidence);
+                if (!source.isEmpty()) { finish("completed", PhoneTaskEvidence.present(source, answer.evidence), false); return; }
                 pause("暂时没有可核对的界面证据，请确认结果后再继续。", true); return;
             case "handoff":
                 pause("这一步需要你在「" + apps.get(app).label + "」里接手。完成后可以继续。", true); return;
@@ -214,12 +251,13 @@ final class PhoneTaskController {
             pause("当前界面没有可核对的操作目标，请在 App 内选择。", true); return;
         }
         String label = back ? "返回" : control.label;
-        if (memory.repeated(apps.get(app).label, observed, answer.action, label)) {
+        PhoneActionPolicy.Decision decision = PhoneActionPolicy.decide(answer.action, label, back ? "" : control.viewId,
+            !back && control.editable, !back && control.checkable, answer.text, goal);
+        int attemptsAllowed = unresolvedDispatch && decision == PhoneActionPolicy.Decision.CONFIRM ? 1 : 2;
+        if (memory.repeated(apps.get(app).label, observed, answer.action, targetLabel(control), attemptsAllowed)) {
             pause("这个页面上的同一步已重复尝试。请核对当前页面再继续。", true);
             return;
         }
-        PhoneActionPolicy.Decision decision = PhoneActionPolicy.decide(answer.action, label, back ? "" : control.viewId,
-            !back && control.editable, !back && control.checkable, answer.text, goal);
         if (decision == PhoneActionPolicy.Decision.HANDOFF) {
             pause("这一步需要你亲自操作。完成后可以继续。", true); return;
         }
@@ -228,15 +266,15 @@ final class PhoneTaskController {
             paused = true;
             String description = "fill".equals(answer.action) ? "将「" + PhoneActionPolicy.outbound(answer.text, 96) + "」填入「" + name + "」" : "操作「" + name + "」";
             status("waiting", "「" + apps.get(app).label + "」" + description + "？");
-            overlay.action("继续这步", () -> { paused = false; dispatch(observed, answer); });
+            overlay.action("继续这步", () -> { paused = false; dispatch(observed, answer, true); });
             overlay.action("我来操作", () -> pause("你可以先操作，完成后继续。", true));
             overlay.action("停止", () -> stop("手机代办已停止。", true));
             return;
         }
-        dispatch(observed, answer);
+        dispatch(observed, answer, false);
     }
 
-    private void dispatch(PhoneTaskSnapshot observed, PhoneTaskPlanner.Choice answer) {
+    private void dispatch(PhoneTaskSnapshot observed, PhoneTaskPlanner.Choice answer, boolean confirmed) {
         if (!valid() || paused) return;
         PhoneTaskSnapshot current = read();
         if (current == null || current.sensitive || !current.key().equals(observed.key())) {
@@ -244,34 +282,51 @@ final class PhoneTaskController {
         }
         AccessibilityNodeInfo root = service.currentApplication(apps.get(app).owner());
         if (root == null) { pause("前台界面已变化，这一步未执行。", false); return; }
-        boolean sent = false;
+        boolean sent = false, attempted = false;
         PhoneTaskSnapshot.Control control = observed.byId(answer.target);
         try {
             if (root.getWindowId() == observed.window && valid()) {
-                if ("back".equals(answer.action)) sent = service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
-                else {
+                if ("back".equals(answer.action)) {
+                    attempted = true;
+                    sent = service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                } else {
                     AccessibilityNodeInfo node = control == null ? null : PhoneTaskSnapshot.resolve(root, control, observed.owner);
-                    if (node != null) try { sent = PhoneTaskSnapshot.perform(node, answer.action, answer.text); } finally { node.recycle(); }
+                    if (node != null) try {
+                        if (PhoneTaskScroll.isScroll(answer.action)) scroll = new PhoneTaskScroll(node, observed, control, answer.action);
+                        attempted = true;
+                        sent = PhoneTaskSnapshot.perform(node, answer.action, answer.text);
+                    } finally { node.recycle(); }
                 }
             }
-        } catch (IllegalStateException | SecurityException ignored) { sent = false; }
+        } catch (IllegalStateException | SecurityException unavailable) {
+            if (attempted && confirmed) {
+                unresolvedDispatch = true;
+                memory.record(apps.get(app).label, observed, answer.action, targetLabel(control));
+            }
+        }
         finally { root.recycle(); }
         if (!sent) { pause("系统没有确认这次操作，请核对页面后继续。", true); return; }
-        memory.record(apps.get(app).label, observed, answer.action, control == null ? "返回" : control.label);
-        actions++; snapshot = observed; waitingForChange = true;
+        memory.record(apps.get(app).label, observed, answer.action, targetLabel(control));
+        actions++; snapshot = observed; waitingForChange = true; pendingAction = answer.action;
+        earlierUnresolved = unresolvedDispatch;
+        unresolvedDispatch |= confirmed;
         if ("fill".equals(answer.action)) { filledControl = observed.byId(answer.target); filledValue = answer.text; }
         windowDeadline = SystemClock.elapsedRealtime() + ("fill".equals(answer.action) ? 2_600 : WINDOW_WAIT);
         status("working", "正在核对这一步的结果");
         schedule(320);
     }
 
+    private static String targetLabel(PhoneTaskSnapshot.Control control) {
+        if (control == null) return "返回";
+        return control.label.isEmpty() ? "控件 " + control.id : control.label;
+    }
+
     private void pause(String message, boolean visual) {
         if (!valid()) return;
-        waitingForChange = false; switching = false; paused = true;
-        filledControl = null; filledValue = "";
+        clearPending(); switching = false; paused = true;
         cancelRequest(); main.removeCallbacks(observe);
         overlay.preview(null); status("waiting", message);
-        overlay.action("继续", () -> { if (!valid()) return; overlay.preview(null); paused = false; retries = 0; modelFailures = 0; schedule(160); });
+        overlay.action("继续", this::resume);
         if (visual && localPreview && service.canPreview()) overlay.action("预览", () -> {
             if (!valid() || !paused) return;
             PhoneTaskSnapshot current = read();
@@ -282,6 +337,24 @@ final class PhoneTaskController {
                 else PhoneTaskStatus.publish("waiting", "系统未提供该页面的画面，请直接在原 App 操作。");
             });
         });
+        overlay.action("停止", () -> stop("手机代办已停止。", true));
+    }
+
+    private void resume() {
+        if (!valid()) return;
+        for (int index = 0; index < apps.size(); index++) {
+            AccessibilityNodeInfo current = service.currentApplication(apps.get(index).owner());
+            if (current == null) continue;
+            current.recycle();
+            app = index; snapshot = null; resetScroll(); overlay.preview(null);
+            paused = false; retries = 0; modelFailures = 0;
+            lastAction = "用户继续代办，已重新核对选定 App，请根据当前界面操作。";
+            windowDeadline = SystemClock.elapsedRealtime() + WINDOW_WAIT;
+            schedule(160);
+            return;
+        }
+        status("waiting", "请打开本轮选定的任一 App，再点继续。");
+        overlay.action("继续", this::resume);
         overlay.action("停止", () -> stop("手机代办已停止。", true));
     }
 
@@ -305,12 +378,16 @@ final class PhoneTaskController {
             if (hide) { overlay.hide(); service.clear(this); }
             return;
         }
-        finish("cancelled", reason, hide);
+        finish(unresolvedDispatch ? "uncertain" : "cancelled", unresolvedDispatch ? reason + "此前操作可能已生效，请核对当前 App。" : reason, hide);
+    }
+
+    private void expire() {
+        finish(unresolvedDispatch ? "uncertain" : "expired", "已经达到本次代办时间上限，结果待核对。", false);
     }
 
     private void finish(String phase, String reason, boolean hide) {
         if (!active) return;
-        active = false; paused = true; snapshot = null; filledControl = null; filledValue = ""; goal = ""; apps.clear(); memory.clear();
+        active = false; paused = true; snapshot = null; resetScroll(); goal = ""; apps.clear(); memory.clear();
         cancelRequest(); planner.shutdownNow(); main.removeCallbacksAndMessages(null);
         overlay.preview(null);
         PhoneTaskStatus.publish(phase, reason);

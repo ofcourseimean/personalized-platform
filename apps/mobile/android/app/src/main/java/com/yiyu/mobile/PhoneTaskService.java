@@ -62,12 +62,15 @@ public final class PhoneTaskService extends AccessibilityService {
     private void observeEvents(boolean enabled) {
         android.accessibilityservice.AccessibilityServiceInfo config = getServiceInfo();
         if (config == null) return;
-        config.eventTypes = enabled ? AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOWS_CHANGED : 0;
+        config.eventTypes = enabled ? AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOWS_CHANGED | AccessibilityEvent.TYPE_VIEW_SCROLLED : 0;
         setServiceInfo(config);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         PhoneTaskController active = task;
-        if (active != null && active.active()) active.windowChanged();
+        if (active != null && active.active()) {
+            if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) active.scrolled(event);
+            else active.windowChanged();
+        }
     }
     boolean unlocked() {
         return getSystemService(PowerManager.class).isInteractive() && !getSystemService(KeyguardManager.class).isKeyguardLocked();

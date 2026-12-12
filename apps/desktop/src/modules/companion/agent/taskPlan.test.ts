@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAgentTaskFromDraft } from './taskPlan'
+import { createCompanionToolRegistry } from './tools'
+import type { AgentApplicationServices } from './applicationServices'
 
 describe('agent task plans', () => {
   it('creates a persistent executable plan', () => {
@@ -43,5 +45,24 @@ describe('agent task plans', () => {
       goal: '测试',
       steps: Array.from({ length: 33 }, (_, index) => ({ title: String(index), action: 'wait' as const })),
     })).toThrow('1–32')
+  })
+  it('exposes validated condition waits through task.create', async () => {
+    const registry = createCompanionToolRegistry()
+    const services = { createTask: (task: unknown) => task } as AgentApplicationServices
+    const action = { id: 'task', name: 'task.create', arguments: { title: '等待', goal: '等待待办',
+      steps: [{ title: '核对条件', action: 'wait_until', condition: { toolName: 'todo.list', arguments: {}, operator: 'equals', path: '0.completed', equals: 'true' } }],
+    } }
+    await expect(registry.execute(action, services)).resolves.toMatchObject({ success: true, data: {
+      status: 'queued', steps: [{ action: 'wait_until', condition: { intervalMs: 30000, timeoutMs: 600000 } }],
+    } })
+    action.arguments.steps[0].condition.toolName = 'todo.create'
+    action.arguments.steps[0].condition.arguments = { title: '不可由条件写入' }
+    await expect(registry.execute(action, services)).resolves.toMatchObject({ success: false })
+  })
+  it('rejects task arguments that refer to later steps', () => {
+    expect(() => createAgentTaskFromDraft({ title: '读取', goal: '确认依赖方向', steps: [
+      { title: '引用未来', action: 'tool.call', toolName: 'todo.list', arguments: { status: '{{steps.1.status}}' } },
+      { title: '后续查询', action: 'tool.call', toolName: 'todo.list', arguments: {} },
+    ] }, new Date(), createCompanionToolRegistry().definitions())).toThrow('本步之前')
   })
 })

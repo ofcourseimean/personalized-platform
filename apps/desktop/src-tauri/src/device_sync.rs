@@ -128,6 +128,8 @@ mod tests {
                     Err(error) => panic!("fixture accept: {error}"),
                 }
             };
+            // Windows may inherit nonblocking mode from the polling listener.
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut received = Vec::new();
             let mut buffer = [0u8; 1024];

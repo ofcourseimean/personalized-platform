@@ -1,6 +1,7 @@
 import type { AgentTask } from '../domain/models'
 import { interruptTaskStep, retainAgentTasks, uncertainTaskStep } from '../domain/agentTaskState'
 import type { LibraryStore } from './libraryStoreTypes'
+import { taskArtifactFromResult } from '../modules/task-kernel/taskArtifacts'
 import { commitLibraryData, type LibraryStoreSetter } from './persistence'
 
 type TaskActions = Pick<LibraryStore, 'addAgentTask' | 'updateAgentTask' | 'pauseAgentTask' | 'resumeAgentTask' | 'confirmAgentTaskStep' | 'cancelAgentTask' | 'clearFinishedAgentTasks' | 'settleAgentTaskWait'>
@@ -40,6 +41,7 @@ export function createAgentTaskSlice(get: () => LibraryStore, set: LibraryStoreS
       const failure = 'error' in receipt
       const uncertain = failure && receipt.uncertain
       const restartRecording = !failure && activeRecordingStart(task) >= 0
+      const artifact = failure ? undefined : taskArtifactFromResult(current, receipt.result)
       const steps = task.steps.map(step => step === current ? {
         ...step, status: uncertain ? 'pending' as const : failure ? 'failed' as const : 'completed' as const,
         blocked: uncertain ? 'uncertain' as const : undefined, remoteTaskId: undefined,
@@ -47,7 +49,7 @@ export function createAgentTaskSlice(get: () => LibraryStore, set: LibraryStoreS
         error: failure ? receipt.error : undefined, result: failure ? undefined : receipt.result,
       } : step)
       return {
-        ...task, steps, updatedAt: now,
+        ...task, steps, updatedAt: now, ...(artifact ? { artifacts: [...task.artifacts, artifact] } : {}),
         status: uncertain || restartRecording ? 'paused' : failure ? 'failed' : 'queued',
         error: failure ? receipt.error : restartRecording ? '远端已完成。继续时会重新开始录制。' : undefined,
       }

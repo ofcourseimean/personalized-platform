@@ -29,7 +29,7 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
   const needsConfirmation = task.status === 'paused' && Boolean(current?.confirmationRequired)
   const blocked = task.status === 'paused' && task.steps.some(step => step.blocked || step.dispatchPending)
   const resumable = (task.status === 'paused' || task.status === 'failed') && !needsConfirmation && !blocked
-  const waiting = task.status === 'queued' && current?.action === 'wait' && (current.waitUntil ?? 0) > Date.now()
+  const waiting = task.status === 'queued' && (current?.action === 'wait' || current?.action === 'wait_until') && (current.waitUntil ?? 0) > Date.now()
   return <section className={`agent-task-card ${compact ? 'compact' : ''} status-${task.status}`}>
     <header>
       <span className="agent-task-icon"><ListChecks size={14} /></span>
@@ -37,7 +37,7 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
       <b>{completed}/{task.steps.length}</b>
     </header>
     <progress max={100} value={progress} />
-    <p>{task.error || (waiting ? `将在 ${new Date(current.waitUntil!).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} 继续` : current?.title) || task.goal}</p>
+    <p>{task.error || (waiting ? `${new Date(current.waitUntil!).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} ${current.action === 'wait_until' ? '再次检查条件' : '继续执行'}` : current?.title) || task.goal}</p>
     {task.schedule && task.status !== 'cancelled' && <p>
       {task.schedule.summary && <>{task.schedule.summary} · </>}
       {task.status === 'completed' ? '已执行' : '计划时间'} {new Date(task.schedule.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）
