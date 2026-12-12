@@ -77,3 +77,9 @@ describe('automatic tool contract learning', () => {
     expect(automaticMethodHint('查资料',[{id:current.id},{id:'other'}],services)).toBeUndefined()
   })
 })
+
+it('does not train on partial remote receipts, pending actions or unverified page navigation', () => {
+  expect(deriveOperation('查询', trace(['device.run'], [{ phase: 'waiting' }]), definitions)).toBeUndefined()
+  expect(deriveOperation('查看待办', trace(['todo.list'], [{ phase: 'failed' }]), definitions)).toBeUndefined()
+  expect(deriveOperation('检查邮箱', trace(['browser.tabs', 'browser.act']), definitions)).toBeUndefined()
+})

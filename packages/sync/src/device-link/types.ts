@@ -8,11 +8,24 @@ export type LinkCryptoProvider = {
 }
 
 export type DeviceTaskOutcome = {
-  phase: 'completed' | 'submitted' | 'failed' | 'waiting' | 'uncertain'
+  phase: 'completed' | 'submitted' | 'failed' | 'waiting' | 'uncertain' | 'cancelled' | 'expired'
   answer: string
   attachment?: string
   choices?: TaskChoice[]
+  localChoicePaths?: Readonly<Record<string, string>>
+  /** A native executor already owns delivery of these receipts. */
+  nativeReported?: boolean
 }
+
+export type AutoExecuteTask = (
+  task: Extract<LinkPayload, { type: 'task' }>,
+  from: string,
+  taskId: string,
+  signal: AbortSignal,
+  reportProgress: (outcome: DeviceTaskOutcome) => Promise<void>,
+  expires: number,
+  selectedFilePath?: string,
+) => Promise<DeviceTaskOutcome | undefined>
 
 export type DeviceLinkReplyStatus = {
   ok: boolean
@@ -31,6 +44,8 @@ export type DeviceLinkRow = {
   answer?: string
   attachment?: string
   choices?: TaskChoice[]
+  localChoicePaths?: Readonly<Record<string, string>>
+  continuedBy?: string
   read?: boolean
   replyTo?: string
   replyStatus?: DeviceLinkReplyStatus
@@ -38,6 +53,11 @@ export type DeviceLinkRow = {
   progress?: number
   savedPath?: string
   owner?: string
+  autoDeferred?: boolean
+  cancelRequested?: boolean
+  cancelNoticePending?: boolean
+  interruptionNoticePending?: boolean
+  nativeTask?: boolean
 }
 
 export type DeviceLinkOptions = {
@@ -48,12 +68,13 @@ export type DeviceLinkOptions = {
   crypto?: LinkCryptoProvider
   autoReceiveFile?: (row: DeviceLinkRow) => boolean
   saveReceivedFile?: (name: string, blob: Blob, row: DeviceLinkRow) => Promise<string | undefined>
-  autoExecuteTask?: (task: Extract<LinkPayload, { type: 'task' }>, from: string, taskId: string) => Promise<DeviceTaskOutcome | undefined>
+  autoExecuteTask?: AutoExecuteTask
+  cancelNativeTask?: (id: string, from: string) => void
   replyNotification?: (request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string) => Promise<{ ok: boolean; note: string }>
   onIncomingEvent?: (row: DeviceLinkRow) => void
 }
 
-export type LinkOutbox = { packet: LinkEnvelope; fileSize?: number }
+export type LinkOutbox = { packet: LinkEnvelope; fileSize?: number; taskAttempted?: boolean }
 export type DeviceLinkPeer = { id: string; name: string; seen: number; identity?: LinkIdentity }
 export type DeviceLinkView = {
   peers: readonly DeviceLinkPeer[]

@@ -14,11 +14,13 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 public final class PhoneTaskService extends AccessibilityService {
     private static volatile PhoneTaskService current;
     static PhoneTaskService get() { return BuildConfig.PRIVATE_PHONE_USE ? current : null; }
     private PhoneTaskController task;
+    private String remoteTask;
     private boolean listening;
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { stop("锁屏后，手机代办已停止。", true); }
@@ -37,17 +39,26 @@ public final class PhoneTaskService extends AccessibilityService {
     }
 
     boolean start(Context initiator, String goal, java.util.List<PhoneTaskApps.App> apps, boolean preview) {
-        if (get() != this || !unlocked()) return false;
+        return start(initiator, goal, apps, preview, null, null);
+    }
+
+    boolean start(Context initiator, String goal, java.util.List<PhoneTaskApps.App> apps, boolean preview,
+                  String key, BiConsumer<String, String> outcome) {
+        if (get() != this || !unlocked() || active()) return false;
         stop("已结束上一个代办。", true);
-        task = new PhoneTaskController(this, goal, apps, preview);
-        if (!task.start(initiator)) { task = null; return false; }
+        remoteTask = key;
+        task = new PhoneTaskController(this, goal, apps, preview, key, outcome);
+        if (!task.start(initiator)) { task = null; remoteTask = null; return false; }
         observeEvents(true);
         return true;
     }
 
     boolean active() { return task != null && task.active(); }
-    void clear(PhoneTaskController finished) { if (task == finished) { task = null; observeEvents(false); } }
+    void clear(PhoneTaskController finished) { if (task == finished) { task = null; remoteTask = null; observeEvents(false); } }
     void stop(String reason, boolean hide) { if (task != null) task.stop(reason, hide); }
+    void cancelRemote(String key) {
+        if (key.equals(remoteTask)) stop("发起设备已停止手机代办。", true);
+    }
     private void observeEvents(boolean enabled) {
         android.accessibilityservice.AccessibilityServiceInfo config = getServiceInfo();
         if (config == null) return;

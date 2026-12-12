@@ -1,7 +1,6 @@
 package com.yiyu.mobile;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -9,8 +8,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
@@ -24,16 +21,17 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -119,25 +117,32 @@ final class DeviceLinkActions {
 
     static List<PhoneTaskApps.App> matchTaskApps(Context context, String goal) {
         String lower = goal.toLowerCase(Locale.ROOT);
-        List<PhoneTaskApps.App> all = PhoneTaskApps.available(context);
-        List<PhoneTaskApps.App> matched = new ArrayList<>();
-        for (PhoneTaskApps.App app : all) {
-            if (app.label.length() >= 2 && (goal.contains(app.label) || lower.contains(app.label.toLowerCase(Locale.ROOT)))) {
-                matched.add(app);
+        Map<PhoneTaskApps.App, Integer> matches = new LinkedHashMap<>();
+        Set<String> ambiguousLabels = new HashSet<>();
+        Set<String> labels = new HashSet<>();
+        for (PhoneTaskApps.App app : PhoneTaskApps.available(context)) {
+            String label = app.label.toLowerCase(Locale.ROOT);
+            int found = label.length() >= 2 ? appMention(lower, label) : -1;
+            if (found >= 0 && !labels.add(label)) ambiguousLabels.add(label);
+            for (String alias : APP_ALIASES.getOrDefault(app.owner(), new String[0])) {
+                int at = appMention(lower, alias);
+                if (at >= 0 && (found < 0 || at < found)) found = at;
             }
+            if (found >= 0) matches.put(app, found);
         }
-        for (Map.Entry<String, String[]> entry : APP_ALIASES.entrySet()) {
-            boolean aliasHit = false;
-            for (String alias : entry.getValue()) if (lower.contains(alias)) { aliasHit = true; break; }
-            if (!aliasHit) continue;
-            for (PhoneTaskApps.App app : all) {
-                if (app.owner().equals(entry.getKey()) && !matched.contains(app)) matched.add(app);
-            }
-        }
-        return matched.size() > 5 ? matched.subList(0, 5) : matched;
+        if (!ambiguousLabels.isEmpty()) return java.util.Collections.emptyList();
+        List<PhoneTaskApps.App> result = new ArrayList<>(matches.keySet());
+        result.sort(Comparator.comparingInt(matches::get));
+        return result;
     }
 
-    private static boolean openUrl(Context context, String target) {
+    private static int appMention(String goal, String label) {
+        if (!label.matches("[a-z0-9]+")) return goal.indexOf(label);
+        java.util.regex.Matcher token = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(label) + "(?![a-z0-9])").matcher(goal);
+        return token.find() ? token.start() : -1;
+    }
+
+    static boolean openUrl(Context context, String target) {
         if (target == null || target.length() > 1600 || target.indexOf('\\') >= 0) return false;
         Uri uri = Uri.parse(target);
         String host = uri.getHost();
@@ -149,98 +154,14 @@ final class DeviceLinkActions {
         return true;
     }
 
-    static JSONObject executeRemoteTaskHeadless(Context context, String action, String goal, boolean confirmedBySender) {
-        JSONObject out = new JSONObject();
-        try {
-            KeyguardManager km = context.getSystemService(KeyguardManager.class);
-            if (km != null && km.isDeviceLocked()) {
-                return out.put("phase", "failed").put("answer", "手机当前处于锁屏状态，请先解锁手机后再执行操作。");
-            }
-            if ("open_app".equals(action)) {
-                PhoneTaskApps.App app = findApp(context, goal);
-                boolean ok = app != null && PhoneTaskApps.open(context, app);
-                return out.put("phase", ok ? "completed" : "failed")
-                    .put("answer", ok ? "已在手机上打开「" + app.label + "」。" : "找不到唯一匹配的手机应用「" + goal + "」。");
-            }
-            if ("open_url".equals(action)) {
-                boolean ok = openUrl(context, goal);
-                return out.put("phase", ok ? "completed" : "failed")
-                    .put("answer", ok ? "已在手机浏览器打开网址。" : "网址无效或仅支持 HTTPS 链接。");
-            }
-            if ("assist".equals(action)) {
-                if (!BuildConfig.PRIVATE_PHONE_USE) {
-                    return out.put("phase", "failed").put("answer", "当前安卓安装包为公开版，未启用手机代办自动化功能。");
-                }
-                if (!confirmedBySender) {
-                    return out.put("phase", "failed").put("answer", "跨端手机代办需要在发起设备先确认后才能自动执行。");
-                }
-                String safeGoal = PhoneActionPolicy.outbound(goal == null ? "" : goal.trim(), 600);
-                if (safeGoal.isEmpty()) {
-                    return out.put("phase", "failed").put("answer", "代办目标为空。");
-                }
-                if (PhoneActionPolicy.privateField(safeGoal)) {
-                    return out.put("phase", "failed").put("answer", "账号凭据、验证码或支付相关操作不会自动执行，请在本机手动完成。");
-                }
-                PhoneTaskService service = PhoneTaskService.get();
-                if (service == null) {
-                    return out.put("phase", "failed").put("answer", "手机尚未开启“一隅 · 手机代办”无障碍权限，无法自动执行软件操作。");
-                }
-                if (!SecretStore.exists(context, SecretStore.MODEL)) {
-                    return out.put("phase", "failed").put("answer", "手机端尚未配置模型密钥，无法执行手机代办。");
-                }
-                List<PhoneTaskApps.App> apps = matchTaskApps(context, safeGoal);
-                if (apps.isEmpty()) {
-                    return out.put("phase", "waiting").put("answer", "未能从指令识别具体要打开的手机应用，请在指令中写明应用名称（例如微信或 QQ）。");
-                }
-                CountDownLatch done = new CountDownLatch(1);
-                AtomicReference<String> finalPhase = new AtomicReference<>("waiting");
-                AtomicReference<String> finalText = new AtomicReference<>("手机代办已触发，请在手机查看执行结果。");
-                PhoneTaskStatus.Listener listener = status -> {
-                    String p = status.optString("phase", "");
-                    String t = status.optString("text", "");
-                    if ("ended".equals(p) || "waiting".equals(p) || "paused".equals(p)) {
-                        finalPhase.set("ended".equals(p) ? "completed" : "waiting");
-                        if (!t.isEmpty()) finalText.set(t);
-                        done.countDown();
-                    }
-                };
-                PhoneTaskStatus.add(listener);
-                AtomicReference<Boolean> started = new AtomicReference<>(false);
-                CountDownLatch startLatch = new CountDownLatch(1);
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    try {
-                        started.set(service.start(context, safeGoal, apps, false));
-                    } finally { startLatch.countDown(); }
-                });
-                startLatch.await(5, TimeUnit.SECONDS);
-                if (!started.get()) {
-                    PhoneTaskStatus.remove(listener);
-                    return out.put("phase", "failed").put("answer", "手机端无法启动手机代办（可能已有任务进行中或屏幕未解锁）。");
-                }
-                try {
-                    done.await(110, TimeUnit.SECONDS);
-                } finally {
-                    PhoneTaskStatus.remove(listener);
-                }
-                return out.put("phase", finalPhase.get()).put("answer", finalText.get());
-            }
-            return out.put("phase", "failed").put("answer", "手机端暂不支持该跨端操作：" + action);
-        } catch (Exception error) {
-            try { return out.put("phase", "failed").put("answer", "手机执行跨端任务失败。"); } catch (Exception ignored) { return out; }
-        }
-    }
-
-    void run(String id, String action, String value) {
-        run(id, action, value, true);
-    }
-
     void run(String id, String action, String value, boolean confirmedBySender) {
-        runner.execute(() -> {
-            JSONObject res = executeRemoteTaskHeadless(activity, action, value, confirmedBySender);
-            String p = res.optString("phase", "failed");
-            String status = "completed".equals(p) ? "submitted" : "waiting".equals(p) ? "waiting" : "failed";
-            emit(id, status, res.optString("answer", ""));
-        });
+        runner.execute(() -> PhoneRemoteTask.start(activity, id, action, value, confirmedBySender,
+            (phase, note) -> emit(id, phase, note)));
+    }
+
+    boolean runRemote(String id, String from, long expires, String action, String goal, boolean confirmedBySender) {
+        return LinkRemoteTasks.accept(activity, id, from, expires, action, goal, confirmedBySender,
+            (phase, note) -> emit(id, phase, note));
     }
 
     String capabilities() { return BuildConfig.PRIVATE_PHONE_USE ? "assist" : ""; }

@@ -1,8 +1,10 @@
 import { createLinkKey, decodePayload, encodePayload, fileDigest, linkChunkContext, linkEventContext, linkKey, openLink, openLinkChunk, sealLink, sealLinkChunk, signLinkIdentity, verifyLinkPeer, type DeviceLinkKey } from './crypto'
-import { FILE_TTL, LINK_PATH, LONG_POLL_WAIT, MESSAGE_TTL, NOTIFY_TTL, REPLY_TTL, TASK_TTL, deviceId, finalTaskPhase, validPayload, validRoute, type LinkAction, type LinkChunk, type LinkEnvelope, type LinkPayload, type LinkPeer, type LinkRoute, type TaskChoice, type TaskPhase } from './protocol'
+import { FILE_TTL, LINK_PATH, LONG_POLL_WAIT, MESSAGE_TTL, NOTIFY_TTL, REPLY_TTL, TASK_TTL, deviceId, validPayload, validRoute, type LinkAction, type LinkChunk, type LinkEnvelope, type LinkPayload, type LinkPeer, type LinkRoute, type TaskChoice, type TaskPhase } from './protocol'
 import type { DeviceLinkOptions, DeviceLinkPeer, DeviceLinkRow, DeviceLinkRowPayload, DeviceLinkView, DeviceTaskOutcome, LinkOutbox } from './types'
 import { LinkTransfers } from './transfers'
 import type { LinkVault } from './vault'
+import { LinkTaskLifecycle } from './task-lifecycle'
+import { describeTaskDelivery, linkedTaskFile, waitForLinkedTask, type LinkedTaskWaitOptions } from './task-wait'
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : '联动暂不可用。'
 const newRow = (route: LinkRoute, payload: DeviceLinkRowPayload, phase: TaskPhase): DeviceLinkRow =>
@@ -18,7 +20,8 @@ const ttlFor = (payload: LinkPayload) => {
 export class DeviceLinkClient {
   private listeners = new Set<() => void>()
   private keys = new Map<string, { publicKey: string; promise: Promise<CryptoKey> }>()
-  private instance = crypto.randomUUID()
+  private readonly tasks = new LinkTaskLifecycle(this)
+  private readonly lifecycle = new AbortController()
   private readyPromise?: Promise<void>
   private polling?: Promise<void>
   private flushing?: Promise<void>
@@ -48,6 +51,8 @@ export class DeviceLinkClient {
 
   stop() {
     this.stopped = true
+    this.lifecycle.abort()
+    this.tasks.stop()
     this.realtimeRunning = false
     if (this.backoffTimer) { clearTimeout(this.backoffTimer); this.backoffTimer = undefined }
     this.backoffWake?.()
@@ -173,14 +178,25 @@ export class DeviceLinkClient {
     return { route, packet }
   }
 
-  async send(to: string, payload: DeviceLinkRowPayload, id?: string) {
+  async send(to: string, payload: DeviceLinkRowPayload, id?: string, signal?: AbortSignal) {
     if (!validPayload(payload)) throw Error('请填写有效的联动内容。')
+    signal?.throwIfAborted()
     const { route, packet } = await this.route(to, payload, id)
+    signal?.throwIfAborted()
+    const outbox: LinkOutbox = {
+      packet,
+      ...(payload.type === 'file' ? { fileSize: payload.size } : {}),
+      ...(payload.type === 'task' ? { taskAttempted: false } : {}),
+    }
     await this.vault.setAll({
       [`rows/${route.id}`]: newRow(route, payload, 'queued'),
-      [`outbox/${route.id}`]: { packet, ...(payload.type === 'file' ? { fileSize: payload.size } : {}) },
+      [`outbox/${route.id}`]: outbox,
     })
     await this.refresh()
+    if (signal?.aborted && payload.type === 'task') {
+      await this.cancel(route.id)
+      signal.throwIfAborted()
+    }
     void this.flushOutbox()
     return route.id
   }
@@ -210,7 +226,14 @@ export class DeviceLinkClient {
   }
 
   async flush(id: string) {
-    const item = await this.vault.get<LinkOutbox>(`outbox/${id}`)
+    const item = await this.tasks.exclusive(id, async () => {
+      const path = `outbox/${id}`
+      const pending = await this.vault.get<LinkOutbox>(path)
+      if (pending?.taskAttempted === false && pending.packet.expires > Date.now()) {
+        await this.vault.set(path, { ...pending, taskAttempted: true })
+      }
+      return pending
+    })
     if (!item) return
     if (item.packet.expires <= Date.now()) {
       await this.update(id, row => row.phase === 'queued' ? { ...row, phase: 'expired' } : row)
@@ -246,6 +269,7 @@ export class DeviceLinkClient {
     const response = await this.call<{ space: string; peers: LinkPeer[]; events: LinkEnvelope[] }>('poll', body, wait > 0 ? wait + 10_000 : undefined)
     if (response?.space !== this.options.config.space || !Array.isArray(response.peers) || response.peers.length > 80
       || !Array.isArray(response.events) || response.events.length > 16) throw Error('联动中枢协议不匹配。')
+    this.local()
     const peers = await Promise.all(response.peers.filter(peer => deviceId(peer?.id) && typeof peer.name === 'string').map(async peer => {
       const base = { id: peer.id, name: peer.name.slice(0, 100), seen: Number.isFinite(peer.seen) ? peer.seen : 0 }
       try {
@@ -257,8 +281,10 @@ export class DeviceLinkClient {
     await this.vault.set('peers', peers)
     this.online = true
     this.publish({ peers, ready: true, online: true, error: '' })
+    this.tasks.recheckPeers()
     const receipts: string[] = []
     for (const envelope of response.events) {
+      this.local()
       if (!validRoute(envelope) || envelope.to !== this.view.me || envelope.expires <= Date.now()) continue
       if (await this.vault.get(`receipt/${envelope.id}`)) { receipts.push(envelope.id); continue }
       let payload: LinkPayload
@@ -272,7 +298,10 @@ export class DeviceLinkClient {
   }
 
   private async receive(route: LinkRoute, payload: LinkPayload) {
-    if (payload.type === 'snippet' || payload.type === 'message' || payload.type === 'notification' || payload.type === 'task' || payload.type === 'file') {
+    if (payload.type === 'task') return this.tasks.accept(route, payload, Date.now())
+    if (payload.type === 'cancel') return this.tasks.acceptCancellation(route, payload.task)
+    if (payload.type === 'result') return this.tasks.acceptResult(route, payload)
+    if (payload.type === 'snippet' || payload.type === 'message' || payload.type === 'notification' || payload.type === 'file') {
       const field = `rows/${route.id}`
       let created = false
       const row = await this.vault.change<DeviceLinkRow>(field, previous => {
@@ -285,11 +314,7 @@ export class DeviceLinkClient {
         if (payload.type === 'file' && payload.size === 0 && this.options.autoReceiveFile?.(row)) {
           void this.files.transfer(route.id)
         }
-        if (payload.type === 'task') {
-          await this.control(route.from, { type: 'result', task: route.id, phase: 'received', answer: '' })
-          void this.flushOutbox()
-          if (this.options.autoExecuteTask) void this.runAutoTask(route.id)
-        }
+
       }
       return
     }
@@ -304,21 +329,6 @@ export class DeviceLinkClient {
     if (payload.type === 'notify_reply_status') {
       await this.update(payload.notificationId, row => row.payload.type === 'notification' && row.route.from === route.from
         ? { ...row, replyStatus: { ok: payload.ok, note: payload.note, at: Date.now(), pending: false } } : row)
-      return
-    }
-    if (payload.type === 'cancel') {
-      const row = await this.update(payload.task, current => current.payload.type === 'task' && current.route.from === route.from && ['received', 'waiting'].includes(current.phase)
-        ? { ...current, phase: 'cancelled', answer: '发起设备已取消。' } : current)
-      if (row?.route.from === route.from && row.phase === 'cancelled') {
-        await this.control(route.from, { type: 'result', task: payload.task, phase: 'cancelled', answer: row.answer ?? '' })
-        void this.flushOutbox()
-      }
-      return
-    }
-    if (payload.type === 'result') {
-      await this.update(payload.task, row => row.payload.type === 'task' && row.route.to === route.from && !finalTaskPhase(row.phase)
-        && (payload.phase !== 'received' || ['queued', 'waiting', 'received'].includes(row.phase))
-        ? { ...row, phase: payload.phase, answer: payload.answer, attachment: payload.attachment, choices: payload.choices } : row)
       return
     }
     if (payload.type === 'read' && payload.replyTo) {
@@ -339,30 +349,6 @@ export class DeviceLinkClient {
         && [row.route.to, row.route.from].includes(route.from) && row.transfer !== 'verified'
         && (row.route.to === route.from || payload.state === 'cancelled')
         ? { ...row, transfer: payload.state, answer: payload.text } : row)
-    }
-  }
-
-  private async runAutoTask(id: string) {
-    if (!this.options.autoExecuteTask || this.stopped) return
-    let claimed = false
-    const row = await this.update(id, current => {
-      if (current.route.to !== this.view.me || current.route.expires <= Date.now() || current.payload.type !== 'task'
-        || !['received', 'waiting'].includes(current.phase) || !this.view.peers.some(peer => peer.id === current.route.from && peer.identity)) return current
-      claimed = true
-      return { ...current, phase: 'running', owner: this.instance }
-    })
-    if (!claimed || row?.payload.type !== 'task') return
-    try {
-      await this.control(row.route.from, { type: 'result', task: id, phase: 'running', answer: '' })
-      void this.flushOutbox()
-      const outcome = await this.options.autoExecuteTask(row.payload, row.route.from, id)
-      if (!outcome) {
-        await this.update(id, current => current.phase === 'running' ? { ...current, phase: 'received' } : current)
-        return
-      }
-      await this.report(id, outcome.phase, outcome.answer, outcome.attachment, outcome.choices)
-    } catch (error) {
-      await this.report(id, 'failed', errorText(error).slice(0, 4000))
     }
   }
 
@@ -403,15 +389,11 @@ export class DeviceLinkClient {
     const cached = await this.vault.get<DeviceLinkPeer[]>('peers')
     if (cached?.length) this.publish({ peers: cached, ready: true })
     const now = Date.now()
+    await this.tasks.restore(now)
     for (const row of await this.vault.entries<DeviceLinkRow>('rows/')) {
       if (row.payload.type === 'notification' && row.route.expires + 86_400_000 < now) {
         await this.vault.set(`rows/${row.route.id}`, undefined)
         continue
-      }
-      if (row.route.to === this.view.me && row.phase === 'running' && row.owner !== this.instance) {
-        await this.vault.change<DeviceLinkRow>(`rows/${row.route.id}`, current => current?.phase === 'running' ? {
-          ...current, phase: 'uncertain', answer: '设备在处理时退出。请核对结果，避免重复执行。',
-        } : current)
       }
       if (row.transfer === 'uploading' || row.transfer === 'downloading') {
         await this.vault.change<DeviceLinkRow>(`rows/${row.route.id}`, current => current ? { ...current, transfer: 'paused' } : current)
@@ -426,8 +408,10 @@ export class DeviceLinkClient {
     await this.flushOutbox()
     let ack = await this.poll([], waitMs)
     for (let batch = 0; ack.length && batch < 4; batch++) ack = await this.poll(ack, 0)
+    await this.tasks.publishPendingNotices()
     await this.flushOutbox()
     await this.refresh()
+    if (!ack.length) this.tasks.resumeReceived()
   }
 
   async clearNotifications() {
@@ -445,96 +429,64 @@ export class DeviceLinkClient {
     void this.flushOutbox()
   }
 
-  async cancel(id: string) {
-    const row = await this.row(id)
-    if (row?.payload.type !== 'task' || row.route.from !== this.view.me || finalTaskPhase(row.phase)) return
-    await this.flush(id)
-    await this.control(row.route.to, { type: 'cancel', task: id })
-    await this.update(id, current => ({ ...current, answer: '已申请取消，等待目标设备回执。' }))
-    void this.flushOutbox()
-  }
+  cancel(id: string) { return this.tasks.cancel(id) }
 
-  async execute(id: string, run: (payload: Extract<LinkPayload, { type: 'task' }>) => Promise<DeviceTaskOutcome>) {
+  async execute(id: string, run: (payload: Extract<LinkPayload, { type: 'task' }>, signal: AbortSignal) => Promise<DeviceTaskOutcome>) {
     this.local()
     await this.tick()
     if (!this.online) throw Error('请先恢复云中枢连接，再确认任务。')
-    let claimed = false
-    const row = await this.update(id, current => {
-      if (current.route.to !== this.view.me || current.route.expires <= Date.now() || current.payload.type !== 'task'
-        || !['received', 'waiting'].includes(current.phase) || !this.view.peers.some(peer => peer.id === current.route.from && peer.identity)) return current
-      claimed = true
-      return { ...current, phase: 'running', owner: this.instance }
-    })
-    if (!claimed || row?.payload.type !== 'task') throw Error('任务已处理、已撤销或已过期。')
-    let result: DeviceTaskOutcome
-    try {
-      await this.control(row.route.from, { type: 'result', task: id, phase: 'running', answer: '' })
-      void this.flushOutbox()
-      this.local()
-      result = await run(row.payload)
-    } catch (error) { result = { phase: 'uncertain', answer: errorText(error).slice(0, 4000) } }
-    await this.report(id, result.phase, result.answer, result.attachment, result.choices)
+    await this.tasks.run(id, run)
   }
 
-  async report(id: string, phase: TaskPhase, answer: string, attachment?: string, choices?: TaskChoice[]) {
-    const row = await this.row(id)
-    if (row?.payload.type !== 'task' || row.route.to !== this.view.me || finalTaskPhase(row.phase)) return
-    const result: LinkPayload = { type: 'result', task: id, phase, answer: answer.slice(0, 4000), attachment, ...(choices?.length ? { choices: choices.slice(0, 12) } : {}) }
-    await this.control(row.route.from, result)
-    await this.update(id, current => finalTaskPhase(current.phase) ? current : { ...current, phase, answer: result.answer, attachment, choices: result.choices })
-    void this.flushOutbox()
+  report(id: string, phase: TaskPhase, answer: string, attachment?: string, choices?: TaskChoice[]) {
+    return this.tasks.report(id, phase, answer, { attachment, choices })
   }
 
   async sendTaskAndWait(
     to: string,
     task: { action: LinkAction; goal: string; confirmedBySender?: boolean },
-    opts: { signal?: AbortSignal; timeoutMs?: number; onUpdate?: (row: DeviceLinkRow) => void } = {},
+    opts: LinkedTaskWaitOptions = {},
   ): Promise<{ task: DeviceLinkRow; file?: DeviceLinkRow }> {
-    const id = await this.send(to, { type: 'task', action: task.action, goal: task.goal, ...(task.confirmedBySender ? { confirmedBySender: true } : {}) })
-    await this.flushOutbox()
-    const timeoutMs = opts.timeoutMs ?? 90_000
-    const settled = await new Promise<DeviceLinkRow>((resolve, reject) => {
-      let done = false
-      const finish = (row?: DeviceLinkRow, err?: Error) => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        unsub()
-        opts.signal?.removeEventListener('abort', onAbort)
-        if (err) reject(err)
-        else resolve(row!)
-      }
-      const check = () => {
-        const current = this.view.rows.find(item => item.route.id === id)
-        if (!current) return
-        opts.onUpdate?.(current)
-        if (finalTaskPhase(current.phase) || (current.phase === 'waiting' && (current.choices?.length || current.answer))) {
-          finish(current)
-        }
-      }
-      const onAbort = () => { void this.cancel(id); finish(undefined, Error('跨设备任务已取消。')) }
-      const timer = setTimeout(() => finish(undefined, Error('目标设备暂未响应，可能已离线或正在忙；稍后可在跨端面板查看。')), timeoutMs)
-      const unsub = this.subscribe(check)
-      if (opts.signal?.aborted) { onAbort(); return }
-      opts.signal?.addEventListener('abort', onAbort, { once: true })
-      check()
-    })
-    let fileRow: DeviceLinkRow | undefined
-    if (settled.attachment) {
-      const fileId = settled.attachment
-      fileRow = await new Promise<DeviceLinkRow | undefined>(resolve => {
-        const checkFile = () => {
-          const item = this.view.rows.find(row => row.route.id === fileId)
-          if (item && ['verified', 'cancelled', 'rejected'].includes(item.transfer ?? '')) {
-            clearTimeout(timer); unsub(); resolve(item)
-          }
-        }
-        const timer = setTimeout(() => { unsub(); resolve(this.view.rows.find(row => row.route.id === fileId)) }, 30_000)
-        const unsub = this.subscribe(checkFile)
-        checkFile()
-      })
+    const id = await this.send(to, { type: 'task', action: task.action, goal: task.goal, ...(task.confirmedBySender ? { confirmedBySender: true } : {}) }, undefined, opts.signal)
+    return this.waitForTask(id, opts)
+  }
+
+  async waitForTask(id: string, opts: LinkedTaskWaitOptions = {}) {
+    return waitForLinkedTask(this, id, opts, this.lifecycle.signal)
+  }
+
+  async outgoingTask(id: string) {
+    const row = await this.row(id)
+    if (row?.payload.type !== 'task' || row.route.from !== this.view.me) throw Error('找不到本机发起的这项跨设备任务。')
+    if (row.continuedBy && !row.payload.continuation) {
+      const next = await this.row(row.continuedBy)
+      if (next?.payload.type === 'task' && next.payload.action === 'find_file' && next.payload.continuation?.task === id
+        && next.route.from === row.route.from && next.route.to === row.route.to) return next
     }
-    return { task: settled, file: fileRow }
+    return row
+  }
+
+  async taskProgress(id: string) {
+    const task = await this.outgoingTask(id)
+    const file = linkedTaskFile(this, task)
+    return { task: describeTaskDelivery(this, task, file), file }
+  }
+
+  async chooseTaskFile(id: string, choice: string, signal?: AbortSignal) {
+    return this.tasks.exclusive(id, async () => {
+      const row = await this.row(id)
+      if (row?.payload.type !== 'task' || row.payload.action !== 'find_file' || row.route.from !== this.view.me
+        || row.phase !== 'waiting' || row.cancelRequested || row.continuedBy || row.route.expires <= Date.now()
+        || !row.choices?.some(item => item.id === choice) || !deviceId(choice)) {
+        throw Error('这次文件选择已处理或过期，请重新查找。')
+      }
+      // Older receivers interpret path: as an exact absolute path. Keep this token non-absolute.
+      const next = await this.send(row.route.to, {
+        type: 'task', action: 'find_file', goal: `path:已选文件/${choice}`, continuation: { task: id, choice },
+      }, undefined, signal)
+      await this.update(id, current => ({ ...current, continuedBy: next }))
+      return next
+    })
   }
 
   async offer(to: string, file: File, task?: string) {

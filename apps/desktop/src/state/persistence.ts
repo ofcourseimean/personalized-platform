@@ -8,14 +8,16 @@ export type LibraryStoreSetter = (
 
 export function queueLibrarySave(data: LibraryData, set: LibraryStoreSetter) {
   set({ saveStatus: 'saving' })
-  void libraryRepository.save(data).then(() => {
+  return libraryRepository.save(data).then(() => {
     set((state) => state.data === data ? { saveStatus: 'saved' } : {})
+    return true
   }).catch(() => {
-    set({ saveStatus: 'error' })
+    set((state) => state.data === data ? { saveStatus: 'error' } : {})
+    return false
   })
 }
 
 export function commitLibraryData(data: LibraryData, set: LibraryStoreSetter) {
   set({ data })
-  queueLibrarySave(data, set)
+  return queueLibrarySave(data, set)
 }

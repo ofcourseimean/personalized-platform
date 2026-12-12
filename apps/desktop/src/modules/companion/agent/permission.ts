@@ -69,6 +69,9 @@ export class AgentPermissionEngine {
     if (publicReadTools.has(tool.name) && (!companionStatus.enabled || !companionStatus.available)) return { allowed: false, reason: 'AI伙伴功能已关闭，不能读取公开来源' }
     if (tool.name.startsWith('device.')) {
       if (!companionStatus.enabled || !companionStatus.available) return { allowed: false, reason: 'AI伙伴功能已关闭，不能调用跨设备联动' }
+      if (tool.name === 'device.choose_file') {
+        return { allowed: false, requiresConfirmation: true, reason: '请确认要接收的同名文件' }
+      }
       if (tool.name === 'device.run' && typeof args === 'object' && args !== null && (args as { action?: string }).action === 'assist') {
         return { allowed: false, requiresConfirmation: true, reason: '让其他设备上的小鱼执行软件操作前，需要你在当前设备确认' }
       }

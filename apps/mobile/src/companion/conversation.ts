@@ -165,7 +165,11 @@ export async function sendConversation(input: string, voice = false): Promise<st
           const needle = (plan.device ?? '').trim().toLowerCase()
           const matched = needle
             ? peers.filter(p => p.name.toLowerCase() === needle || p.name.toLowerCase().includes(needle) || p.identity?.platform.toLowerCase() === needle)
-            : (peers.length === 1 ? peers : [])
+            : (() => {
+                const candidates = peers.filter(p => p.identity?.actions.includes(plan.action))
+                const online = candidates.filter(p => Date.now() - p.seen < 45_000)
+                return online.length === 1 ? online : candidates.length === 1 ? candidates : []
+              })()
           const targetPeer = matched.length === 1 ? matched[0] : undefined
           if (!targetPeer) {
             reply = peers.length === 0
@@ -179,17 +183,21 @@ export async function sendConversation(input: string, voice = false): Promise<st
             const outcome = await link.sendTaskAndWait(
               targetPeer.id,
               { action: plan.action, goal: plan.goal, ...(plan.action === 'assist' ? { confirmedBySender: true } : {}) },
-              { timeoutMs: plan.action === 'assist' || plan.action === 'browser_query' ? 120_000 : 60_000 },
+              { timeoutMs: plan.action === 'assist' || plan.action === 'browser_query' ? 120_000 : 60_000, signal: abort.signal },
             )
-            const parts = [outcome.task.answer || `${targetPeer.name} 已处理（${outcome.task.phase}）。`]
+            const parts = [outcome.task.answer || (
+              outcome.task.phase === 'completed' ? `${targetPeer.name} 已完成任务。`
+                : outcome.task.phase === 'submitted' ? `${targetPeer.name} 已将操作交给系统。`
+                  : `${targetPeer.name} 尚未确认任务完成。可在设备联动中核对。`
+            )]
             if (outcome.task.choices?.length) {
               parts.push('找到多个匹配文件：\n' + outcome.task.choices.map((c, idx) => `${idx + 1}. ${c.label}`).join('\n') + '\n你可以告诉我具体要哪一个。')
             }
-            if (outcome.file?.payload.type === 'file') {
-              const savedLabel = outcome.file.savedPath
-                ? (outcome.file.savedPath.startsWith('content://') ? `Download/一隅/${outcome.file.payload.name}` : outcome.file.savedPath)
-                : '本机已接收'
-              parts.push(`文件「${outcome.file.payload.name}」已自动回传并保存至：${savedLabel}`)
+            if (outcome.file?.payload.type === 'file' && outcome.file.transfer === 'verified' && outcome.file.savedPath) {
+              const savedLabel = outcome.file.savedPath.startsWith('content://')
+                ? `Download/一隅/${outcome.file.payload.name}`
+                : outcome.file.savedPath
+              parts.push(`文件「${outcome.file.payload.name}」已保存至 ${savedLabel}。`)
             }
             reply = parts.join('\n')
           }

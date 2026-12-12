@@ -156,8 +156,8 @@ describe('library compatibility normalization', () => {
 
     const [task] = normalizeLibrary(library).companion.tasks
 
-    expect(task).toMatchObject({ status: 'paused', error: '应用重新启动，任务已安全暂停' })
-    expect(task.steps[0]).toMatchObject({ status: 'pending', confirmed: undefined, startedAt: undefined })
+    expect(task).toMatchObject({ status: 'paused', error: expect.stringContaining('可能已经执行') })
+    expect(task.steps[0]).toMatchObject({ status: 'pending', blocked: 'uncertain', confirmed: undefined, startedAt: undefined })
   })
 
   it('normalizes a large library within the one-second data preparation budget', () => {

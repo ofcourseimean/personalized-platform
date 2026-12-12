@@ -181,7 +181,9 @@ export async function runAgent(input: RunAgentInput) {
   messages.push({ role: 'system', content: REPLY_PROMPT })
   messages.push({ role: 'system', content: QUERY_INTENT_PROMPT })
   messages.push({ role: 'system', content: `本轮权限状态：${JSON.stringify(input.permissions.summary())}。完整程序权限仅授权已登记的程序内 Tool，不是全部 UI 或电脑的万能权限。必须区分“未接入动作”“用户关闭授权”“需要执行确认”“模块已关闭”和“执行失败”；没有 PermissionDenied 结果不得声称无权限。app.capabilities 可核对各模块的查询与写入。fortune.draw、truth.draw、answer_book.draw 是本地真实抽取，用户要求时调用对应 Tool；不自行生成签文，也不把 app.open 当作抽取完成。` })
-  const actionIntent = input.operation ? { expectsTool: false } : detectActionIntent(input.message, toolDefinitions, input.context.companion.name)
+  const scheduling = input.context.page === 'scheduled-task'
+  if (scheduling) messages.push({ role: 'system', content: '本轮只制定未来执行的计划，必须明确首次北京时间及周期。按用户意图用 task.create 的 schedule 与 browser.query、speech.say 或只读列表 todo.list、assignment.list、course.list、calendar.list_events。不要自行执行查询或声称已取得结果。时间缺失或任务不支持时说明限制。' })
+  const actionIntent = input.operation || scheduling ? { expectsTool: false } : detectActionIntent(input.message, toolDefinitions, input.context.companion.name)
   const followedQuery = !input.operation && Boolean(input.registry.lookup('browser.followed_live')) &&
     (browserTask ? browserTask.objective === 'followed_live' : !input.services.assertBrowserAuthority && followedLiveIntent(command))
   const liveName = followedQuery ? undefined : actionIntent.liveRoomName ?? actionIntent.liveStatusName
@@ -333,7 +335,7 @@ export async function runAgent(input: RunAgentInput) {
       ? input.requestPermission ? '用户取消了这次操作' : '当前界面无法显示操作确认'
       : decision.reason
     if (permitted && writeKey) methodWrites.add(writeKey)
-    const rawResult = permitted ? await withCancellation(input.registry.execute(call, input.services, { confirmed, automaticPermission:decision.allowed }), input.signal) : permissionDeniedResult(denialReason)
+    const rawResult = permitted ? await withCancellation(input.registry.execute(call, input.services, { confirmed, automaticPermission:decision.allowed, signal:input.signal }), input.signal) : permissionDeniedResult(denialReason)
     guard()
     const result = publicSite?.project(call, rawResult) ?? rawResult
     const durationMs = Math.max(0, Math.round(performance.now() - started))
@@ -355,6 +357,9 @@ export async function runAgent(input: RunAgentInput) {
     audit.push(auditRecord)
     input.onAudit?.(auditRecord)
     session.events.push({ type: 'tool_result', callId: call.id, name: call.name, result, timestamp: new Date().toISOString() })
+    if (scheduling && call.name === 'task.create' && result.success) {
+      return finishLocal('已安排定时任务。你可以在任务卡查看时间、暂停或停止。一隅关闭期间错过的多轮任务，重新打开时只执行一次。', true)
+    }
     if (folderFlow) {
       const step = folderFlow.advance(call, result)
       if (step.reply) return finishLocal(step.reply, true)

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
-import { FILE_CHUNK, type DeviceLinkRow, type DeviceTaskOutcome, type LinkAction, type LinkPayload } from '@yiyu/sync'
+import { FILE_CHUNK, FILE_LIMIT, type DeviceLinkRow, type DeviceTaskOutcome, type LinkAction } from '@yiyu/sync'
 import { useLibraryStore } from '../../state/useLibraryStore'
-import { sendCompanionTurn } from '../companion/companionConversation'
+import { sendRemoteCompanionTurn } from '../companion/companionConversation'
 import { loadDeviceLinkSettings } from './settings'
 import { getActiveDeviceLink, type DeviceExecutor } from './runtime'
 
@@ -39,11 +39,12 @@ function guessMime(name: string): string {
   return map[ext] || 'application/octet-stream'
 }
 
-async function readAuthorizedFileAsFile(path: string, name: string): Promise<File> {
-  const policy = useLibraryStore.getState().data.companion.computer
+async function readAuthorizedFileAsFile(path: string, name: string, guard: () => void): Promise<File> {
   const parts: BlobPart[] = []
   let offset = 0
   for (;;) {
+    guard()
+    const policy = useLibraryStore.getState().data.companion.computer
     const chunk = await invoke<{ size: number; dataB64: string }>('device_link_read_file_chunk', {
       path,
       offset,
@@ -56,12 +57,13 @@ async function readAuthorizedFileAsFile(path: string, name: string): Promise<Fil
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
     parts.push(bytes)
     offset += bytes.byteLength
+    if (offset > FILE_LIMIT) throw Error('文件超过 64 MiB 传输上限。')
     if (offset >= chunk.size) break
   }
   return new File(parts, name, { type: guessMime(name) })
 }
 
-async function findAuthorizedFiles(query: string): Promise<NativeFileEntry[]> {
+async function findAuthorizedFiles(query: string, guard: () => void): Promise<NativeFileEntry[]> {
   const policy = useLibraryStore.getState().data.companion.computer
   if (!policy.enabled) throw Error('目标电脑已关闭文件授权，请在 AI 伙伴设置中开启。')
   const roots = policy.grants
@@ -71,13 +73,16 @@ async function findAuthorizedFiles(query: string): Promise<NativeFileEntry[]> {
 
   const hits: NativeFileEntry[] = []
   const seen = new Set<string>()
+  let searched = 0
   for (const root of roots) {
+    guard()
     try {
       const result = await invoke<{ entries: NativeFileEntry[] }>('computer_execute', {
         request: { action: 'file_search', params: { path: root, query } },
-        policy,
+        policy: useLibraryStore.getState().data.companion.computer,
         confirmed: false,
       })
+      searched++
       for (const entry of result.entries ?? []) {
         if (entry.isDirectory || seen.has(entry.path)) continue
         seen.add(entry.path)
@@ -87,34 +92,50 @@ async function findAuthorizedFiles(query: string): Promise<NativeFileEntry[]> {
       // Ignore inaccessible individual root and continue searching other grants.
     }
   }
+  guard()
+  if (!searched) throw Error('当前无法读取任何已授权目录。请核对目录权限和可用性。')
   return hits
 }
 
-async function sendLocalFileBack(from: string, taskId: string, entry: NativeFileEntry): Promise<DeviceTaskOutcome> {
+async function sendLocalFileBack(
+  from: string, taskId: string, entry: NativeFileEntry, guard: () => void, signal?: AbortSignal,
+): Promise<DeviceTaskOutcome> {
   const client = getActiveDeviceLink()
   if (!client) return { phase: 'failed', answer: '目标电脑联动客户端未就绪。' }
-  if (entry.size > 64 * 1024 * 1024) {
+  if (entry.size > FILE_LIMIT) {
     return { phase: 'failed', answer: `找到了《${entry.name}》，但文件超过 64 MiB 传输上限。` }
   }
-  const file = await readAuthorizedFileAsFile(entry.path, entry.name)
+  const file = await readAuthorizedFileAsFile(entry.path, entry.name, guard)
+  guard()
   const fileId = await client.offer(from, file, taskId)
-  await client.files.transfer(fileId)
-  return { phase: 'completed', answer: `已找到《${entry.name}》并加密传回。`, attachment: fileId }
+  await client.files.transfer(fileId, signal)
+  guard()
+  const transferred = await client.row(fileId)
+  if (transferred?.transfer === 'verified') {
+    return { phase: 'completed', answer: `接收设备已校验《${entry.name}》。`, attachment: fileId }
+  }
+  if (transferred?.transfer === 'uploaded') {
+    return { phase: 'submitted', answer: `已找到并上传《${entry.name}》，等待接收设备确认。`, attachment: fileId }
+  }
+  return { phase: 'waiting', answer: `已找到《${entry.name}》，传输暂未完成。可在「设备联动」续传。`, attachment: fileId }
 }
 
 async function runDesktopAction(
   action: LinkAction,
   goal: string,
-  meta?: { from: string; taskId: string; confirmedBySender?: boolean },
+  meta?: { from: string; taskId: string; confirmedBySender?: boolean; signal?: AbortSignal; selectedFilePath?: string },
   trustedRemote = false,
 ): Promise<DeviceTaskOutcome> {
   if (!native) return { phase: 'failed', answer: '此动作仅在 Windows 桌面应用中可用。' }
-  const settings = loadDeviceLinkSettings()
-  if (trustedRemote && !settings.allowRemoteControl) {
-    return { phase: 'failed', answer: '目标电脑已在跨端设置中关闭「允许其他设备自动执行」。' }
+  const guard = () => {
+    meta?.signal?.throwIfAborted()
+    const settings = loadDeviceLinkSettings()
+    if (trustedRemote && !settings.allowRemoteControl) throw Error('目标电脑已在跨端设置中关闭「允许其他设备自动执行」。')
+    if (trustedRemote && action === 'assist' && !settings.allowRemoteAssist) throw Error('目标电脑已关闭远程代办操作。')
   }
 
   try {
+    guard()
     if (action === 'open_app') {
       await invoke('device_link_open_app', { name: goal, trustedRemote })
       return { phase: 'submitted', answer: `已请求 Windows 打开「${goal}」。` }
@@ -125,56 +146,42 @@ async function runDesktopAction(
     }
     if (action === 'find_file') {
       if (!meta) return { phase: 'failed', answer: '缺少发送方路由信息。' }
-      // Check if goal is an exact path selected from a previous disambiguation choice
-      const exact = goal.startsWith('path:') ? goal.slice(5) : undefined
+      const exact = meta.selectedFilePath
       if (exact) {
         const name = exact.split(/[/\\]/).pop() || 'file'
-        const hits = await findAuthorizedFiles(name)
+        const hits = await findAuthorizedFiles(name, guard)
         const target = hits.find(h => h.path === exact)
         if (!target) return { phase: 'failed', answer: '未在已授权目录中找到该文件。' }
-        return await sendLocalFileBack(meta.from, meta.taskId, target)
+        return await sendLocalFileBack(meta.from, meta.taskId, target, guard, meta.signal)
       }
-      const hits = await findAuthorizedFiles(goal)
+      const hits = await findAuthorizedFiles(goal, guard)
       if (!hits.length) return { phase: 'failed', answer: `在目标电脑已授权目录中未找到包含「${goal}」的文件。` }
-      if (hits.length === 1) return await sendLocalFileBack(meta.from, meta.taskId, hits[0])
+      if (hits.length === 1) return await sendLocalFileBack(meta.from, meta.taskId, hits[0], guard, meta.signal)
+      const choices = hits.slice(0, 8).map(hit => ({
+        id: crypto.randomUUID(),
+        label: hit.name,
+        detail: hit.path.split(/[/\\]/u).at(-2),
+        path: hit.path,
+      }))
       return {
         phase: 'waiting',
         answer: `在目标电脑找到 ${hits.length} 个匹配文件，请告诉小鱼要传回哪一个：`,
-        choices: hits.slice(0, 8).map(h => ({
-          id: `path:${h.path}`,
-          label: h.name,
-          detail: h.path,
-        })),
+        choices: choices.map(({ id, label, detail }) => ({ id, label, detail })),
+        localChoicePaths: Object.fromEntries(choices.map(choice => [choice.id, choice.path])),
       }
     }
     if (action === 'browser_query' || action === 'assist') {
-      if (action === 'assist') {
-        if (trustedRemote && !settings.allowRemoteAssist) {
-          return { phase: 'failed', answer: '目标电脑已关闭远程代办操作。' }
-        }
-        if (trustedRemote && !meta?.confirmedBySender) {
-          return { phase: 'failed', answer: '跨端电脑代办必须先在发起设备确认后才能执行。' }
-        }
+      if (action === 'assist' && trustedRemote && !meta?.confirmedBySender) {
+        return { phase: 'failed', answer: '跨端电脑代办必须先在发起设备确认后才能执行。' }
       }
-      let replyText = ''
-      try {
-        replyText = await sendCompanionTurn(goal, {
-          conversationChannel: 'main',
-          requestPermission: async req => {
-            if (req.tool.computer?.destructive || req.tool.capability === 'delete' || req.tool.risk === 'high' || req.tool.risk === 'critical') {
-              return false
-            }
-            if (action === 'browser_query') {
-              return req.tool.name.startsWith('browser.') || req.tool.name.startsWith('web.') || req.tool.risk === 'read_only'
-            }
-            return Boolean(meta?.confirmedBySender)
-          },
-          requestPrivacyReview: async () => false,
-        })
-      } catch (err) {
-        return { phase: 'failed', answer: err instanceof Error ? err.message : String(err) }
-      }
-      return { phase: 'completed', answer: replyText || '已在目标电脑完成处理。' }
+      return await sendRemoteCompanionTurn(goal, {
+        action, signal: meta?.signal, assertAllowed: guard,
+        requestPermission: async ({ tool }) => {
+          if (tool.computer?.destructive || tool.capability === 'delete' || tool.risk === 'high' || tool.risk === 'critical') return false
+          return action === 'browser_query' ? tool.name.startsWith('browser.') || tool.name.startsWith('web.') : Boolean(meta?.confirmedBySender)
+        },
+        requestPrivacyReview: async () => false,
+      })
     }
     return { phase: 'failed', answer: '此设备暂不支持该操作。' }
   } catch (error) {
@@ -186,8 +193,8 @@ export const desktopExecutor: DeviceExecutor = {
   platform: native ? 'windows' : 'preview',
   actions: native ? ['open_app', 'open_url', 'find_file', 'browser_query', 'assist', 'request_file'] : ['request_file'],
   run: (action, goal, meta) => runDesktopAction(action, goal, meta, false),
-  autoExecute: (task: Extract<LinkPayload, { type: 'task' }>, from: string, taskId: string) =>
-    runDesktopAction(task.action, task.goal, { from, taskId, confirmedBySender: task.confirmedBySender }, true),
+  autoExecute: (task, from, taskId, signal, _progress, _expires, selectedFilePath) =>
+    runDesktopAction(task.action, task.goal, { from, taskId, confirmedBySender: task.confirmedBySender, signal, selectedFilePath }, true),
   autoReceiveFile: (row: DeviceLinkRow) => {
     const settings = loadDeviceLinkSettings()
     if (!settings.autoDownloadFiles || row.payload.type !== 'file') return false

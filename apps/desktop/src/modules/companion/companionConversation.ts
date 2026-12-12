@@ -7,6 +7,7 @@ import { applyContextPrivacy, applyHistoryPrivacy, assertExternalAiAllowed } fro
 import { createPrivacyProtectedProvider, PrivacySession, type PrivacyReviewRequest } from '../privacy'
 import { AgentPermissionEngine, buildAgentAccess, buildAgentContext, createCompanionToolRegistry, runAgent } from './agent'
 import type { AgentPermissionRequest, AgentRuntimeStatus } from './agent/types'
+import { isScheduledRequest, scheduledRegistry } from './agent/scheduledIntent'
 import { resolveDirectAction } from './agent/directActions'
 import { clearFolderChoice, prepareFolderFlow } from './agent/folderFlow'
 import { localRitualTools } from './agent/ritualTools'
@@ -50,18 +51,20 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const channel=options.conversationChannel??'main'
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
   if (operation) clearLiveStatusTarget(taskChannel)
-  const folderFlow = operation ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
-  const resolvedText = operation ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
-  const prepared=operation?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
+  const scheduled = !operation && !options.resumeBrowserTask && isScheduledRequest(userText)
+  const folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
+  const resolvedText = operation || scheduled ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
+  const prepared=operation||scheduled?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
   const clean=prepared?.message??userText
   if (!privateSession && !folderFlow) new PrivacySession([]).sanitize(clean)
   const taskText = operation?.goal ?? clean
   const access = buildAgentAccess(data, temporaryCompanionWorkIds)
-  const registry = createCompanionToolRegistry(options.onVisualState)
+  const allTools = createCompanionToolRegistry(options.onVisualState)
+  const registry = scheduled ? scheduledRegistry(allTools) : allTools
   const localAction = resolveDirectAction(taskText, registry.definitions(), data.companion.name)
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
   const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
-  const pendingRoute = !prepared?.chosenTask && !operation && !folderFlow && !localAction
+  const pendingRoute = !scheduled && !prepared?.chosenTask && !operation && !folderFlow && !localAction
     ? routeBrowserTurn(taskText, data, fullContext.localTime, {
         signal: options.signal,
         requestPrivacyReview: options.requestPrivacyReview,
@@ -69,7 +72,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       })
     : undefined
   const chosenSite = prepared?.chosenTask ?? (pendingRoute ? await pendingRoute : undefined)
-  const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, taskText, chosenSite)
+  const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled ? '' : taskText, chosenSite)
   const privateBrowserQuery = Boolean(services.browserTaskGoal) || operation?.scope === 'browser'
   const displayTransient = (role: CompanionMessage['role'], content: string) => {
     if (options.signal?.aborted) return
@@ -79,7 +82,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   if (!options.resumeBrowserTask&&(operation || folderFlow || privateBrowserQuery || !data.settings.trust.retainConversationHistory)) displayTransient('user', userText)
   // Shared conversation never implicitly attaches local documents or memories.
   // Any actual tool use keeps the entire turn local, even in ordinary mode.
-  const context = operation || privateBrowserQuery || !privateSession ? { page: operation ? 'operation-memory' : privateBrowserQuery ? 'browser-query' : 'shared-chat', companion: fullContext.companion, localTime: fullContext.localTime } : fullContext
+  const context = scheduled || operation || privateBrowserQuery || !privateSession ? { page: scheduled ? 'scheduled-task' : operation ? 'operation-memory' : privateBrowserQuery ? 'browser-query' : 'shared-chat', companion: fullContext.companion, localTime: fullContext.localTime } : fullContext
   const assertBrowserAllowed = privateBrowserQuery && data.companion.browser?.enabled ? services.assertBrowserAuthority : undefined
   const authorizeBrowserSend = assertBrowserAllowed && services.browserTaskGoal?.origins.length && !data.companion.browser?.confirmQueryEgress ? services.authorizeBrowserQueryEgress : undefined
   const permissions = new AgentPermissionEngine(() => {
@@ -93,7 +96,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     }
   })
   const contextSummary = [context.activeWork?.title, context.activeChapter?.title].filter(Boolean).join('、') || '未授权作品或章节'
-  const history = operation || folderFlow || privateBrowserQuery ? [] : applyHistoryPrivacy(data.companion.messages.filter((item) => !item.localOnly && (privateSession ? inConversationLane(item, true) : item.syncScope === 'shared')).slice(-8).map((item) => ({
+  const history = scheduled || operation || folderFlow || privateBrowserQuery ? [] : applyHistoryPrivacy(data.companion.messages.filter((item) => !item.localOnly && (privateSession ? inConversationLane(item, true) : item.syncScope === 'shared')).slice(-8).map((item) => ({
     role: item.role === 'companion' ? 'assistant' as const : 'user' as const,
     content: item.content,
   })), data.settings.trust)
@@ -158,7 +161,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       folderFlow,
     })
     if (operation) finishOperationTurn(result, options.onOperationReceipt)
-    else if (!folderFlow) offerOperationTraining(clean, result)
+    else if (!scheduled && !folderFlow) offerOperationTraining(clean, result)
     const askingForStreamer = result.execution.phase === 'clarifying' && needsLiveStatusTarget(stripCompanionAddress(clean, data.companion.name))
     if (!operation && !options.signal?.aborted && (askingForStreamer || result.audit.some(entry => entry.toolName === 'web.live_status' || entry.toolName === 'web.search'))) {
       rememberLiveStatusTarget(clean, data.companion.name, taskChannel)
@@ -187,3 +190,4 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     options.onStatus?.(undefined)
   }
 }
+export { sendRemoteCompanionTurn } from './remoteCompanionTurn'

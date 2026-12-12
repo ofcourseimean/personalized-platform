@@ -17,7 +17,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -57,7 +56,7 @@ public final class PhoneTaskActivity extends Activity {
         open = button("打开所选应用", this::openApp);
         button("选择并打开文件", this::chooseDocument);
         if (BuildConfig.PRIVATE_PHONE_USE) addAgent();
-        feedback = label("", 14, 0xff8a4c37); feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        feedback = label(!BuildConfig.PRIVATE_PHONE_USE && getIntent().hasExtra(GOAL) ? "公开版可打开应用和文件。个人版支持应用内代办。" : "", 14, 0xff8a4c37); feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         button("关闭", this::finish);
         if (saved != null) {
             ArrayList<String> selected = saved.getStringArrayList("selected");
@@ -78,8 +77,8 @@ public final class PhoneTaskActivity extends Activity {
         String draft = getIntent().getStringExtra(GOAL);
         if (draft != null) {
             task.setText(draft);
-            apps.stream().filter(app -> app.label.length() >= 2 && draft.contains(app.label))
-                .sorted(Comparator.comparingInt(app -> draft.indexOf(app.label))).limit(5).forEach(app -> chosen.add(app.owner()));
+            List<PhoneTaskApps.App> matches = DeviceLinkActions.matchTaskApps(this, draft);
+            if (matches.size() <= 5) matches.forEach(app -> chosen.add(app.owner()));
         }
         modelConsent = check("允许本轮向 DeepSeek 发送必要的控件名称、可见文字和任务目标。常见私密标识会先遮盖。", false);
         if (Build.VERSION.SDK_INT >= 34) preview = check("需要我接手时，允许预览当前 App 画面（仅本机）", false);
@@ -133,7 +132,7 @@ public final class PhoneTaskActivity extends Activity {
     private void openApp() {
         List<PhoneTaskApps.App> selected = selected();
         if (selected.size() == 1 && PhoneTaskApps.open(this, selected.get(0))) {
-            PhoneTaskStatus.publish("ended", "已交给 Android 打开「" + selected.get(0).label + "」。"); finish();
+            PhoneTaskStatus.publish("submitted", "已交给 Android 打开「" + selected.get(0).label + "」。"); finish();
         } else feedback.setText("系统没能打开该 App。");
     }
     private void chooseDocument() {
@@ -149,7 +148,7 @@ public final class PhoneTaskActivity extends Activity {
             String mime = getContentResolver().getType(file);
             Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(file, mime == null ? "*/*" : mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(view, "选择阅读应用"));
-            PhoneTaskStatus.publish("ended", "已把所选文件交给 Android 的打开方式选择器。"); finish();
+            PhoneTaskStatus.publish("submitted", "已把所选文件交给 Android 的打开方式选择器。"); finish();
         } catch (RuntimeException error) { feedback.setText("没有可用的阅读应用，或文件已不可访问。"); }
     }
     private void begin() {

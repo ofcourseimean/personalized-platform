@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Smartphone } from 'lucide-react'
 
-type PhoneTaskStatus = { phase: 'working' | 'waiting' | 'ended'; text: string }
+const phases = ['working', 'waiting', 'submitted', 'completed', 'failed', 'cancelled', 'uncertain', 'expired', 'ended'] as const
+type PhoneTaskStatus = { phase: (typeof phases)[number]; text: string }
 
 function status(value: unknown): PhoneTaskStatus | undefined {
   if (!value || typeof value !== 'object') return
   const status = value as Record<string, unknown>
-  if (typeof status.text === 'string' && status.text.length <= 420 && (status.phase === 'working' || status.phase === 'waiting' || status.phase === 'ended')) {
-    return { phase: status.phase, text: status.text }
+  const phase = phases.find(item => item === status.phase)
+  if (typeof status.text === 'string' && status.text.length <= 420 && phase) {
+    return { phase, text: status.text }
   }
 }
 

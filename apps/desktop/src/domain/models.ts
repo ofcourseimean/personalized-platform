@@ -233,7 +233,7 @@ export interface CompanionCharacterPackage {
 export type AgentTaskStatus = 'queued' | 'preparing' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 export type AgentTaskStepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
 export type AgentTaskFailurePolicy = 'retry' | 'replan' | 'ask' | 'stop'
-export type AgentTaskAction = 'app.open' | 'speech.say' | 'wait' | 'screen.record_start' | 'screen.record_stop' | 'tool.call'
+export type AgentTaskAction = 'browser.query' | 'app.open' | 'speech.say' | 'wait' | 'screen.record_start' | 'screen.record_stop' | 'tool.call'
 export interface AgentTaskStep {
   id: string
   title: string
@@ -253,6 +253,10 @@ export interface AgentTaskStep {
   startedAt?: string
   completedAt?: string
   error?: string
+  dispatchPending?: boolean
+  blocked?: 'waiting' | 'uncertain'
+  remoteTaskId?: string
+  waitUntil?: number
 }
 export interface AgentTaskArtifact {
   id: string
@@ -273,6 +277,9 @@ export interface AgentTask {
   updatedAt: string
   completedAt?: string
   error?: string
+  runId?: string
+  replanCount?: number
+  schedule?: { at: number; repeat: 'once' | 'daily' | 'weekly'; lastRun?: number; summary?: string }
 }
 export type CompanionPetSide = 'right-edge' | 'left-edge' | 'bottom-edge'
 export type CompanionPetStyle = 'detailed' | 'pixel' | 'chibi'

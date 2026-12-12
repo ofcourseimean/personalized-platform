@@ -76,3 +76,11 @@ describe('task feedback rules', () => {
     expect(narrow.y).toBeGreaterThanOrEqual(0)
   })
 })
+
+it('does not let a future schedule hide work that needs attention now', () => {
+  const future = { ...taskFixture('queued'), schedule: { repeat: 'daily' as const, at: Date.now() + 86400000 } }
+  const ready = taskFixture('queued', 'ready')
+  const paused = taskFixture('paused', 'paused')
+  expect(selectCompanionTask([future, ready])).toBe(ready)
+  expect(selectCompanionTask([future, paused])).toBe(paused)
+})

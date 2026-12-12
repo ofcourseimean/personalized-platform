@@ -3,16 +3,21 @@ import {
   decode,
   encode,
   fetchTransport,
+  finalTaskPhase,
+  LINK_PATH,
   FILE_CHUNK,
   type DeviceTaskOutcome,
   type LinkCryptoProvider,
+  type LinkEnvelope,
+  type Transport,
   type SyncConfig,
 } from '@yiyu/sync'
 import { DeviceLinkDesk } from '../../desktop/src/modules/device-link/DeviceLinkDesk'
 import { useDeviceLink, useLinkView, type DeviceExecutor } from '../../desktop/src/modules/device-link/runtime'
 import type { MobileNative } from './native'
 
-type NativeResult = { id: string; status: DeviceTaskOutcome['phase']; note: string }
+type NativeResult = { id: string; status: DeviceTaskOutcome['phase'] | 'received' | 'running'; note: string }
+const nativeTerminal = (status: NativeResult['status']): status is Exclude<DeviceTaskOutcome['phase'], 'waiting'> => finalTaskPhase(status)
 type MirrorStatus = {
   permissionGranted: boolean
   enabled: boolean
@@ -57,19 +62,55 @@ function makeNativeCrypto(bridge: MobileNative): LinkCryptoProvider {
   }
 }
 
-function waitForNative(id: string, start: () => void, timeout = 15_000) {
+function waitForNative(id: string, start: () => void, timeout = 15_000, options?: {
+  signal: AbortSignal
+  cancel: () => void
+  progress: (result: NativeResult) => void
+}) {
   return new Promise<NativeResult>((resolve, reject) => {
-    const finish = () => { window.removeEventListener('yiyu-device-link', receive); window.clearTimeout(timer) }
+    const clean = () => {
+      window.removeEventListener('yiyu-device-link', receive)
+      options?.signal.removeEventListener('abort', onAbort)
+      window.clearTimeout(timer)
+    }
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<NativeResult>).detail
       if (detail?.id !== id) return
-      finish()
+      if (options && !nativeTerminal(detail.status)) {
+        options.progress(detail)
+        return
+      }
+      clean()
       resolve(detail)
     }
-    const timer = window.setTimeout(() => { finish(); reject(Error('系统暂未返回结果，请在这台设备上核对。')) }, timeout)
+    const onAbort = () => {
+      clean()
+      options?.cancel()
+      reject(new DOMException('已取消手机代办。', 'AbortError'))
+    }
+    const timer = window.setTimeout(() => { clean(); reject(Error('手机端回执尚未送达，请在联动记录中查看。')) }, timeout)
     window.addEventListener('yiyu-device-link', receive)
-    try { start() } catch (error) { finish(); reject(error) }
+    if (options?.signal.aborted) { onAbort(); return }
+    options?.signal.addEventListener('abort', onAbort, { once: true })
+    try { start() } catch (error) { clean(); reject(error) }
   })
+}
+
+function transportWithNativeInbox(bridge?: MobileNative): Transport {
+  if (!bridge?.linkBufferedEvents || !bridge.linkAcknowledgeBufferedEvents) return fetchTransport
+  return async (url, path, token, body, options) => {
+    const request = body as { operation?: string; ack?: string[]; wait?: number }
+    if (path !== LINK_PATH || request?.operation !== 'poll') return fetchTransport(url, path, token, body, options)
+    const buffered = JSON.parse(bridge.linkBufferedEvents!()) as LinkEnvelope[]
+    const result = await fetchTransport(url, path, token, buffered.length ? { ...request, wait: 0 } : body, options) as { events?: LinkEnvelope[] }
+    const ack = request.ack ?? []
+    if (ack.length) bridge.linkAcknowledgeBufferedEvents!(JSON.stringify(ack))
+    if (!buffered.length || !Array.isArray(result.events) || result.events.length > 16) return result
+    const events = new Map<string, LinkEnvelope>()
+    buffered.filter(envelope => !ack.includes(envelope.id)).forEach(envelope => events.set(envelope.id, envelope))
+    result.events.forEach(envelope => events.set(envelope.id, envelope))
+    return { ...result, events: [...events.values()].slice(0, 16) }
+  }
 }
 
 function makeExecutor(bridge?: MobileNative): DeviceExecutor {
@@ -92,7 +133,7 @@ function makeExecutor(bridge?: MobileNative): DeviceExecutor {
       if (bridge.linkRunConfirmed) bridge.linkRunConfirmed(id, action, goal, Boolean(meta?.confirmedBySender))
       else bridge.linkRun?.(id, action, goal)
     }, timeout)
-    return { phase: result.status, answer: result.note }
+    return { phase: result.status === 'running' || result.status === 'received' ? 'waiting' : result.status, answer: result.note }
   }
 
   return {
@@ -100,9 +141,37 @@ function makeExecutor(bridge?: MobileNative): DeviceExecutor {
     actions,
     crypto: hasNativeCrypto && bridge ? makeNativeCrypto(bridge) : undefined,
     autoReceiveFile: () => true,
+    cancelNativeTask: bridge?.linkCancelTask ? (id, from) => { bridge.linkCancelTask!(id, from) } : undefined,
     run,
     autoExecute: bridge?.linkRun
-      ? async (task, from, taskId) => {
+      ? async (task, from, taskId, signal, reportProgress, expires) => {
+          if (task.action === 'assist' && !task.confirmedBySender) {
+            return { phase: 'failed', answer: '请先在发起设备确认本次手机代办。' }
+          }
+          if (bridge.linkRunRemoteTask && (task.action === 'assist' || task.action === 'open_app' || task.action === 'open_url')) {
+            let accepted = false
+            try {
+              const result = await waitForNative(taskId, () => {
+                accepted = bridge.linkRunRemoteTask!(taskId, from, expires, task.action, task.goal, Boolean(task.confirmedBySender))
+                if (!accepted) throw Error('手机暂时无法记录本次联动任务。')
+                void reportProgress({ phase: 'waiting', answer: '', nativeReported: true }).catch(() => undefined)
+              }, 210_000, {
+                signal,
+                cancel: () => { bridge.linkCancelTask?.(taskId, from) },
+                progress: update => {
+                  if (update.status === 'waiting') {
+                    void reportProgress({ phase: 'waiting', answer: update.note, nativeReported: true }).catch(() => undefined)
+                  }
+                },
+              })
+              if (nativeTerminal(result.status)) return { phase: result.status, answer: result.note, nativeReported: true }
+            } catch (error) {
+              if (signal.aborted) throw error
+              if (!accepted) return { phase: 'failed', answer: '手机暂时无法记录本次联动任务。' }
+              return { phase: 'uncertain', answer: '手机端回执暂未送达，请在联动记录中核对。', nativeReported: true }
+            }
+            return { phase: 'uncertain', answer: '手机端返回了无法核对的状态。', nativeReported: true }
+          }
           if (task.action === 'open_app' || task.action === 'open_url') {
             return run(task.action, task.goal, { from, taskId })
           }
@@ -291,13 +360,18 @@ function AndroidLinkSettings() {
 }
 
 const executor = makeExecutor(window.YiyuMobile)
+const linkTransport = transportWithNativeInbox(window.YiyuMobile)
 
 export function MobileDeviceLink({ config, onConnect }: { config?: SyncConfig; onConnect(): void }) {
-  const connection = useDeviceLink(config, fetchTransport, executor)
+  const connection = useDeviceLink(config, linkTransport, executor)
   const view = useLinkView(connection.client)
 
   useLayoutEffect(() => {
     if (!config || !window.YiyuMobile?.syncLinkNativeConfig) return
+    if (!view.ready) {
+      window.YiyuMobile.syncLinkNativeConfig(JSON.stringify(config))
+      return
+    }
     const peers = Object.fromEntries(
       view.peers
         .filter(peer => peer.identity?.publicKey)
@@ -312,7 +386,7 @@ export function MobileDeviceLink({ config, onConnect }: { config?: SyncConfig; o
         ]),
     )
     window.YiyuMobile.syncLinkNativeConfig(JSON.stringify({ ...config, peers }))
-  }, [config, view.peers])
+  }, [config, view.peers, view.ready])
 
   return (
     <DeviceLinkDesk

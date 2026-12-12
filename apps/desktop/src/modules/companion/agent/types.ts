@@ -61,6 +61,7 @@ export interface AgentToolDefinition {
 
 export interface AgentToolExecutionContext {
   confirmed: boolean
+  signal?: AbortSignal
   /** Current permission-engine grant, not a fabricated user confirmation. */
   automaticPermission?: boolean
 }

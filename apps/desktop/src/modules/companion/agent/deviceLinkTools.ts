@@ -1,18 +1,23 @@
-import type { LinkAction } from '@yiyu/sync'
+import type { DeviceLinkRow, LinkAction } from '@yiyu/sync'
 import { getActiveDeviceLink, getRecentMirroredNotifications } from '../../device-link/runtime'
 import type { AgentTool } from './toolRegistry'
 
 const emptySchema = { type: 'object' as const, properties: {}, additionalProperties: false }
 
-function pickPeer(targetDevice?: string) {
+function pickPeer(action: LinkAction, targetDevice?: string) {
   const client = getActiveDeviceLink()
   if (!client) throw new Error('跨端联动尚未连接。请先在设置中连接私人云中枢。')
   const peers = client.getSnapshot().peers.filter(p => p.identity)
   if (!peers.length) throw new Error('当前没有已配对且启用了联动的其他设备。')
   if (!targetDevice?.trim()) {
-    if (peers.length === 1) return { client, peer: peers[0] }
-    const names = peers.map(p => `${p.name}（${p.identity?.platform ?? 'device'}）`).join('、')
-    throw new Error(`有多台已配对设备（${names}），请指定要操作哪一台设备。`)
+    const capable = peers.filter(peer => peer.identity?.actions.includes(action))
+    if (capable.length === 1) return { client, peer: capable[0] }
+    if (!capable.length) throw Error('已配对设备均未开启这项操作。')
+    const online = capable.filter(peer => Date.now() - peer.seen < 45_000)
+    if (online.length === 1) return { client, peer: online[0] }
+    const choices = online.length ? online : capable
+    const names = choices.map(p => `${p.name}（${p.identity?.platform ?? 'device'}）`).join('、')
+    throw new Error(`有多台设备可执行这项操作（${names}），请指定要操作哪一台设备。`)
   }
   const needle = targetDevice.trim().toLowerCase()
   const exact = peers.filter(p => p.name.toLowerCase() === needle || p.id.toLowerCase() === needle)
@@ -21,6 +26,24 @@ function pickPeer(targetDevice?: string) {
   if (partial.length === 1) return { client, peer: partial[0] }
   if (partial.length > 1) throw new Error(`有多个设备名称匹配「${targetDevice}」：${partial.map(p => p.name).join('、')}`)
   throw new Error(`找不到名为「${targetDevice}」的已配对设备；可用设备：${peers.map(p => p.name).join('、')}`)
+}
+
+function taskSummary(task: DeviceLinkRow, file?: DeviceLinkRow) {
+  return {
+    taskId: task.route.id,
+    action: task.payload.type === 'task' ? task.payload.action : undefined,
+    phase: task.phase,
+    answer: task.answer ?? '',
+    choices: task.choices,
+    file: file?.payload.type === 'file'
+      ? {
+          name: file.payload.name,
+          size: file.payload.size,
+          transfer: file.transfer,
+          savedPath: file.transfer === 'verified' ? file.savedPath : undefined,
+        }
+      : undefined,
+  }
 }
 
 export function createDeviceLinkTools(): AgentTool[] {
@@ -92,8 +115,45 @@ export function createDeviceLinkTools(): AgentTool[] {
     },
     {
       definition: {
+        name: 'device.task_status',
+        description: '查询本机已发起的跨设备任务进度。使用 device.run 返回的 taskId，命令仍在等待时也可使用。只查询已有任务。',
+        inputSchema: {
+          type: 'object', properties: { taskId: { type: 'string', minLength: 1 } },
+          required: ['taskId'], additionalProperties: false,
+        },
+        capability: 'read', risk: 'read_only', scope: 'none',
+      },
+      execute: async args => {
+        const client = getActiveDeviceLink()
+        if (!client) throw Error('跨端联动尚未连接。')
+        const { task, file } = await client.taskProgress(String(args.taskId))
+        return taskSummary(task, file)
+      },
+    },
+    {
+      definition: {
+        name: 'device.choose_file',
+        description: '在用户明确选择后，继续发送之前查到的那个文件。taskId 和 choice 必须来自该次匹配结果。先前只说查找时不要自行选择。',
+        inputSchema: {
+          type: 'object',
+          properties: { taskId: { type: 'string', minLength: 1 }, choice: { type: 'string', minLength: 1 } },
+          required: ['taskId', 'choice'], additionalProperties: false,
+        },
+        capability: 'external', risk: 'low', scope: 'none',
+      },
+      execute: async (args, _services, context) => {
+        if (!context.confirmed) throw Error('请核对所选文件并确认发送。')
+        const client = getActiveDeviceLink()
+        if (!client) throw Error('跨端联动尚未连接。')
+        const id = await client.chooseTaskFile(String(args.taskId), String(args.choice), context.signal)
+        const { task, file } = await client.waitForTask(id, { signal: context.signal, timeoutMs: 60_000 })
+        return taskSummary(task, file)
+      },
+    },
+    {
+      definition: {
         name: 'device.run',
-        description: '让另一台已配对设备自动执行跨端操作并等待结果或传回文件：find_file（在目标设备已授权目录查找文件并自动回传）、open_app（打开应用）、open_url（打开 HTTPS 网页）、browser_query（用目标设备专用浏览器查询或下载附件）、assist（由目标设备上的小鱼接手多步软件操作并回传结论）。当目标设备在另一端查到多个同名文件返回 choices 时，可根据用户选择传 goal="path:..." 再调用一次。',
+        description: '让另一台已配对设备执行跨端操作。find_file 在已授权目录找文件并传回，open_app 请求打开应用，open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。多个文件匹配时请让用户选择，再用 device.choose_file 续接。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -111,7 +171,7 @@ export function createDeviceLinkTools(): AgentTool[] {
       execute: async (args, _services, context) => {
         const action = String(args.action) as LinkAction
         const goal = String(args.goal).trim()
-        const { client, peer } = pickPeer(typeof args.device === 'string' ? args.device : undefined)
+        const { client, peer } = pickPeer(action, typeof args.device === 'string' ? args.device : undefined)
         if (!peer.identity?.actions.includes(action)) {
           throw new Error(`${peer.name} 当前未开启「${action}」能力。`)
         }
@@ -121,22 +181,11 @@ export function createDeviceLinkTools(): AgentTool[] {
         const { task, file } = await client.sendTaskAndWait(
           peer.id,
           { action, goal, ...(action === 'assist' ? { confirmedBySender: true } : {}) },
-          { timeoutMs: action === 'assist' || action === 'browser_query' ? 120_000 : 60_000 },
+          { timeoutMs: action === 'assist' || action === 'browser_query' ? 120_000 : 60_000, ...(context.signal ? { signal: context.signal } : {}) },
         )
         return {
           device: peer.name,
-          action,
-          phase: task.phase,
-          answer: task.answer ?? '',
-          choices: task.choices,
-          file: file?.payload.type === 'file'
-            ? {
-                name: file.payload.name,
-                size: file.payload.size,
-                transfer: file.transfer,
-                savedPath: file.savedPath,
-              }
-            : undefined,
+          ...taskSummary(task, file),
         }
       },
     },

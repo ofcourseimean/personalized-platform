@@ -29,7 +29,7 @@ export type LinkPayload =
   | { type: 'notify_reply_status'; notificationId: string; ok: boolean; note: string }
   | { type: 'message'; text: string; replyTo?: string }
   | { type: 'read'; text: ''; replyTo: string }
-  | { type: 'task'; action: LinkAction; goal: string; confirmedBySender?: boolean }
+  | { type: 'task'; action: LinkAction; goal: string; confirmedBySender?: boolean; continuation?: { task: string; choice: string } }
   | { type: 'cancel'; task: string }
   | { type: 'result'; task: string; phase: TaskPhase; answer: string; attachment?: string; choices?: TaskChoice[] }
   | { type: 'file'; name: string; mime: string; size: number; digest: string; task?: string }
@@ -76,6 +76,8 @@ export function validPayload(p: LinkPayload) {
     case 'task':
       return linkActions.includes(p.action) && linkText(p.goal, 2000) && (p.action !== 'open_url' || !!linkUrl(p.goal))
         && (p.action !== 'open_file' || deviceId(p.goal)) && (p.confirmedBySender === undefined || typeof p.confirmedBySender === 'boolean')
+        && (p.continuation === undefined || p.action === 'find_file' && p.continuation !== null
+          && deviceId(p.continuation.task) && deviceId(p.continuation.choice))
     case 'cancel': return deviceId(p.task)
     case 'result':
       return deviceId(p.task) && taskPhases.includes(p.phase) && p.phase !== 'queued' && linkText(p.answer, 4000, true)

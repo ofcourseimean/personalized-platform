@@ -1,3 +1,4 @@
+import { occupiesExecutor } from '../../domain/taskSchedule'
 import { useChatPresentationBridge } from './useChatPresentationBridge'
 import { privateConversation } from './conversationPrivacy'
 import { needsTaskConfirmation } from './feedback/taskFeedback'
@@ -311,7 +312,7 @@ export function CompanionDesktopBridge() {
         }),
       }).then((responseText) => {
         if (turn.signal.aborted) return
-        const taskActive = useLibraryStore.getState().data.companion.tasks.some((task) => ['queued', 'preparing', 'running'].includes(task.status))
+        const taskActive = useLibraryStore.getState().data.companion.tasks.some(occupiesExecutor)
         if (taskActive) {
           setAgentStatus(undefined)
           return

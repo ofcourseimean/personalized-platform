@@ -1,3 +1,4 @@
+import { dueTime } from '../../../domain/taskSchedule'
 import type { AgentTask } from '../../../domain/models'
 
 export interface TaskFeedback {
@@ -11,12 +12,13 @@ const priorities: Record<AgentTask['status'], number> = { running: 0, preparing:
 export const needsTaskConfirmation = (task: AgentTask) => task.status === 'paused' && Boolean(task.steps[task.currentStep]?.confirmationRequired)
 
 export function selectCompanionTask(tasks: AgentTask[]) {
+  const now = Date.now()
   return tasks.map((task, index) => ({ task, index })).sort((left, right) => {
     const a = left.task, b = right.task
-    const priority = (task: AgentTask) => needsTaskConfirmation(task) ? -1 : priorities[task.status]
+    const priority = (task: AgentTask) => needsTaskConfirmation(task) ? -1 : task.status === 'queued' && dueTime(task) > now ? 4 : priorities[task.status]
     const difference = priority(a) - priority(b)
     if (difference) return difference
-    if (a.status === 'queued' && b.status === 'queued') return a.createdAt.localeCompare(b.createdAt) || left.index - right.index
+    if (a.status === 'queued' && b.status === 'queued') return dueTime(a) - dueTime(b) || a.createdAt.localeCompare(b.createdAt) || left.index - right.index
     return b.updatedAt.localeCompare(a.updatedAt) || right.index - left.index
   })[0]?.task
 }

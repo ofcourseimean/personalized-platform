@@ -4,6 +4,7 @@ import { createSeedLibrary } from '../domain/seed'
 import { createAgentTaskSlice } from './agentTaskSlice'
 import type { LibraryStore } from './libraryStoreTypes'
 import type { LibraryStoreSetter } from './persistence'
+import { TaskRun } from '../modules/companion/tasks/taskRun'
 
 vi.mock('../infrastructure/libraryRepository', () => ({
   libraryRepository: { save: vi.fn().mockResolvedValue(undefined) },
@@ -30,10 +31,9 @@ function task(): AgentTask {
   }
 }
 
-describe('agent task state', () => {
-  it('restarts recording steps without replaying completed tool calls after confirmation', () => {
+function fixture(initial = [task()]) {
     const data = createSeedLibrary()
-    data.companion.tasks = [task()]
+    data.companion.tasks = initial
     let state = { data, saveStatus: 'idle' } as LibraryStore
     const set: LibraryStoreSetter = (partial) => {
       const changes = typeof partial === 'function' ? partial(state) : partial
@@ -41,15 +41,56 @@ describe('agent task state', () => {
     }
     const actions = createAgentTaskSlice(() => state, set)
     state = { ...state, ...actions }
+    return { actions, read: () => state.data.companion.tasks }
+}
 
+describe('agent task state', () => {
+  it('restarts recording steps without replaying completed tool calls after confirmation', () => {
+    const { actions, read } = fixture()
     actions.confirmAgentTaskStep('task-recording-confirm')
 
-    const updated = state.data.companion.tasks[0]
+    const updated = read()[0]
     expect(updated).toMatchObject({ status: 'queued', currentStep: 0 })
     expect(updated.steps[0]).toMatchObject({ status: 'pending' })
     expect(updated.steps[1]).toMatchObject({ status: 'completed', result: { id: 'todo-1' } })
     expect(updated.steps[2]).toMatchObject({ status: 'pending' })
     expect(updated.steps[3]).toMatchObject({ status: 'pending', confirmed: true, confirmationRequired: false })
     expect(updated.steps[4]).toMatchObject({ status: 'pending' })
+  })
+
+  it('cannot overwrite a stopped last step with a late success', async () => {
+    const initial: AgentTask = { ...task(), status: 'queued', steps: [task().steps[3]], currentStep: 0 }
+    const { actions, read } = fixture([initial])
+    const run = new TaskRun(initial.id, new AbortController().signal, () => read()[0], actions.updateAgentTask)
+    await run.claim()
+    await run.step(0, { status: 'running', dispatchPending: true })
+    actions.cancelAgentTask(initial.id)
+    await expect(run.commit({ status: 'completed' })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(read()[0]).toMatchObject({ status: 'cancelled', steps: [{ blocked: 'uncertain' }] })
+  })
+
+  it('retains active tasks even when 20 newer tasks were saved', () => {
+    const { actions, read } = fixture()
+    for (let index = 0; index < 23; index++) actions.addAgentTask({ ...task(), id: `history-${index}`, status: 'completed' })
+    expect(read()).toHaveLength(21)
+    expect(read()[0]).toMatchObject({ id: task().id, status: 'paused' })
+    expect(read()[1].id).toBe('history-3')
+  })
+
+  it('advances only after the matching remote receipt and ignores a late stop result', async () => {
+    const initial = task()
+    initial.steps = [{ ...initial.steps[3], toolName: 'device.run', blocked: 'waiting', remoteTaskId: 'remote-a' }]
+    initial.currentStep = 0
+    const { actions, read } = fixture([initial])
+    actions.resumeAgentTask(initial.id)
+    await actions.settleAgentTaskWait(initial.id, 'remote-b', { result: { phase: 'completed' } })
+    expect(read()[0]).toMatchObject({ status: 'paused', steps: [{ blocked: 'waiting' }] })
+    await actions.settleAgentTaskWait(initial.id, 'remote-a', { result: { phase: 'completed' } })
+    expect(read()[0]).toMatchObject({ status: 'queued', steps: [{ status: 'completed', blocked: undefined }] })
+
+    const stopped = fixture([initial])
+    stopped.actions.cancelAgentTask(initial.id)
+    await stopped.actions.settleAgentTaskWait(initial.id, 'remote-a', { result: { phase: 'completed' } })
+    expect(stopped.read()[0].status).toBe('cancelled')
   })
 })

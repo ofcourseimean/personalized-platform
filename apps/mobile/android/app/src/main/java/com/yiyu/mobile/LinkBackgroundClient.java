@@ -32,12 +32,12 @@ import org.json.JSONObject;
 final class LinkBackgroundClient {
     private static final long NOTIFY_TTL = 86_400_000L;
     private static final long REPLY_TTL = 600_000L;
-    private static final long TASK_TTL = 86_400_000L;
     private static final String CHANNEL_INCOMING = "yiyu-link-incoming";
     private static final String BG_EVENTS_PREF = "yiyu_link_bg_events";
     private static final String PEER_PINS_PREF = "yiyu_link_peer_pins";
 
     private static final Object KEY_LOCK = new Object();
+    private static final Object CONFIG_LOCK = new Object();
     private static volatile long lastRegisteredAt;
 
     private static final Map<String, byte[]> AES_CACHE = Collections.synchronizedMap(
@@ -81,37 +81,63 @@ final class LinkBackgroundClient {
 
     static boolean syncConfig(Context context, String json) {
         try {
-            JSONObject obj = new JSONObject(json);
-            String url = obj.optString("url", "").trim();
-            String token = obj.optString("token", "").trim();
-            String space = obj.optString("space", "").trim();
-            String device = obj.optString("device", "").trim();
-            String key = obj.optString("key", "").trim();
-            if (!url.startsWith("https://") || token.isEmpty() || space.isEmpty() || device.isEmpty() || key.isEmpty()) {
-                return false;
+            JSONObject config = new JSONObject(json);
+            if (!config.optString("url").startsWith("https://") || config.optString("token").isEmpty()
+                    || !config.optString("space").matches("[a-f0-9-]{36}") || !config.optString("device").matches("[a-f0-9-]{36}")
+                    || config.optString("key").isEmpty()) return false;
+            synchronized (CONFIG_LOCK) {
+                JSONObject previous = readConfig(context);
+                boolean same = sameConfig(previous, config);
+                JSONObject peers = config.optJSONObject("peers");
+                if (peers == null && same) {
+                    JSONObject known = previous.optJSONObject("peers");
+                    if (known != null) config.put("peers", known);
+                } else if (peers != null && !pinPeers(context, peers)) return false;
+                if (previous == null || !previous.toString().equals(config.toString())) {
+                    SecretStore.saveRaw(context, SecretStore.LINK_CFG, config.toString(), null);
+                }
+                if (!same) {
+                    AES_CACHE.clear();
+                    lastRegisteredAt = 0L;
+                }
             }
+            LinkRemoteTasks.flushSoon(context);
+            return true;
+        } catch (Exception unavailable) { return false; }
+    }
+
+    private static boolean pinPeers(Context context, JSONObject peers) {
+        SharedPreferences pins = context.getSharedPreferences(PEER_PINS_PREF, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = pins.edit();
+        boolean dirty = false;
+        for (Iterator<String> it = peers.keys(); it.hasNext(); ) {
+            String id = it.next();
+            JSONObject peer = peers.optJSONObject(id);
+            String key = peer == null ? "" : peer.optString("publicKey");
+            if (id.matches("[a-f0-9-]{36}") && key.matches("[A-Za-z0-9+/]{87}=") && !pins.contains(id)) {
+                editor.putString(id, key);
+                dirty = true;
+            }
+        }
+        return !dirty || editor.commit();
+    }
+
+    private static boolean sameConfig(JSONObject left, JSONObject right) {
+        return left != null && right != null && left.optString("url").equals(right.optString("url"))
+            && left.optString("space").equals(right.optString("space")) && left.optString("device").equals(right.optString("device"))
+            && left.optString("token").equals(right.optString("token")) && left.optString("key").equals(right.optString("key"));
+    }
+
+    static boolean clearConfig(Context context) {
+        synchronized (CONFIG_LOCK) {
             AES_CACHE.clear();
             lastRegisteredAt = 0L;
-            SecretStore.saveRaw(context, SecretStore.LINK_CFG, obj.toString(), null);
-            JSONObject peers = obj.optJSONObject("peers");
-            if (peers != null) {
-                SharedPreferences pins = context.getSharedPreferences(PEER_PINS_PREF, Context.MODE_PRIVATE);
-                SharedPreferences.Editor ed = pins.edit();
-                for (Iterator<String> it = peers.keys(); it.hasNext(); ) {
-                    String pid = it.next();
-                    JSONObject p = peers.optJSONObject(pid);
-                    String pk = p != null ? p.optString("publicKey", "") : "";
-                    if (!pk.isEmpty() && !pins.contains(pid)) ed.putString(pid, pk);
-                }
-                ed.apply();
-            }
-            return true;
-        } catch (Exception ignored) {
-            return false;
+            try { SecretStore.saveRaw(context, SecretStore.LINK_CFG, "", null); return true; }
+            catch (Exception unavailable) { return false; }
         }
     }
 
-    private static JSONObject readConfig(Context context) {
+    static JSONObject readConfig(Context context) {
         try {
             if (!SecretStore.existsRaw(context, SecretStore.LINK_CFG)) return null;
             return new JSONObject(SecretStore.readRaw(context, SecretStore.LINK_CFG));
@@ -205,8 +231,10 @@ final class LinkBackgroundClient {
         }
         String respStr = callHub(cfg, new JSONObject().put("v", 1).put("operation", "poll").put("ack", new JSONArray()).put("wait", waitMs), waitMs + 12_000);
         JSONObject resp = new JSONObject(respStr);
-        updatePeersFromResponse(context, cfg, respStr, resp.optJSONArray("peers"));
+        if (!cfg.getString("space").equals(resp.optString("space"))) throw new IllegalStateException("unexpected hub space");
+        updatePeersFromResponse(context, cfg, resp.optJSONArray("peers"));
 
+        LinkRemoteTasks.flushSoon(context);
         JSONArray events = resp.optJSONArray("events");
         if (events == null || events.length() == 0) return;
         JSONArray acks = new JSONArray();
@@ -218,11 +246,13 @@ final class LinkBackgroundClient {
             String from = env.optString("from", "");
             String to = env.optString("to", "");
             long expires = env.optLong("expires", 0L);
-            if (id.isEmpty() || !myId.equals(to) || expires <= System.currentTimeMillis()) continue;
-            acks.put(id);
-            if (!PROCESSED_IDS.add(id)) continue;
-            if (PROCESSED_IDS.size() > 200) PROCESSED_IDS.clear();
-            handleIncomingEnvelope(context, cfg, env, from, id, expires);
+            if (env.optInt("v") != 1 || !id.matches("[a-f0-9-]{36}") || !from.matches("[a-f0-9-]{36}")
+                    || !myId.equals(to) || from.equals(to) || expires <= System.currentTimeMillis()) continue;
+            if (PROCESSED_IDS.contains(id) || handleIncomingEnvelope(context, cfg, env, from, id, expires)) {
+                acks.put(id);
+                if (PROCESSED_IDS.size() > 200) PROCESSED_IDS.clear();
+                PROCESSED_IDS.add(id);
+            }
         }
         if (acks.length() > 0) {
             callHub(cfg, new JSONObject().put("v", 1).put("operation", "poll").put("ack", acks), 10_000);
@@ -243,12 +273,10 @@ final class LinkBackgroundClient {
         callHubRaw(cfg.getString("url"), cfg.getString("token"), body, 12_000);
     }
 
-    private static void handleIncomingEnvelope(Context context, JSONObject cfg, JSONObject env, String from, String id, long expires) {
+    private static boolean handleIncomingEnvelope(Context context, JSONObject cfg, JSONObject env, String from, String id, long expires) {
         try {
-            JSONObject peers = cfg.optJSONObject("peers");
-            JSONObject peer = peers != null ? peers.optJSONObject(from) : null;
-            String peerPub = peer != null ? peer.optString("publicKey", "") : "";
-            if (peerPub.isEmpty()) return;
+            String peerPub = peerKey(context, cfg, from);
+            if (peerPub.isEmpty()) return false;
             byte[] aad = LinkNativeCrypto.eventContext(id, from, cfg.getString("device"), expires);
             byte[] aes = derivePeerAesKey(context, cfg, from, peerPub);
             byte[] plain = LinkNativeCrypto.open(aes, aad, env.optString("iv", ""), env.optString("body", ""));
@@ -272,18 +300,22 @@ final class LinkBackgroundClient {
                 PendingFile pf = PENDING_FILES.remove(payload.optString("file", ""));
                 if (pf != null) downloadAndSaveFile(context, cfg, pf);
             } else if ("task".equals(type)) {
-                sendEncrypted(context, cfg, from, new JSONObject().put("type", "result").put("task", id).put("phase", "running").put("answer", ""), TASK_TTL);
-                String action = payload.optString("action", "");
-                String goal = payload.optString("goal", "");
-                boolean confirmed = payload.optBoolean("confirmedBySender", false);
-                JSONObject res = DeviceLinkActions.executeRemoteTaskHeadless(context, action, goal, confirmed);
-                sendEncrypted(context, cfg, from, new JSONObject()
-                    .put("type", "result").put("task", id)
-                    .put("phase", res.optString("phase", "failed"))
-                    .put("answer", res.optString("answer", "")), TASK_TTL);
-                recordBgEvent(context, new JSONObject().put("kind", "task").put("from", from).put("action", action).put("goal", goal).put("answer", res.optString("answer", "")).put("at", System.currentTimeMillis()));
+                String action = payload.optString("action");
+                return LinkRemoteTasks.nativeAction(action)
+                    ? LinkRemoteTasks.accept(context, id, from, expires, action, payload.optString("goal"),
+                        payload.optBoolean("confirmedBySender", false), null)
+                    : LinkBufferedInbox.retain(context, cfg, env);
+            } else if ("cancel".equals(type)) {
+                boolean cancelled = LinkRemoteTasks.cancel(context, payload.optString("task"), from, expires);
+                return cancelled && LinkBufferedInbox.retain(context, cfg, env);
+            } else {
+                return LinkBufferedInbox.retain(context, cfg, env);
             }
-        } catch (Exception ignored) { }
+            return true;
+        } catch (Exception unavailable) {
+            android.util.Log.w("YiyuLink", "Incoming envelope deferred");
+            return false;
+        }
     }
 
     private static void downloadAndSaveFile(Context context, JSONObject cfg, PendingFile pf) {
@@ -317,18 +349,33 @@ final class LinkBackgroundClient {
         } catch (Exception ignored) { }
     }
 
-    private static void sendEncrypted(Context context, JSONObject cfg, String to, JSONObject payload, long ttlMs) throws Exception {
-        JSONObject peer = cfg.optJSONObject("peers") != null ? cfg.optJSONObject("peers").optJSONObject(to) : null;
-        String peerPub = peer != null ? peer.optString("publicKey", "") : "";
-        if (peerPub.isEmpty()) return;
+    static String peerKey(Context context, JSONObject cfg, String peerId) {
+        JSONObject peers = cfg.optJSONObject("peers");
+        JSONObject peer = peers != null ? peers.optJSONObject(peerId) : null;
+        String key = peer != null ? peer.optString("publicKey", "") : "";
+        SharedPreferences pins = context.getSharedPreferences(PEER_PINS_PREF, Context.MODE_PRIVATE);
+        return key.equals(pins.getString(peerId, "")) ? key : "";
+    }
+
+    static JSONObject sealPayload(Context context, JSONObject cfg, String to, JSONObject payload, long ttlMs) throws Exception {
+        String peerPub = peerKey(context, cfg, to);
+        if (peerPub.isEmpty()) throw new IllegalStateException("Unverified peer");
         String routeId = UUID.randomUUID().toString();
         String from = cfg.getString("device");
         long expires = System.currentTimeMillis() + ttlMs;
         byte[] aad = LinkNativeCrypto.eventContext(routeId, from, to, expires);
         byte[] aes = derivePeerAesKey(context, cfg, to, peerPub);
         String[] sealed = LinkNativeCrypto.seal(aes, aad, payload.toString().getBytes(StandardCharsets.UTF_8));
-        JSONObject envelope = new JSONObject().put("v", 1).put("id", routeId).put("from", from).put("to", to).put("expires", expires).put("iv", sealed[0]).put("body", sealed[1]);
+        return new JSONObject().put("v", 1).put("id", routeId).put("from", from).put("to", to).put("expires", expires)
+            .put("iv", sealed[0]).put("body", sealed[1]);
+    }
+
+    static void sendEnvelope(JSONObject cfg, JSONObject envelope) throws Exception {
         callHub(cfg, new JSONObject().put("v", 1).put("operation", "send").put("envelope", envelope), 12_000);
+    }
+
+    private static void sendEncrypted(Context context, JSONObject cfg, String to, JSONObject payload, long ttlMs) throws Exception {
+        sendEnvelope(cfg, sealPayload(context, cfg, to, payload, ttlMs));
     }
 
     private static String callHub(JSONObject cfg, JSONObject body, int readTimeoutMs) throws Exception {
@@ -363,58 +410,56 @@ final class LinkBackgroundClient {
         }
     }
 
-    private static void updatePeersFromResponse(Context context, JSONObject cfg, String rawResp, JSONArray peersArr) {
-        if (peersArr == null || peersArr.length() == 0) return;
+    private static void updatePeersFromResponse(Context context, JSONObject cfg, JSONArray peersArr) {
+        if (peersArr == null || peersArr.length() > 80) return;
         try {
             String space = cfg.getString("space");
             String groupKey = cfg.getString("key");
-            JSONObject peerMap = cfg.optJSONObject("peers");
-            if (peerMap == null) peerMap = new JSONObject();
+            JSONObject before = cfg.optJSONObject("peers");
+            JSONObject peerMap = new JSONObject();
             SharedPreferences pins = context.getSharedPreferences(PEER_PINS_PREF, Context.MODE_PRIVATE);
-            boolean changed = false;
             for (int i = 0; i < peersArr.length(); i++) {
                 JSONObject item = peersArr.optJSONObject(i);
                 if (item == null || item.isNull("signed")) continue;
                 String id = item.optString("id", "");
-                if (id.isEmpty() || peerMap.has(id)) continue;
+                if (!id.matches("[a-f0-9-]{36}") || peerMap.has(id)) continue;
                 JSONObject signed = item.optJSONObject("signed");
                 JSONObject value = signed != null ? signed.optJSONObject("value") : null;
                 String mac = signed != null ? signed.optString("mac", "") : "";
                 if (value == null || mac.isEmpty() || !id.equals(value.optString("device")) || !space.equals(value.optString("space"))) continue;
-                String rawVal = extractSignedValueNearId(rawResp, id);
-                if (rawVal == null || !LinkNativeCrypto.verifyConfigHmac(groupKey, "device-link-identity", rawVal, mac)) continue;
+                if (!verifiedIdentity(groupKey, id, space, value, mac)) continue;
                 String pub = value.optString("publicKey", "");
                 String pinned = pins.getString(id, null);
                 if (pinned != null && !pinned.equals(pub)) continue;
-                if (pinned == null) pins.edit().putString(id, pub).apply();
+                if (pub.isEmpty() || (pinned == null && !pins.edit().putString(id, pub).commit())) continue;
                 peerMap.put(id, new JSONObject().put("name", value.optString("name", "")).put("publicKey", pub).put("platform", value.optString("platform", "")));
-                changed = true;
             }
-            if (changed) {
-                cfg.put("peers", peerMap);
-                SecretStore.saveRaw(context, SecretStore.LINK_CFG, cfg.toString(), null);
+            if (before == null || !before.toString().equals(peerMap.toString())) {
+                synchronized (CONFIG_LOCK) {
+                    if (!sameConfig(readConfig(context), cfg)) return;
+                    cfg.put("peers", peerMap);
+                    SecretStore.saveRaw(context, SecretStore.LINK_CFG, cfg.toString(), null);
+                }
             }
-        } catch (Exception ignored) { }
+        } catch (Exception unavailable) {
+            android.util.Log.w("YiyuLink", "Could not update peer trust");
+        }
     }
 
-    private static String extractSignedValueNearId(String raw, String deviceId) {
-        int idx = raw.indexOf("\"" + deviceId + "\"");
-        if (idx < 0) return null;
-        int valKey = raw.indexOf("\"value\":", idx);
-        if (valKey < 0 || valKey - idx > 400) return null;
-        int start = raw.indexOf('{', valKey + 8);
-        if (start < 0) return null;
-        int depth = 0;
-        boolean inStr = false, escape = false;
-        for (int i = start; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (escape) { escape = false; continue; }
-            if (inStr) { if (c == '\\') escape = true; else if (c == '"') inStr = false; continue; }
-            if (c == '"') { inStr = true; continue; }
-            if (c == '{') depth++;
-            else if (c == '}' && --depth == 0) return raw.substring(start, i + 1);
+    private static boolean verifiedIdentity(String groupKey, String id, String space, JSONObject value, String mac) {
+        JSONArray actions = value.optJSONArray("actions");
+        String name = value.optString("name");
+        String platform = value.optString("platform");
+        String pub = value.optString("publicKey");
+        if (value.optInt("v") != 1 || value.length() != 7 || actions == null || actions.length() > 8 || name.isEmpty()
+                || name.length() > 60 || !pub.matches("[A-Za-z0-9+/]{87}=") || !platform.matches("windows|android|preview")) return false;
+        String[] list = new String[actions.length()];
+        for (int index = 0; index < actions.length(); index++) {
+            list[index] = actions.optString(index);
+            if (!list[index].matches("open_app|open_url|assist|request_file|find_file|browser_query|notify_reply|open_file")) return false;
         }
-        return null;
+        String identity = LinkNativeCrypto.buildIdentityJson(space, id, pub, name, platform, list);
+        return LinkNativeCrypto.verifyConfigHmac(groupKey, "device-link-identity", identity, mac);
     }
 
     private static void postIncomingNotification(Context context, String title, String body, String contentUri) {

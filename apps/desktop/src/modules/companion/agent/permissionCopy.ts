@@ -41,7 +41,17 @@ export function describeAgentPermission(request: AgentPermissionRequest) {
     case 'course.create': return { title: '添加课程？', subject: value(args.title), detail: `星期 ${value(args.day)} · 第 ${value(args.period)} 节` }
     case 'course.update': return { title: '修改课程？', subject: value(args.title) || value(args.id), detail: [value(args.day), value(args.period), value(args.location)].filter(Boolean).join(' · ') || '修改现有信息' }
     case 'memory.save': return { title: '让伙伴记住？', subject: value(args.content).slice(0, 120), detail: '之后可以在 AI 伙伴设置中查看和删除' }
-    case 'task.create': return { title: '开始这个自主任务？', subject: value(args.title), detail: `${Array.isArray(args.steps) ? args.steps.length : 0} 个步骤 · ${value(args.goal).slice(0, 100)}` }
+    case 'device.choose_file': return { title: '按这次选择接收文件？', subject: '跨设备文件传输', detail: '若需要核对同名文件所在目录，可取消并在设备联动里直接选择。' }
+    case 'task.create': {
+      const queries = (Array.isArray(args.steps) ? args.steps : []).filter(step => step?.action === 'browser.query')
+        .map(step => '网页只读查询 · ' + value(step.text)).join('；')
+      if (args.schedule && typeof args.schedule === 'object') {
+        const schedule = args.schedule as { at?: string; repeat?: string }
+        const repeat = schedule.repeat === 'daily' ? '每天' : schedule.repeat === 'weekly' ? '每周' : '仅一次'
+        return { title: '安排这个定时任务？', subject: value(args.title), detail: [value(schedule.at), repeat, '一隅开启时执行，错过多轮只补一次', value(args.goal).slice(0, 100), queries].filter(Boolean).join(' · ') }
+      }
+      return { title: '开始这个自主任务？', subject: value(args.title), detail: `${Array.isArray(args.steps) ? args.steps.length : 0} 个步骤 · ${value(args.goal).slice(0, 100)} ${queries}` }
+    }
     default: return { title: '允许这次操作？', subject: request.tool.description, detail: request.call.name }
   }
 }

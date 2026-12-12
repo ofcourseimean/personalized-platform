@@ -97,7 +97,10 @@ describe('bounded takeover loop', () => {
     expect(f.native.end).toHaveBeenCalled()
   })
   it('uses its action budget and inspects the result of the last action', async () => {
-    const f = fixture(Array(20).fill(action)); await f.runner.start()
+    const f = fixture(Array(20).fill(action))
+    let page = 0
+    f.native.observe.mockImplementation(async () => ({ ...observation, windowTitle: '第' + ++page + '页' }))
+    await f.runner.start()
     expect(f.native.act).toHaveBeenCalledTimes(takeoverActionLimit)
     expect(f.decide).toHaveBeenCalledTimes(takeoverActionLimit + 1)
     expect(f.native.observe).toHaveBeenCalledTimes(takeoverActionLimit + 1)
@@ -167,4 +170,15 @@ it('pauses a multi-window task without rebinding its window selection', async ()
   expect(f.native.observe).toHaveBeenCalledTimes(2)
   expect(f.native.act).not.toHaveBeenCalled()
   expect(f.native.end).toHaveBeenCalledExactlyOnceWith('s1')
+})
+
+it('waits for a slow window and stops before dispatching the same action twice', async () => {
+  const f = fixture([action, action, action])
+  let revision = 0
+  f.native.observe.mockImplementation(async () => ({ ...observation, revision: ++revision }))
+  await f.runner.start()
+  expect(f.native.act).toHaveBeenCalledTimes(1)
+  expect(f.native.observe).toHaveBeenCalledTimes(3)
+  expect(f.progress.at(-1)?.message).toContain('停止重复')
+  expect(f.decide.mock.calls.at(-1)?.[1]).not.toContain('报告')
 })

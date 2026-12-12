@@ -107,6 +107,7 @@ export async function initialize() {
   records = (await local<Records>('readonly')) ?? {}
   const state = await loadState()
   if (state) install(state)
+  else window.YiyuMobile?.clearLinkNativeConfig?.()
   emit()
 }
 export async function join(raw: string, name: string) {

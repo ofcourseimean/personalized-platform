@@ -57,9 +57,13 @@ async function setup(overrides?: {
   const other = store.enroll(store.invite(admin).invite, '另一台电脑')
 
   let interrupt = false
+  let aOffline = false
   const aOpts = {
     config: { ...owner, url, key, name: '书房电脑' } satisfies SyncConfig,
-    transport,
+    transport: (async (...args) => {
+      if (aOffline) throw Error('test offline')
+      return transport(...args)
+    }) as Transport,
     platform: 'windows' as const,
     actions: ['open_app', 'open_url', 'find_file', 'browser_query', 'assist', 'request_file'] as const,
     autoReceiveFile: () => true,
@@ -92,7 +96,7 @@ async function setup(overrides?: {
   await Promise.all([A.tick(), B.tick(), C.tick()])
   await Promise.all([A.tick(), B.tick(), C.tick()])
   for (const link of [A, B, C]) expect(link.getSnapshot().error).toBe('')
-  return { A, B, C, store, owner, mobile, key, interrupt: (value: boolean) => { interrupt = value } }
+  return { A, B, C, store, owner, mobile, key, interrupt: (value: boolean) => { interrupt = value }, aOffline: (value: boolean) => { aOffline = value } }
 }
 
 describe('paired device links (DEC123)', () => {
@@ -216,6 +220,7 @@ describe('paired device links (DEC123)', () => {
   it('prevents duplicate execution of cancelled tasks', async () => {
     const { A, B, mobile } = await setup()
     const cancelled = await A.send(mobile.device, { type: 'task', action: 'open_app', goal: '画图' })
+    await A.flushOutbox()
     await A.cancel(cancelled)
     await A.tick()
     await B.tick()
@@ -225,6 +230,127 @@ describe('paired device links (DEC123)', () => {
     expect(runs).toBe(0)
     const rows: DeviceLinkRow[] = B.getSnapshot().rows as DeviceLinkRow[]
     expect(rows.some(r => r.route.id === cancelled)).toBe(true)
+  })
+
+  it('retracts an unsent request and does not transmit it after reconnecting', async () => {
+    const run = vi.fn(async () => ({ phase: 'submitted' as const, answer: '打开请求已发出' }))
+    const { A, B, store, mobile, aOffline } = await setup({ onBTask: run })
+    aOffline(true)
+    // Hold the original send in local storage with a cancelled caller before the outbox hands it off.
+    const controller = new AbortController()
+    controller.abort()
+    await expect(A.sendTaskAndWait(mobile.device, { action: 'open_app', goal: '画图' }, { signal: controller.signal })).rejects.toThrow()
+    const id = await A.send(mobile.device, { type: 'task', action: 'open_app', goal: '画图' })
+    await A.cancel(id)
+    aOffline(false)
+    await A.tick()
+    await B.tick()
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM link_events WHERE id=?').get(id).n).toBe(0)
+    expect(await B.row(id)).toBeUndefined()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('aborts a running task, blocks late completion, and ignores another device’s cancellation', async () => {
+    let release!: (value: { phase: 'completed'; answer: string }) => void
+    const deferred = new Promise<{ phase: 'completed'; answer: string }>(resolve => { release = resolve })
+    const run = vi.fn(async (_task, _from, _id, signal: AbortSignal) => {
+      expect(signal.aborted).toBe(false)
+      return deferred
+    })
+    const { A, B, C, mobile } = await setup({ onBTask: run })
+    const id = await A.send(mobile.device, { type: 'task', action: 'open_app', goal: '画图' })
+    await A.tick()
+    await B.tick()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    const signal = run.mock.calls[0][3]
+
+    await C.control(mobile.device, { type: 'cancel', task: id })
+    await C.flushOutbox()
+    await B.tick()
+    expect(signal.aborted).toBe(false)
+
+    await A.cancel(id)
+    await A.flushOutbox()
+    await B.tick()
+    expect(signal.aborted).toBe(true)
+    release({ phase: 'completed', answer: '迟到的结果' })
+    await B.flushOutbox()
+    await A.tick()
+    expect((await A.row(id))?.phase).toBe('uncertain')
+    expect((await B.row(id))?.phase).toBe('uncertain')
+    expect((await A.row(id))?.answer).not.toContain('迟到')
+  })
+
+  it('keeps a durable task after the caller times out and can fetch the eventual receipt', async () => {
+    const { A, B, mobile } = await setup()
+    const first = await A.sendTaskAndWait(mobile.device, { action: 'open_app', goal: '画图' }, { timeoutMs: 10 })
+    expect(first.task.phase).toBe('waiting')
+    expect(first.task.answer).toContain('等待')
+
+    const id = first.task.route.id
+    await A.flushOutbox()
+    await B.tick()
+    await B.execute(id, async () => ({ phase: 'submitted', answer: '已请求系统打开应用。' }))
+    await B.flushOutbox()
+    await A.tick()
+    expect((await A.taskProgress(id)).task.phase).toBe('submitted')
+    expect((await A.waitForTask(id, { timeoutMs: 10 })).task.answer).toBe('已请求系统打开应用。')
+  })
+
+  it('reports interrupted work after reconnecting without executing the task again', async () => {
+    let release!: (value: undefined) => void
+    const pending = new Promise<undefined>(resolve => { release = resolve })
+    const run = vi.fn(() => pending)
+    const { A, B, mobile } = await setup({ onBTask: run })
+    const id = await A.send(mobile.device, { type: 'task', action: 'open_app', goal: '画图' })
+    await A.tick()
+    await B.tick()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    B.stop()
+    const restarted = new DeviceLinkClient(B.options, B.vault)
+    cleanups.push(async () => restarted.stop())
+    await restarted.tick()
+    await A.tick()
+    release(undefined)
+    expect((await A.row(id))?.phase).toBe('uncertain')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('continues a file selection once and keeps the absolute path on the receiving device', async () => {
+    const firstChoice = crypto.randomUUID()
+    const secondChoice = crypto.randomUUID()
+    const selectedPath = 'D:\\another-course\\讲义.pdf'
+    const run = vi.fn<NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['autoExecuteTask']>>(
+      async (task, _from, _id, _signal, _progress, _expires, path) => {
+        if (task.continuation) return { phase: 'submitted', answer: path === selectedPath ? '已发送指定文件。' : '找不到指定文件。' }
+        return { phase: 'waiting', answer: '请选择一份讲义。', choices: [
+          { id: firstChoice, label: '讲义.pdf', detail: 'some-course' },
+          { id: secondChoice, label: '讲义.pdf', detail: 'another-course' },
+        ], localChoicePaths: { [firstChoice]: 'D:\\some-course\\讲义.pdf', [secondChoice]: selectedPath } }
+      },
+    )
+    const { A, B, C, mobile } = await setup({ onBTask: run })
+    A.startRealtime(50)
+    B.startRealtime(50)
+    C.startRealtime(50)
+    const { task } = await A.sendTaskAndWait(mobile.device, { action: 'find_file', goal: '讲义' }, { timeoutMs: 2000 })
+    const id = task.route.id
+    expect(task.phase).toBe('waiting')
+    expect(task.localChoicePaths).toBeUndefined()
+    expect((await B.row(id))?.localChoicePaths?.[secondChoice]).toBe(selectedPath)
+
+    const wrongDevice = await C.send(mobile.device, {
+      type: 'task', action: 'find_file', goal: '讲义', continuation: { task: id, choice: secondChoice },
+    })
+    expect((await C.waitForTask(wrongDevice, { timeoutMs: 2000 })).task.phase).toBe('failed')
+    expect(run).toHaveBeenCalledTimes(1)
+
+    const child = await A.chooseTaskFile(id, secondChoice)
+    expect((await A.waitForTask(child, { timeoutMs: 2000 })).task.answer).toBe('已发送指定文件。')
+    expect(run.mock.calls[1][6]).toBe(selectedPath)
+    expect((await B.row(id))?.localChoicePaths).toBeUndefined()
+    await expect(A.chooseTaskFile(id, firstChoice)).rejects.toThrow('已处理')
+    expect(run).toHaveBeenCalledTimes(2)
   })
 
   it('supports external LinkCryptoProvider for registration, sealed messages, and file chunks', async () => {

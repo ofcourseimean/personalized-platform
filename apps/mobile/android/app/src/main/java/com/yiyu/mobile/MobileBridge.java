@@ -30,6 +30,15 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public String linkCapabilities() { return activity.deviceLink.capabilities(); }
     @JavascriptInterface public void linkRun(String id, String action, String value) { activity.deviceLink.run(id, action, value, true); }
     @JavascriptInterface public void linkRunConfirmed(String id, String action, String value, boolean confirmedBySender) { activity.deviceLink.run(id, action, value, confirmedBySender); }
+    @JavascriptInterface public boolean linkRunRemoteTask(String id, String from, long expires, String action, String goal, boolean confirmed) {
+        return activity.deviceLink.runRemote(id, from, expires, action, goal, confirmed);
+    }
+    @JavascriptInterface public boolean linkCancelTask(String id, String from) {
+        return LinkRemoteTasks.cancel(activity, id, from, System.currentTimeMillis() + 86_400_000L);
+    }
+    @JavascriptInterface public String linkBufferedEvents() { return LinkBufferedInbox.peek(activity); }
+    @JavascriptInterface public boolean linkAcknowledgeBufferedEvents(String ids) { return LinkBufferedInbox.acknowledge(activity, ids); }
+    @JavascriptInterface public boolean clearLinkNativeConfig() { return LinkBackgroundClient.clearConfig(activity); }
     @JavascriptInterface public boolean linkStage(String id, String name, String bytes) { return activity.deviceLink.stage(id, name, bytes); }
     @JavascriptInterface public void linkDiscard(String id) { activity.deviceLink.discard(id); }
     @JavascriptInterface public void linkSave(String id) { activity.deviceLink.save(id); }

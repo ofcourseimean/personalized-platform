@@ -2,6 +2,11 @@ export interface MobileNative {
   linkCapabilities?(): string
   linkRun?(id: string, action: string, value: string): void
   linkRunConfirmed?(id: string, action: string, value: string, confirmedBySender: boolean): void
+  linkRunRemoteTask?(id: string, from: string, expires: number, action: string, goal: string, confirmed: boolean): boolean
+  linkCancelTask?(id: string, from: string): boolean
+  linkBufferedEvents?(): string
+  linkAcknowledgeBufferedEvents?(ids: string): boolean
+  clearLinkNativeConfig?(): boolean
   linkStage?(id: string, name: string, bytes: string): boolean
   linkSave?(id: string): void
   linkDiscard?(id: string): void

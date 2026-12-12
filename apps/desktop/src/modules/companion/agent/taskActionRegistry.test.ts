@@ -7,6 +7,7 @@ import { TaskActionConfirmationRequired, TaskActionRegistry } from './taskAction
 import { createAgentTaskFromDraft } from './taskPlan'
 import { AgentToolRegistry } from './toolRegistry'
 import { createCompanionToolRegistry } from './tools'
+import { TaskBusinessFailure, TaskStepBlocked } from '../../task-kernel/taskOutcome'
 
 const objectSchema = {
   type: 'object' as const,
@@ -72,6 +73,7 @@ describe('TaskActionRegistry', () => {
     }, new Date('2026-09-28T08:00:00.000Z'), new Set(['test.first', 'test.second']))
     const actions = taskRegistry(tools)
     task.steps[0].result = await actions.execute(task.steps[0], task, 0)
+    task.steps[0].status = 'completed'
     const result = await actions.execute(task.steps[1], task, 1)
     expect(result).toEqual({ id: 'item-1', label: '来源 item-1' })
     expect(first).toHaveBeenCalledOnce()
@@ -122,5 +124,60 @@ describe('TaskActionRegistry', () => {
       goal: '测试',
       steps: [{ title: '递归', action: 'tool.call', toolName: 'task.create', arguments: {} }],
     }, new Date(), new Set(['test.first']))).toThrow('不可加入任务')
+  })
+
+  it('passes cancellation to remote dispatch and waits for verified delivery', async () => {
+    const task = createAgentTaskFromDraft({
+      title: '取文件', goal: '从电脑取文件',
+      steps: [{ title: '派发', action: 'tool.call', toolName: 'device.run', arguments: { id: 'remote-device' } }],
+    }, new Date(), new Set(['device.run']))
+    const execute = vi.fn()
+      .mockReturnValueOnce({ phase: 'waiting', taskId: 'remote-task' })
+      .mockReturnValueOnce({ phase: 'failed' })
+      .mockReturnValueOnce({ phase: 'completed', action: 'find_file', answer: '私人摘要', file: { transfer: 'verified' } })
+      .mockReturnValueOnce({ phase: 'completed', action: 'find_file', answer: '私人摘要', file: { transfer: 'verified', savedPath: 'C:\\Received\\document.pdf' } })
+    const actions = taskRegistry(new AgentToolRegistry().register({
+      definition: { name: 'device.run', description: '跨设备任务', inputSchema: objectSchema, capability: 'external', risk: 'low', scope: 'none' },
+      execute,
+    }))
+    const signal = new AbortController().signal
+    const beforeDispatch = vi.fn(async () => {})
+    const run = () => actions.execute(task.steps[0], task, 0, { signal, beforeDispatch })
+    await expect(run()).rejects.toMatchObject({ phase: 'waiting', remoteTaskId: 'remote-task' })
+    await expect(run()).rejects.toBeInstanceOf(TaskBusinessFailure)
+    await expect(run()).rejects.toBeInstanceOf(TaskStepBlocked)
+    const receipt = await run()
+    expect(receipt).toMatchObject({ phase: 'completed', file: { transfer: 'verified' } })
+    expect(receipt).not.toHaveProperty('answer')
+    expect(execute).toHaveBeenLastCalledWith(task.steps[0].arguments, expect.anything(), { confirmed: false, signal })
+    expect(beforeDispatch).toHaveBeenCalledTimes(4)
+  })
+
+  it('checks authority again after waiting for a write checkpoint', async () => {
+    const definition = { name: 'test.write', description: 'write', inputSchema: objectSchema, capability: 'modify' as const, risk: 'low' as const, scope: 'none' as const }
+    const execute = vi.fn()
+    const task = createAgentTaskFromDraft({
+      title: '创建', goal: '一次写入',
+      steps: [{ title: '创建', action: 'tool.call', toolName: definition.name, arguments: { id: 'fixture' } }],
+    }, new Date(), new Set([definition.name]))
+    const data = createSeedLibrary()
+    data.companion.permissions.writeActions = true
+    data.companion.permissions.writePolicy = 'balanced'
+    const actions = new TaskActionRegistry(
+      new AgentToolRegistry().register({ definition, execute }),
+      new AgentPermissionEngine({
+        policy: { autoAllow: ['read', 'presentation'] },
+        resourcePermissions: data.companion.permissions,
+        access: buildAgentAccess(data, []),
+      }),
+      {} as AgentApplicationServices, task.id, vi.fn(),
+    )
+    await expect(actions.execute(task.steps[0], task, 0, {
+      beforeDispatch: async () => {
+        data.companion.permissions.writeActions = false
+        data.companion.permissions.fullAccess = false
+      },
+    })).rejects.toBeInstanceOf(TaskBusinessFailure)
+    expect(execute).not.toHaveBeenCalled()
   })
 })

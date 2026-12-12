@@ -39,9 +39,9 @@ describe('deviceLinkTools and permission rules', () => {
         ],
       }),
       sendTaskAndWait: vi.fn(async (_peerId, task) => ({
-        task: { phase: 'done', answer: `已处理：${task.goal}` },
+        task: { route: { id: 'task-1' }, payload: { type: 'task', action: task.action }, phase: 'completed', answer: `已处理：${task.goal}` },
         file: task.action === 'find_file'
-          ? { payload: { type: 'file', name: '合同.pdf', size: 1280 }, transfer: { state: 'done' }, savedPath: 'C:\\Users\\demo\\Downloads\\一隅接收\\合同.pdf' }
+          ? { payload: { type: 'file', name: '合同.pdf', size: 1280 }, transfer: 'verified', savedPath: 'C:\\Users\\demo\\Downloads\\一隅接收\\合同.pdf' }
           : undefined,
       })),
     }
@@ -110,13 +110,13 @@ describe('deviceLinkTools and permission rules', () => {
     const confirmedAssist = await registry.execute(
       { id: '5', name: 'device.run', arguments: { action: 'assist', goal: '打开设置' } },
       services,
-      { confirmed: true },
+      { confirmed: true, signal: new AbortController().signal },
     )
     expect(confirmedAssist.success).toBe(true)
     expect(mockState.client?.sendTaskAndWait).toHaveBeenLastCalledWith(
       'phone-1',
       { action: 'assist', goal: '打开设置', confirmedBySender: true },
-      { timeoutMs: 120_000 },
+      { timeoutMs: 120_000, signal: expect.any(AbortSignal) },
     )
   })
 })

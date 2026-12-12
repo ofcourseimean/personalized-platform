@@ -3,6 +3,7 @@ import {
   DeviceLinkClient,
   LONG_POLL_WAIT,
   openLinkVault,
+  type AutoExecuteTask,
   type DeviceLinkRow,
   type DeviceLinkView,
   type DeviceTaskOutcome,
@@ -18,8 +19,9 @@ export type DeviceExecutor = {
   platform: LinkPlatform
   actions: readonly LinkAction[]
   crypto?: LinkCryptoProvider
-  run(action: LinkAction, goal: string, meta?: { from: string; taskId: string; confirmedBySender?: boolean }): Promise<DeviceTaskOutcome>
-  autoExecute?(task: Extract<LinkPayload, { type: 'task' }>, from: string, taskId: string): Promise<DeviceTaskOutcome | undefined>
+  run(action: LinkAction, goal: string, meta?: { from: string; taskId: string; confirmedBySender?: boolean; signal?: AbortSignal }): Promise<DeviceTaskOutcome>
+  autoExecute?: AutoExecuteTask
+  cancelNativeTask?(id: string, from: string): void
   autoReceiveFile?(row: DeviceLinkRow): boolean
   save?(name: string, blob: Blob, row: DeviceLinkRow): Promise<string | undefined>
   openSaved?(path: string, revealInFolder?: boolean): Promise<void>
@@ -70,6 +72,7 @@ export function useDeviceLink(config: SyncConfig | undefined, transport: Transpo
           autoReceiveFile: executor.autoReceiveFile,
           saveReceivedFile: executor.save,
           autoExecuteTask: executor.autoExecute,
+          cancelNativeTask: executor.cancelNativeTask,
           replyNotification: executor.replyNotification,
           onIncomingEvent: executor.onIncomingEvent,
         },

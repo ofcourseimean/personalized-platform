@@ -1,3 +1,4 @@
+import { occupiesExecutor } from '../../domain/taskSchedule'
 import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { useLibraryStore } from '../../state/useLibraryStore'
@@ -68,7 +69,7 @@ export function useTakeover() {
         if (!live.companion.computer.enabled) throw new Error('电脑能力已关闭，接管已停止')
         assertExternalAiAllowed(live.companion.provider.providerId, live.settings.trust, 'companion')
         if (JSON.stringify({ provider: live.companion.provider, trust: live.settings.trust, computer: live.companion.computer }) !== identity) throw new Error('模型、隐私或电脑权限已变更，请重新确认接管')
-        if (live.companion.tasks.some(task => ['queued', 'preparing', 'running'].includes(task.status))) throw new Error('请先暂停现有任务，避免两个任务同时操作电脑')
+        if (live.companion.tasks.some(occupiesExecutor)) throw new Error('请先暂停现有任务，避免两个任务同时操作电脑')
       }
       assertAllowed()
       const baseProvider = createCompanionProvider(initial.companion.provider)

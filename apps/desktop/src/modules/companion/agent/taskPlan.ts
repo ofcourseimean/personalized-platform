@@ -1,3 +1,4 @@
+import { parseSchedule } from '../../../domain/taskSchedule'
 import type { AgentTask, AgentTaskAction, AgentTaskFailurePolicy } from '../../../domain/models'
 import { agentDestinations } from './featureContract'
 
@@ -17,10 +18,11 @@ export interface AgentTaskStepDraft {
 export interface AgentTaskDraft {
   title: string
   goal: string
+  schedule?: unknown
   steps: AgentTaskStepDraft[]
 }
 
-const actions = new Set<AgentTaskAction>(['app.open', 'speech.say', 'wait', 'screen.record_start', 'screen.record_stop', 'tool.call'])
+const actions = new Set<AgentTaskAction>(['browser.query', 'app.open', 'speech.say', 'wait', 'screen.record_start', 'screen.record_stop', 'tool.call'])
 const failurePolicies = new Set<AgentTaskFailurePolicy>(['retry', 'replan', 'ask', 'stop'])
 
 function requiredText(value: unknown, label: string, maximum: number) {
@@ -51,6 +53,11 @@ export function createAgentTaskFromDraft(input: AgentTaskDraft, now = new Date()
       toolName: draft.toolName?.trim() || undefined,
       arguments: draft.arguments,
     }
+    if (step.action === 'browser.query') {
+      step.text = requiredText(step.text, '网页查询目标', 300)
+      if (recording || /\{\{|https?:\/\/[^\s]*[?#@]|密码|验证码|令牌/iu.test(step.text)) throw new Error('网页查询请使用不含凭据和动态引用的普通目标，并在录屏之外执行。')
+      step.failurePolicy = 'ask'
+    }
     if (step.action === 'app.open' && (!step.destination || !agentDestinations.includes(step.destination))) throw new Error(`第 ${index + 1} 步缺少受支持的页面目标`)
     if (step.action === 'speech.say' && !step.text) throw new Error(`第 ${index + 1} 步缺少旁白文字`)
     if (step.text && step.text.length > 1200) throw new Error(`第 ${index + 1} 步旁白不能超过 1200 个字符`)
@@ -79,6 +86,7 @@ export function createAgentTaskFromDraft(input: AgentTaskDraft, now = new Date()
     title,
     goal,
     status: 'queued',
+    ...(input.schedule === undefined ? {} : { schedule: parseSchedule(input.schedule, steps, now) }),
     steps,
     currentStep: 0,
     artifacts: [],

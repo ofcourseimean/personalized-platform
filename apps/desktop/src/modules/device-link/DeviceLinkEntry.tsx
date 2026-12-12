@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, Copy, Download, ExternalLink, FileText, FolderOpen, MessageSquare, Send, Zap } from 'lucide-react'
-import { finalTaskPhase, linkUrl, type DeviceLinkClient, type DeviceLinkRow } from '@yiyu/sync'
+import { deviceId, finalTaskPhase, linkUrl, type DeviceLinkClient, type DeviceLinkRow } from '@yiyu/sync'
 import { actionLabel, phaseLabel } from './labels'
 import type { DeviceExecutor } from './runtime'
 
@@ -10,7 +10,7 @@ const transfers = {
   uploaded: '已传至中枢',
   downloading: '正在接收',
   paused: '已暂停',
-  verified: '已保存',
+  verified: '已校验',
   cancelled: '已取消',
   rejected: '校验失败',
 }
@@ -138,7 +138,11 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
   }
 
   if (payload.type === 'task') {
-    const status = expired && !finalTaskPhase(row.phase) ? '已过期' : phaseLabel[row.phase]
+    const status = row.continuedBy ? '已选择' : expired && !finalTaskPhase(row.phase) ? '已过期'
+      : row.cancelRequested ? '等待取消回执' : phaseLabel[row.phase]
+    const actionable = !incoming && !finalTaskPhase(row.phase) && !expired && !row.cancelRequested && !row.continuedBy
+    const choices = actionable && payload.action === 'find_file' && !payload.continuation
+      ? row.choices?.filter(choice => deviceId(choice.id)) ?? [] : []
     return (
       <article className="device-link-entry" data-kind="task">
         <span className="device-link-entry-icon" aria-hidden="true"><Zap size={16} /></span>
@@ -148,9 +152,19 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
             <time dateTime={new Date(row.at).toISOString()}>{labelTime}</time>
             <span>{status}</span>
           </header>
-          <p>{payload.goal}</p>
-          {row.answer && <p className="device-link-result">{row.answer}</p>}
-          {!incoming && !finalTaskPhase(row.phase) && !expired && (
+          <p>{payload.continuation ? '发送所选文件' : payload.goal}</p>
+          {row.answer && !row.continuedBy && <p className="device-link-result">{row.answer}</p>}
+          {choices.length ? (
+            <div className="device-link-entry-actions">
+              {choices.map(choice => (
+                <button type="button" key={choice.id} disabled={submitting}
+                  onClick={() => doOnce(() => client.chooseTaskFile(route.id, choice.id))}>
+                  {choice.label}{choice.detail ? `（${choice.detail}）` : ''}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {actionable && (
             <div className="device-link-entry-actions">
               <button type="button" disabled={submitting} onClick={() => doOnce(() => client.cancel(route.id))}>取消任务</button>
             </div>
@@ -161,7 +175,7 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
   }
 
   const transferring = row.transfer === 'uploading' || row.transfer === 'downloading'
-  const status = row.transfer ? transfers[row.transfer] : '等待接收'
+  const status = row.transfer === 'verified' && row.savedPath ? '已保存' : row.transfer ? transfers[row.transfer] : '等待接收'
   const sizeLabel = payload.size >= 1024 * 1024 ? `${(payload.size / 1024 ** 2).toFixed(1)} MiB` : `${Math.max(1, Math.ceil(payload.size / 1024))} KiB`
 
   return (

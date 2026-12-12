@@ -475,3 +475,23 @@ describe('agent runtime', () => {
     await expect(pending).rejects.toMatchObject({ code: 'AgentCancelled' } satisfies Partial<AgentRuntimeError>)
   })
 })
+
+it('creates a future isolated browser check without reading the website during planning', async () => {
+  const { scheduledRegistry } = await import('./scheduledIntent')
+  const f = fixture()
+  f.data.companion.permissions.writeActions = true
+  const steps = [{ action: 'browser.query', title: '核对邮件', text: '查清华邮箱的未读数量' }]
+  const schedule = { at: '2099-05-03T20:00:00+08:00', repeat: 'daily' }
+  const provider = new ScriptedProvider([{ type: 'tool_call', call: {
+    id: 'future', name: 'task.create', arguments: { title: '查邮件', goal: '核对邮件', steps, schedule },
+  } }])
+  let created: unknown
+  const result = await runAgent({
+    ...f, provider, history: [], message: '每天晚上八点检查清华邮箱', context: { ...f.context, page: 'scheduled-task' },
+    registry: scheduledRegistry(createCompanionToolRegistry()), requestPermission: async () => true,
+    services: { ...f.services, createTask: task => { created = task; return { taskId: task.id, title: task.title, status: task.status, stepCount: 1 } } },
+  })
+  expect(result.text).toContain('已安排定时任务')
+  expect(created).toMatchObject({ schedule: { repeat: 'daily' }, steps: [{ action: 'browser.query', failurePolicy: 'ask' }] })
+  expect(result.audit.map(item => item.toolName)).toEqual(['task.create'])
+})

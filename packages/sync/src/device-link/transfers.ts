@@ -27,12 +27,13 @@ export class LinkTransfers {
     void this.link.tick()
   }
 
-  async transfer(id: string) {
+  async transfer(id: string, outerSignal?: AbortSignal) {
     if (this.jobs.has(id)) return
     const controller = new AbortController()
     this.jobs.set(id, controller)
-    const { signal } = controller
+    const signal = outerSignal ? AbortSignal.any([outerSignal, controller.signal]) : controller.signal
     try {
+      signal.throwIfAborted()
       const row = await this.link.row(id)
       if (row?.payload.type !== 'file' || ['verified', 'cancelled', 'rejected'].includes(row.transfer ?? '') || row.route.expires <= Date.now()) return
       const outgoing = row.route.from === this.link.options.config.device
@@ -69,6 +70,7 @@ export class LinkTransfers {
       available.add(index)
       await this.progress(route.id, 'uploading', available.size, state.total)
     }
+    signal.throwIfAborted()
     await this.progress(route.id, 'uploaded', state.total, state.total)
     await this.link.vault.set(`source/${route.id}`, undefined)
     await this.link.control(route.to, { type: 'file_status', file: route.id, state: 'uploaded', text: '文件已上传完成。' })

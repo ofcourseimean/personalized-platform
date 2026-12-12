@@ -1,0 +1,72 @@
+import { createCompanionProvider } from '../../infrastructure/companionProvider'
+import { useLibraryStore } from '../../state/useLibraryStore'
+import { createPrivacyProtectedProvider, type PrivacyReviewRequest } from '../privacy'
+import { assertExternalAiAllowed } from '../trust/trustPolicy'
+import { routeBrowserTurn } from '../browser-connection/semanticSiteRouting'
+import { AgentPermissionEngine, buildAgentAccess, buildAgentContext, createCompanionToolRegistry, runAgent } from './agent'
+import { remoteRegistry, remoteReceipt, type RemoteAction } from './agent/remoteScope'
+import type { AgentPermissionRequest } from './agent/types'
+import { createLiveCompanionApplicationServices } from './liveApplicationServices'
+
+interface RemoteOptions {
+  action: RemoteAction
+  assertAllowed?(): void
+  signal?: AbortSignal
+  requestPermission(request: AgentPermissionRequest): Promise<boolean>
+  requestPrivacyReview(request: PrivacyReviewRequest): Promise<boolean>
+}
+
+// No local conversation history, pending selections, training, or follow-up handlers.
+export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptions): Promise<ReturnType<typeof remoteReceipt>> {
+  const { signal, action, requestPrivacyReview } = options
+  const message = goal.trim()
+  if (!message) return { phase: 'failed', answer: '缺少代办目标。' }
+  signal?.throwIfAborted()
+  options.assertAllowed?.()
+  const { data } = useLibraryStore.getState()
+  const { provider } = data.companion
+  assertExternalAiAllowed(provider.providerId, data.settings.trust, 'companion')
+  const access = buildAgentAccess(data, [])
+  const { localTime, companion } = buildAgentContext(data, access)
+  const chosen = await routeBrowserTurn(message, data, localTime, { signal, requestPrivacyReview, onStart: () => {} })
+  signal?.throwIfAborted()
+  const services = createLiveCompanionApplicationServices(data, access, requestPrivacyReview, signal, message, chosen)
+  const browser = services.browserTaskGoal
+  if (action === 'browser_query' && browser?.downloadAllowed) {
+    return { phase: 'waiting', answer: '查询只允许浏览。下载文件请改用需要确认的跨端代办。' }
+  }
+  const browserGuard = browser && data.companion.browser?.enabled ? services.assertBrowserAuthority : undefined
+  const assertAllowed = () => {
+    signal?.throwIfAborted()
+    options.assertAllowed?.()
+    browserGuard?.()
+    const live = useLibraryStore.getState().data
+    assertExternalAiAllowed(live.companion.provider.providerId, live.settings.trust, 'companion')
+    if (live.companion.provider !== provider || live.settings.trust !== data.settings.trust) {
+      throw new Error('模型或隐私设置已变化，跨端操作已停止。')
+    }
+  }
+  const permissions = new AgentPermissionEngine(() => {
+    const live = useLibraryStore.getState().data
+    return {
+      policy: { autoAllow: ['read', 'presentation'] },
+      resourcePermissions: live.companion.permissions, computer: live.companion.computer,
+      access: buildAgentAccess(live, []), modules: live.settings.modules,
+    }
+  })
+  const result = await runAgent({
+    message, history: [], context: { page: browser ? 'browser-query' : 'remote', localTime, companion },
+    registry: remoteRegistry(createCompanionToolRegistry(), action), services, permissions,
+    provider: createPrivacyProtectedProvider(createCompanionProvider(provider), {
+      trust: { ...data.settings.trust, outboundProtection: true },
+      destination: provider.providerId === 'deepseek' ? 'DeepSeek' : provider.providerId,
+      purpose: '跨设备代办', requestReview: requestPrivacyReview, assertAllowed,
+      authorizeSanitizedQuery: browserGuard && browser?.origins.length && !data.companion.browser?.confirmQueryEgress ? services.authorizeBrowserQueryEgress : undefined,
+      reviewEachRequest: Boolean(browserGuard && data.companion.browser?.confirmQueryEgress),
+    }),
+    signal, assertAllowed, requestPermission: options.requestPermission,
+    onAudit: entry => useLibraryStore.getState().addCompanionAudit([entry]),
+  })
+  signal?.throwIfAborted()
+  return remoteReceipt(result)
+}

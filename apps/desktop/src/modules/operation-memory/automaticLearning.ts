@@ -32,7 +32,19 @@ function eligible(tool: AgentToolDefinition) {
  * message text, results, page text, document IDs or model prose are persisted. */
 export function deriveOperation(message: string, result: { audit: AgentAuditRecord[]; session: AgentSession }, definitions: AgentToolDefinition[]) {
   if (result.audit.some(item => item.toolName === 'browser.followed_live') && browserObjective(message) !== 'followed_live') return
-  if (result.audit.some(item => item.resultStatus !== 'success')) return
+  if (result.audit.some(item => item.resultStatus !== 'success' || item.permissionDecision !== 'allowed'
+    || /^(device|task|operation)\./u.test(item.toolName))) return
+  const results = result.session.events.filter(event => event.type === 'tool_result')
+  if (results.some(event => {
+    const value = event.result.data as { phase?: string; success?: boolean } | undefined
+    return !event.result.success || value?.success === false || (value?.phase !== undefined && value.phase !== 'completed')
+  })) return
+  const finalEvent = results.at(-1)
+  if (finalEvent?.name.startsWith('browser.') && !['browser.followed_live', 'browser.creator_activity'].includes(finalEvent.name)) {
+    const value = finalEvent.result.data as { goalVerified?: boolean; verified?: boolean } | undefined
+    if (!(['browser.verify', 'browser.verify_collection'].includes(finalEvent.name) && value?.goalVerified === true)
+      && !(finalEvent.name === 'browser.read_page' && value?.verified === true)) return
+  }
   if (result.audit.some(item => { const tool = definitions.find(tool => tool.name === item.toolName); return tool && (tool.computer || ['high','critical'].includes(tool.risk) || ['delete','system'].includes(tool.capability)) })) return
   const calls = result.session.events.filter(event => event.type === 'tool_call')
   const goalVerified=result.session.events.some(event=>event.type==='tool_result'&&['browser.verify','browser.verify_collection'].includes(event.name)&&event.result.success&&(event.result.data as {goalVerified?:boolean})?.goalVerified===true)

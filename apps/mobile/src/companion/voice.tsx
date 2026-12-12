@@ -7,7 +7,7 @@ import {
   conversationSnapshot,
 } from './conversation'
 import { currentVoice, updateVoice, useVoice, voiceActive, type VoiceState } from './voiceState'
-import { phoneTaskGoal } from './phoneTaskIntent'
+import { launchPhoneTask } from './phoneTaskIntent'
 export function VoiceCoordinator() {
   useEffect(() => {
     let closed = false,
@@ -26,12 +26,7 @@ export function VoiceCoordinator() {
         return
       }
       if (!value.transcript || processing) return
-      const task = phoneTaskGoal(value.transcript)
-      if (task !== undefined && window.YiyuMobile?.openPhoneTask) {
-        window.YiyuMobile.stopVoice?.()
-        window.YiyuMobile.openPhoneTask(task)
-        return
-      }
+      if (launchPhoneTask(value.transcript, window.YiyuMobile, () => window.YiyuMobile?.stopVoice?.())) return
       processing = true
       void sendConversation(value.transcript, true)
         .then((reply) => {

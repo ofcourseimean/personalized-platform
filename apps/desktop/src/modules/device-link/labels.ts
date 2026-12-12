@@ -14,9 +14,9 @@ export const actionLabel: Record<LinkAction, string> = {
 export const phaseLabel: Record<TaskPhase, string> = {
   queued: '待发出',
   received: '已送达',
-  waiting: '待确认',
+  waiting: '等待后续',
   running: '执行中',
-  submitted: '已启动',
+  submitted: '已发出',
   completed: '已完成',
   failed: '未完成',
   cancelled: '已取消',

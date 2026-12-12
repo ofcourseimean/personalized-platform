@@ -1,3 +1,4 @@
+import { selectCompanionTask } from './feedback/taskFeedback'
 import { BookmarkPlus, CircleStop, LockKeyhole, Send, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect,useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { cancelBrowserHandoff,receiveBrowserHandoff } from '../browser-connection/managed/handoff'
@@ -47,7 +48,9 @@ export function CompanionPanel() {
   const encryptedAuthorized = Boolean(work && (data.companion.permissions.workIds.includes(work.id) || chapterAuthorized))
   const hasTemporaryGrant = Boolean(work && temporaryCompanionWorkIds.includes(work.id))
   const encryptedNeedsGrant = Boolean(work?.encrypted && !work.locked && encryptedAuthorized && !hasTemporaryGrant)
-  const task = [...data.companion.tasks].reverse().find((item) => item.status !== 'cancelled')
+  const [selectedTask, setSelectedTask] = useState('')
+  const tasks = data.companion.tasks.filter(item => item.status !== 'cancelled')
+  const task = tasks.find(item => item.id === selectedTask) ?? selectCompanionTask(tasks)
   const savedMessages = data.companion.messages.filter(message => !isLegacyBrowserSummary(message) && inConversationLane(message, privateSession))
   useEffect(() => { setTransientMessages([]) }, [privateSession])
   const stopTurn = () => {
@@ -109,6 +112,10 @@ export function CompanionPanel() {
     </header>
     {encryptedNeedsGrant && <button className="temporary-grant" onClick={() => grantTemporaryCompanionWork(work!.id, true)}><LockKeyhole size={13} />仅本次解锁会话允许读取《{work!.title}》</button>}
     {hasTemporaryGrant && work?.encrypted && <button className="temporary-grant" onClick={() => grantTemporaryCompanionWork(work.id, false)}><LockKeyhole size={13} />撤销本次会话的文稿读取权限</button>}
+    {tasks.length > 1 && <select aria-label="查看其他任务" value={tasks.some(item => item.id === selectedTask) ? selectedTask : ''} onChange={event => setSelectedTask(event.target.value)}>
+      <option value="">跟随当前任务</option>
+      {tasks.slice().reverse().map(item => <option key={item.id} value={item.id}>{item.schedule ? '定时 · ' : ''}{item.title}</option>)}
+    </select>}
     {task && <AgentTaskCard task={task} onPause={() => pauseAgentTask(task.id)} onResume={() => resumeAgentTask(task.id)} onConfirm={() => confirmAgentTaskStep(task.id)} onCancel={() => cancelAgentTask(task.id)} />}
     <div className="companion-messages">
       {conversationMessages(savedMessages.slice(-8), transientMessages).map(message => <div className={message.role} key={message.id}>

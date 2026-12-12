@@ -151,8 +151,10 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
           properties: {
             title: { type: 'string', minLength: 1, description: '简短任务标题' },
             goal: { type: 'string', minLength: 1, description: '用户希望达成的最终结果' },
+            schedule: { type: 'object', description: '仅明确要求预约时提供。支持已授权网站 browser.query 只读核验（text 填简短目标，不含时间安排、隐私原文或凭据，不可下载，结果不传给其他步骤）、待办、作业、课程、日程的本机列表查询，或固定旁白提醒。应用运行时执行，错过多轮只补最近一次。', required: ['at', 'repeat'], additionalProperties: false,
+              properties: { at: { type: 'string', description: '首次执行北京时间，例如 2026-12-13T20:00:00+08:00' }, repeat: { type: 'string', enum: ['once', 'daily', 'weekly'] } } },
             steps: { type: 'array', items: { type: 'object', properties: {
-              title: { type: 'string', minLength: 1 }, action: { type: 'string', enum: ['app.open', 'speech.say', 'wait', 'screen.record_start', 'screen.record_stop', 'tool.call'] },
+              title: { type: 'string', minLength: 1 }, action: { type: 'string', enum: ['browser.query', 'app.open', 'speech.say', 'wait', 'screen.record_start', 'screen.record_stop', 'tool.call'] },
               failurePolicy: { type: 'string', enum: ['retry', 'replan', 'ask', 'stop'] }, destination: { type: 'string', enum: agentDestinations },
               text: { type: 'string' }, durationMs: { type: 'number', minimum: 250, maximum: 60000 }, source: { type: 'string', description: 'desktop 或 window:窗口标题' }, fps: { type: 'number', minimum: 5, maximum: 60, description: '仅录屏开始步骤使用，默认 30' }, toolName: { type: 'string', description: 'tool.call 要执行的现有 Tool 名称' }, arguments: { type: 'object', description: '符合目标 Tool schema 的参数；可引用先前步骤结果', additionalProperties: true },
             }, required: ['title', 'action'], additionalProperties: false } },
@@ -161,7 +163,7 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
         },
         capability: 'create', risk: 'medium', scope: 'none',
       },
-      execute: (args, services) => requireService(services.createTask, '自主任务')!(createAgentTaskFromDraft({ title: String(args.title), goal: String(args.goal), steps: args.steps as AgentTaskStepDraft[] }, new Date(), new Set(registry.definitions().filter(isTaskToolEligible).map((tool) => tool.name)))),
+      execute: (args, services) => requireService(services.createTask, '自主任务')!(createAgentTaskFromDraft({ title: String(args.title), goal: String(args.goal), schedule: args.schedule, steps: args.steps as AgentTaskStepDraft[] }, new Date(), new Set(registry.definitions().filter(isTaskToolEligible).map((tool) => tool.name)))),
     })
     .register({
       definition: { name: 'app.open', description: '打开一隅中的页面或具体视图；可携带日期、周/月范围、记录 ID、筛选或设置分区', inputSchema: { type: 'object', properties: { destination: { type: 'string', enum: agentDestinations, description: '受控页面目标' }, date: { type: 'string', description: '可选日期 YYYY-MM-DD' }, range: { type: 'string', enum: ['week', 'month'] }, targetId: { type: 'string' }, filter: { type: 'string' }, section: { type: 'string' } }, required: ['destination'], additionalProperties: false }, capability: 'presentation', risk: 'low', scope: 'none' },

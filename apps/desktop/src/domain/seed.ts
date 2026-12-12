@@ -6,7 +6,8 @@ import { normalizeFortunes } from './fortune'
 import { emptyExperiences, normalizeExperiences } from './experiences'
 import { resolveStoredCompanionName, supportsNameWake } from './companionIdentity'
 import type { JSONContent } from '@tiptap/react'
-import { companionVideoStates, type AgentTask, type CompanionVideoLibrary, type CompanionVideoState, type Course, type CourseDay, type LibraryData, type MoodEntry, type MoodKind, type MoodPeriod, type MoodPoints, type TodoItem } from './models'
+import { companionVideoStates, type CompanionVideoLibrary, type CompanionVideoState, type Course, type CourseDay, type LibraryData, type MoodEntry, type MoodKind, type MoodPeriod, type MoodPoints, type TodoItem } from './models'
+import { restoreAgentTasks } from './agentTaskState'
 import { normalizeCompanionPetSide, normalizeCompanionPetStyle } from './companionPetStyle'
 import { normalizePixelEnhancements } from './pixelPetEnhancements'
 import { normalizeOperations } from './operations/catalog'
@@ -202,25 +203,6 @@ export function createSeedLibrary(): LibraryData {
   }
 }
 
-function normalizeAgentTasks(tasks: AgentTask[] | undefined): AgentTask[] {
-  return (tasks ?? []).map((task) => {
-    const interrupted = task.status === 'running' || task.status === 'preparing'
-    const steps: AgentTask['steps'] = task.steps.map((step) => ({
-      ...step,
-      ...(step.status === 'running' ? {
-        status: 'pending' as const,
-        startedAt: undefined,
-      } : {}),
-      confirmed: undefined,
-    }))
-    return {
-      ...task,
-      ...(interrupted ? { status: 'paused' as const, error: '应用重新启动，任务已安全暂停' } : {}),
-      steps,
-    }
-  }).slice(-20)
-}
-
   const seed = createSeedLibrary()
 export function normalizeLibrary(data: LibraryData): LibraryData {
 
@@ -306,7 +288,7 @@ export function normalizeLibrary(data: LibraryData): LibraryData {
     aiGenerations: data.aiGenerations ?? [],
     tracks: data.tracks ?? [],
     musicContexts: { ...seed.musicContexts, ...data.musicContexts, works: data.musicContexts?.works ?? {}, chapters: data.musicContexts?.chapters ?? {} },
-    companion: { ...seed.companion, ...data.companion, name: resolveStoredCompanionName(data.companion?.name, data.companion?.voice?.wakeWord), appearance: { ...seed.companion.appearance, ...data.companion?.appearance }, desktop: { ...seed.companion.desktop, ...data.companion?.desktop, pixelPetStyle: normalizeCompanionPetStyle(data.companion?.desktop?.pixelPetStyle), pixelPetSide: normalizeCompanionPetSide(data.companion?.desktop?.pixelPetSide), pixelEnhancements:normalizePixelEnhancements(data.companion?.desktop?.pixelEnhancements), visual: normalizedVisual, videoAssets: primaryVideos, videoClips, videoPlacements: data.companion?.desktop?.videoPlacements ?? {} }, provider: { ...seed.companion.provider, ...data.companion?.provider }, voice: { ...seed.companion.voice, ...data.companion?.voice, wakeWord: resolveStoredCompanionName(data.companion?.name, data.companion?.voice?.wakeWord), wakeEnabled: Boolean(data.companion?.voice?.wakeEnabled) && supportsNameWake(resolveStoredCompanionName(data.companion?.name, data.companion?.voice?.wakeWord)), stt: { ...seed.companion.voice.stt, ...data.companion?.voice?.stt }, tts: { ...seed.companion.voice.tts, ...data.companion?.voice?.tts } }, permissions, computer: { ...seed.companion.computer, ...data.companion?.computer, grants: data.companion?.computer?.grants ?? [] }, messages: data.companion?.messages ?? [], memories: data.companion?.memories ?? [], agentAudit: data.companion?.agentAudit ?? [], tasks: normalizeAgentTasks(data.companion?.tasks), personality: { ...seed.companion.personality, ...data.companion?.personality }, growth: { ...seed.companion.growth, ...data.companion?.growth, logs: data.companion?.growth?.logs ?? [] } },
+    companion: { ...seed.companion, ...data.companion, name: resolveStoredCompanionName(data.companion?.name, data.companion?.voice?.wakeWord), appearance: { ...seed.companion.appearance, ...data.companion?.appearance }, desktop: { ...seed.companion.desktop, ...data.companion?.desktop, pixelPetStyle: normalizeCompanionPetStyle(data.companion?.desktop?.pixelPetStyle), pixelPetSide: normalizeCompanionPetSide(data.companion?.desktop?.pixelPetSide), pixelEnhancements:normalizePixelEnhancements(data.companion?.desktop?.pixelEnhancements), visual: normalizedVisual, videoAssets: primaryVideos, videoClips, videoPlacements: data.companion?.desktop?.videoPlacements ?? {} }, provider: { ...seed.companion.provider, ...data.companion?.provider }, voice: { ...seed.companion.voice, ...data.companion?.voice, wakeWord: resolveStoredCompanionName(data.companion?.name, data.companion?.voice?.wakeWord), wakeEnabled: Boolean(data.companion?.voice?.wakeEnabled) && supportsNameWake(resolveStoredCompanionName(data.companion?.name, data.companion?.voice?.wakeWord)), stt: { ...seed.companion.voice.stt, ...data.companion?.voice?.stt }, tts: { ...seed.companion.voice.tts, ...data.companion?.voice?.tts } }, permissions, computer: { ...seed.companion.computer, ...data.companion?.computer, grants: data.companion?.computer?.grants ?? [] }, messages: data.companion?.messages ?? [], memories: data.companion?.memories ?? [], agentAudit: data.companion?.agentAudit ?? [], tasks: restoreAgentTasks(data.companion?.tasks), personality: { ...seed.companion.personality, ...data.companion?.personality }, growth: { ...seed.companion.growth, ...data.companion?.growth, logs: data.companion?.growth?.logs ?? [] } },
     answerBook: { favorites: data.answerBook?.favorites ?? [] },
     fortune: normalizeFortunes(data.fortune),
     experiences: normalizeExperiences(data.experiences),

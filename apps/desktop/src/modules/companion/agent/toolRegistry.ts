@@ -18,7 +18,7 @@ function validProperty(property: AgentJsonSchemaProperty, value: unknown): boole
   return Object.entries(property.properties ?? {}).every(([key, child]) => object[key] === undefined || validProperty(child, object[key]))
 }
 
-function validateArguments(definition: AgentToolDefinition, value: unknown): Record<string, unknown> | undefined {
+export function validateArguments(definition: AgentToolDefinition, value: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const args = value as Record<string, unknown>
   if (definition.inputSchema.additionalProperties === false && Object.keys(args).some((key) => !(key in definition.inputSchema.properties))) return undefined

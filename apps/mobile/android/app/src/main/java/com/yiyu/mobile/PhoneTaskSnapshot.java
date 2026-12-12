@@ -120,6 +120,7 @@ final class PhoneTaskSnapshot {
     static boolean perform(AccessibilityNodeInfo node, String action, String text) {
         switch (action) {
             case "click": return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            case "long_click": return node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK);
             case "select": return node.performAction(AccessibilityNodeInfo.ACTION_SELECT);
             case "expand": return node.performAction(AccessibilityNodeInfo.ACTION_EXPAND);
             case "collapse": return node.performAction(AccessibilityNodeInfo.ACTION_COLLAPSE);
@@ -146,6 +147,7 @@ final class PhoneTaskSnapshot {
         List<String> result = new ArrayList<>(4);
         if (node.isEditable() && has(node, AccessibilityNodeInfo.ACTION_SET_TEXT)) result.add("fill");
         if (node.isClickable() && has(node, AccessibilityNodeInfo.ACTION_CLICK)) result.add("click");
+        if (node.isLongClickable() && has(node, AccessibilityNodeInfo.ACTION_LONG_CLICK)) result.add("long_click");
         if (has(node, AccessibilityNodeInfo.ACTION_SELECT)) result.add("select");
         if (has(node, AccessibilityNodeInfo.ACTION_EXPAND)) result.add("expand");
         if (has(node, AccessibilityNodeInfo.ACTION_COLLAPSE)) result.add("collapse");

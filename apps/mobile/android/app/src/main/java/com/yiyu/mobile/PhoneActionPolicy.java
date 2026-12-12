@@ -45,6 +45,7 @@ final class PhoneActionPolicy {
             return (label + " " + viewId).toLowerCase(Locale.ROOT).matches(".*(?:搜索|查找|search|query).*" ) ? Decision.ALLOW : Decision.CONFIRM;
         }
         if (needsUser(label + " " + viewId)) return Decision.HANDOFF;
+        if ("long_click".equals(action)) return goal.contains("长按") && !label.isEmpty() ? Decision.CONFIRM : Decision.HANDOFF;
         if ("expand".equals(action) || "collapse".equals(action)) return Decision.ALLOW;
         if ("click".equals(action) || "select".equals(action)) return !checkable && NAVIGATION.matcher(label).matches() ? Decision.ALLOW : Decision.CONFIRM;
         return Decision.HANDOFF;
