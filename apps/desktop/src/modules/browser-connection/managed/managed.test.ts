@@ -4,6 +4,7 @@ import { normalizeBrowser } from '../../../domain/browser'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { createBrowserServices } from '../services'
 import { browserNativeError } from '../nativeError'
+import { BROWSER_AGENT_LIMITS } from '../agentPolicy'
 const mock=vi.hoisted(()=>({native:vi.fn(),configure:vi.fn()}))
 vi.mock('../native',()=>({browserNative:mock.native,configureBrowser:mock.configure}))
 const origin='https://mail.example.com'
@@ -77,7 +78,84 @@ it('does not repeat an uncertain action even after successfully reobserving',asy
   const service=createBrowserServices('查看我的邮箱未读邮件'),read={kind:'observe' as const,origin,tabId:8},act={kind:'act' as const,origin,tabId:8,interaction:{observationId,elementId,operation:'invoke' as const}}
   await service.browserRead!(read);await expect(service.browserRead!(act)).rejects.toMatchObject({browserCode:'BROWSER_ACTION_UNKNOWN'})
   await service.browserRead!(read);await expect(service.browserRead!(act)).rejects.toThrow('不能重新执行');expect(dispatched).toBe(1)
+  await expect(service.browserRead!({kind:'ensure',origin})).rejects.toMatchObject({browserCode:'BROWSER_ACTION_UNKNOWN'})
+  await expect(service.browserCollect!({origin,tabId:8})).rejects.toMatchObject({browserCode:'BROWSER_ACTION_UNKNOWN'})
+  expect(mock.native).toHaveBeenLastCalledWith('managed_browser_request',{request:{...read,queryMode:'background'},expectedEpoch:8})
   expect(await service.browserVerify!({origin,tabId:8,observationId,quotes:['未读邮件 2'],answer:'当前页面显示2封未读邮件。'})).toMatchObject({goalVerified:true})
+})
+it('blocks unchanged-page repeats across regenerated references and keeps another control available', async () => {
+  useLibraryStore.getState().data.companion.browser!.interactionSites = [origin]
+  const dispatched: string[] = []
+  mock.native.mockImplementation(async (command, args) => {
+    if (command === 'managed_browser_configure') return { epoch: 8 }
+    if (args.request.kind === 'act') {
+      dispatched.push(args.request.interaction.elementId)
+      return { verified: true, data: { actionStatus: 'dispatched' } }
+    }
+    return {
+      verified: true,
+      data: {
+        observationId: crypto.randomUUID(),
+        text: '邮件 1',
+        url: origin + '/inbox',
+        controls: ['展开筛选', '下一页'].map(name => ({ id: crypto.randomUUID(), name, operation: 'invoke' })),
+      },
+    }
+  })
+  const service = createBrowserServices('查看我的邮箱')
+  const read = { kind: 'observe' as const, origin, tabId: 8 }
+  const act = (page: { observationId: string; controls: { id: string }[] }, index: number) => (
+    service.browserRead!({
+      ...read, kind: 'act', interaction: { observationId: page.observationId, elementId: page.controls[index].id, operation: 'invoke' },
+    })
+  )
+  type Page = Parameters<typeof act>[0]
+  const initial = (await service.browserRead!(read)).data as Page
+  await act(initial, 0)
+  const fresh = await service.browserRead!(read)
+  expect(fresh).toMatchObject({ pageProgress: 'unchanged' })
+  const page = fresh.data as Page
+  await expect(act(page, 0)).rejects.toMatchObject({ browserCode: 'BROWSER_NO_PROGRESS' })
+  await act(page, 1)
+  expect(dispatched).toEqual([initial.controls[0].id, page.controls[1].id])
+})
+it.each([
+  { cycle: false, maximum: BROWSER_AGENT_LIMITS.actions },
+  { cycle: true, maximum: BROWSER_AGENT_LIMITS.initialActions + 1 },
+])('extends the turn only for newly observed pages and preserves final verification (cycle: $cycle)', async ({ cycle, maximum }) => {
+  useLibraryStore.getState().data.companion.browser!.interactionSites = [origin]
+  let page = 0
+  const visiblePage = () => cycle ? page % 2 : page
+  mock.native.mockImplementation(async (command, args) => {
+    if (command === 'managed_browser_configure') return { epoch: 8 }
+    if (args.request.kind === 'act') {
+      page++
+      return { verified: true, data: { actionStatus: 'dispatched' } }
+    }
+    return {
+      verified: true,
+      data: {
+        observationId: crypto.randomUUID(),
+        text: `第${visiblePage()}页`,
+        url: origin + '/inbox',
+        controls: [{ id: crypto.randomUUID(), name: '下一页', operation: 'invoke' }],
+      },
+    }
+  })
+  const service = createBrowserServices('查看我的邮箱')
+  const read = { kind: 'observe' as const, origin, tabId: 8 }
+  type Page = { observationId: string; controls: { id: string }[] }
+  let view = (await service.browserRead!(read)).data as Page
+  const next = () => service.browserRead!({
+    ...read, kind: 'act', interaction: { operation: 'invoke', observationId: view.observationId, elementId: view.controls[0].id },
+  })
+  for (let index = 0; index < maximum; index++) {
+    await next()
+    view = (await service.browserRead!(read)).data as Page
+  }
+  await expect(next()).rejects.toMatchObject({ browserCode: 'BROWSER_BUDGET' })
+  expect(page).toBe(maximum)
+  expect(await service.browserVerify!({ origin, tabId: 8, observationId: view.observationId, quotes: [`第${visiblePage()}页`], answer: `当前显示第${visiblePage()}页。` })).toMatchObject({ goalVerified: true })
 })
 it('does not request page content without a current content purpose and bounds explicit excerpts',async()=>{
   const ordinary=createBrowserServices('查看我的邮箱未读邮件')

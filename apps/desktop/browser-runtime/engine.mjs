@@ -10,6 +10,8 @@ import { resolve } from 'node:path'
 import { saveDocument } from './download.mjs'
 import { BrowserJourney } from './journey.mjs'
 import { creatorSites, readCreatorActivity } from './creator-activity.mjs'
+import { onSite, ordinaryPage, ReturnNavigation } from './return-navigation.mjs'
+import { pageReadiness, settleAction, settlePage } from './page-readiness.mjs'
 
 export class BrowserEngine {
   constructor(profile, launcher=options=>chromium.launchPersistentContext(profile,options)) {
@@ -17,6 +19,7 @@ export class BrowserEngine {
     this.downloadDirectory=resolve(profile,'..','attachments')
     this.pages=new Map();this.observations=new Map();this.sequence=0;this.taskSite=null;this.logins=[];this.loginAttempts=new Set()
     this.readOnlyPages = new WeakSet()
+    this.navigation = new ReturnNavigation()
   }
   async close() {
     await this.recorder?.stop();this.recorder=undefined
@@ -56,15 +59,9 @@ export class BrowserEngine {
   register(page) {
     if([...this.pages.values()].includes(page))return
     const id=++this.sequence;this.pages.set(id,page)
+    this.navigation.track(page)
     page.on('download',download=>void download.cancel());page.on('dialog',dialog=>void dialog.dismiss())
     page.on('close',()=>{this.pages.delete(id);const previous=this.observations.get(id);this.observations.delete(id);void release(previous)})
-  }
-  async settle(page) {
-    await page.waitForLoadState('domcontentloaded',{timeout:10000}).catch(()=>{throw new Error('BROWSER_PAGE_PENDING')})
-    await page.locator('body').waitFor({state:'attached',timeout:5000})
-    // Fixed local readiness predicate: no model-supplied JS and no waiting for
-    // unrelated clocks/ads to stop changing all of body.innerText.
-    await page.waitForFunction(()=>document.readyState==='complete'&&!!document.body&&!Array.from(document.querySelectorAll('[aria-busy="true"]')).some(node=>node.getClientRects().length),{},{timeout:8000}).catch(()=>{throw new Error('BROWSER_PAGE_PENDING')})
   }
   async login(site,url) {
     if(this.recorder||this.mode==='recording')throw new Error('BROWSER_BUSY')
@@ -113,7 +110,7 @@ export class BrowserEngine {
     if(this.recorder||this.mode==='login'||this.mode==='recording')throw new Error('BROWSER_LOGIN_ACTIVE')
     await this.launch('background');this.taskSite=site
     if(request.kind==='followed_live')return followed(this.context,this.sites)
-    const matching=()=>[...this.pages.entries()].filter(([,page])=>!page.isClosed()&&new URL(page.url()).origin===site)
+    const matching=()=>[...this.pages.entries()].filter(([,page])=>onSite(page, site))
     const tab=async([tabId,page])=>({tabId,origin:site,title:(await page.title()).slice(0,200),url:safePageUrl(page.url(),site)})
     if(request.kind==='tabs')return Promise.all(matching().slice(0,20).map(tab))
     if(request.kind==='ensure') {
@@ -121,36 +118,81 @@ export class BrowserEngine {
       const existing=matching().find(([,page])=>page.url()===target)??(target===`${site}/`?matching()[0]:undefined)
       if(existing){await protectLoginRedirects(existing[1],site);return [await tab(existing)]}
       const page=await this.context.newPage()
-      try{await protectLoginRedirects(page,site);await page.goto(target,{waitUntil:'domcontentloaded',timeout:15000});await this.settle(page);return [await tab([...this.pages.entries()].find(([,value])=>value===page))]}
+      try{await protectLoginRedirects(page,site);await page.goto(target,{waitUntil:'domcontentloaded',timeout:15000});return [await tab([...this.pages.entries()].find(([,value])=>value===page))]}
       catch{await page.close();throw new Error('BROWSER_PAGE_OPEN')}
     }
     const page=this.pages.get(request.tabId)
-    if(!page || page.isClosed() || new URL(page.url()).origin!==site)throw new Error('BROWSER_TAB_CHANGED')
+    if(!page || !onSite(page,site))throw new Error('BROWSER_TAB_CHANGED')
     if(request.kind==='page'||request.kind==='observe') {
-      await this.settle(page);await release(this.observations.get(request.tabId))
+      await release(this.observations.get(request.tabId));this.observations.delete(request.tabId)
+      await settlePage(page)
       const login=await continueLogin(page,site,request.cachedLogin===true&&this.logins.includes(site),this.loginAttempts)
-      await this.settle(page)
-      const result=await observe(page,request.tabId,site,this.interactions.includes(site))
+      if(login==='continued')await settlePage(page)
+      const revision=this.navigation.revision(page),allowActions=this.interactions.includes(site)
+      const result=await observe(page,request.tabId,site,allowActions)
       if(login){
         result.value.loginState=login==='continued'&&result.value.loginState?'managed_pending':login
         if(result.value.loginState!=='continued'){await release(result);result.refs.clear();result.value.controls=[];result.value.text='';result.value.links=[]}
       }
+      try { await this.navigation.observe(page,result,site,allowActions,revision) }
+      catch(error) { await release(result);throw error }
       this.observations.set(request.tabId,result);return result.value
     }
     if(request.kind==='act') {
       if(!this.interactions.includes(site))throw new Error('BROWSER_SITE_PERMISSION')
-      const observation=this.observations.get(request.tabId);this.observations.delete(request.tabId)
-      let nextTabId
-      this.readOnlyAction = ['navigate','search'].includes(request.interaction?.operation)
-      if (this.readOnlyAction) this.readOnlyPages.add(page)
-      try{
-        const popup=await act(page,observation,request.interaction,ref=>saveDocument(ref,this.downloadDirectory))
-        if(popup?.attachment)return {tabId:request.tabId,origin:site,actionStatus:'downloaded',attachment:popup.attachment}
-        if(popup){if(this.readOnlyAction)this.readOnlyPages.add(popup);await popup.waitForLoadState('domcontentloaded',{timeout:8000}).catch(()=>{throw new Error('BROWSER_ACTION_UNKNOWN')});if(new URL(popup.url()).origin!==site)throw new Error('BROWSER_ACTION_UNKNOWN');this.register(popup);nextTabId=[...this.pages.entries()].find(([,value])=>value===popup)?.[0]}
-        try{await this.settle(popup??page)}catch{throw new Error('BROWSER_ACTION_UNKNOWN')}
-      }finally{this.readOnlyAction = false;await release(observation)}
-      return {tabId:request.tabId,origin:site,actionStatus:'dispatched',...(nextTabId?{nextTabId}:{})}
+      return this.act(page, request, site)
     }
     throw new Error('BROWSER_ARGUMENT')
+  }
+
+  async act(page, request, site) {
+    const { tabId, interaction } = request
+    const observation = this.observations.get(tabId)
+    this.observations.delete(tabId)
+    const popups = new Set()
+    const capture = popup => popups.add(popup)
+    const receipt = nextTabId => ({ tabId, origin: site, actionStatus: 'dispatched', ...(nextTabId ? { nextTabId } : {}) })
+    const protect = candidate => protectLoginRedirects(candidate, site)
+    const createTab = async () => {
+      const candidate = await this.context.newPage()
+      try { await protect(candidate); return candidate }
+      catch { await candidate.close().catch(() => {}); throw new Error('BROWSER_ACTION_BLOCKED') }
+    }
+    const operation = interaction?.operation
+    this.readOnlyAction = ['navigate', 'search', 'invoke', 'scroll'].includes(operation)
+    if (['navigate', 'search'].includes(operation)) this.readOnlyPages.add(page)
+    page.on('popup', capture)
+    try {
+      if (observation?.navigation?.revision !== this.navigation.revision(page)) throw new Error('BROWSER_STALE')
+      await protect(page).catch(() => { throw new Error('BROWSER_ACTION_BLOCKED') })
+      if (observation?.returnControl && observation.returnControl.id === interaction?.elementId) {
+        const returned = await this.navigation.back(page, observation, interaction, site)
+        await settlePage(returned.page).catch(() => { throw new Error('BROWSER_ACTION_UNKNOWN') })
+        if (popups.size || !await ordinaryPage(returned.page, site, returned.url)) throw new Error('BROWSER_ACTION_UNKNOWN')
+        if (returned.page !== page) await page.close().catch(() => { throw new Error('BROWSER_ACTION_UNKNOWN') })
+        const previous = this.observations.get(returned.tabId)
+        this.observations.delete(returned.tabId)
+        await release(previous)
+        return receipt(returned.tabId)
+      }
+      const grace = ['invoke', 'search', 'fill', 'select'].includes(operation) ? 1250 : 0
+      const before = grace ? await pageReadiness(page) : undefined
+      const popup = await act(page, observation, interaction, ref => saveDocument(ref, this.downloadDirectory), createTab)
+      if (popup?.attachment) return { tabId, origin: site, actionStatus: 'downloaded', attachment: popup.attachment }
+      if (popup) popups.add(popup)
+      const minimum = operation === 'invoke' ? 750 : 0
+      const destination = await settleAction(page, popups, candidate => onSite(candidate, site), protect, { before, grace, minimum })
+      if (destination !== page && this.readOnlyAction) this.readOnlyPages.add(destination)
+      this.navigation.record(page, observation, destination, site, tabId)
+      const nextTabId = destination === page ? undefined : [...this.pages.entries()].find(([, value]) => value === destination)?.[0]
+      return receipt(nextTabId)
+    } catch (error) {
+      await Promise.all([...popups].map(popup => popup.close().catch(() => {})))
+      throw error
+    } finally {
+      page.off('popup', capture)
+      this.readOnlyAction = false
+      await release(observation)
+    }
   }
 }

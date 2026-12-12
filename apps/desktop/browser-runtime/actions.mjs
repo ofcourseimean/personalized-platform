@@ -1,12 +1,23 @@
 import { describeElement } from './dom.mjs'
+import { currentDocument, visibleFrame } from './observe.mjs'
 import { interaction, origin, pageUrl } from './policy.mjs'
-export async function act(page, observation, raw, download) {
+export async function act(page, observation, raw, download, createTab = () => page.context().newPage()) {
   const action=interaction(raw)
   if(!observation || observation.value?.loading || observation.value?.loginState&&observation.value.loginState!=='continued' || observation.observationId!==action.observationId || observation.url!==page.url() || Date.now()-observation.created>60000)throw new Error('BROWSER_STALE')
   const ref=observation.refs.get(action.elementId)
   if(!ref)throw new Error('BROWSER_STALE')
-  if(ref.scroll){if(action.operation!=='scroll')throw new Error('BROWSER_ARGUMENT');try{await page.mouse.wheel(0,500)}catch{throw new Error('BROWSER_ACTION_UNKNOWN')}return}
-  if(ref.frame.url()!==ref.url || !await ref.document.evaluate(node=>node===document.documentElement).catch(()=>false))throw new Error('BROWSER_STALE')
+  const site = origin(observation.url)
+  const current = async () => observation.url === page.url() && ref.frame.url() === ref.url
+    && await currentDocument(ref.document, site) && await visibleFrame(ref.frame, site)
+  if(!await current())throw new Error('BROWSER_STALE')
+  if (ref.scroll) {
+    if (action.operation !== 'scroll' || action.query != null) throw new Error('BROWSER_ARGUMENT')
+    const result = await ref.handle.evaluate(describeElement, { mode: 'scroll', site, ...ref.scroll })
+      .catch(() => { throw new Error('BROWSER_ACTION_UNKNOWN') })
+    if (result === 'stale') throw new Error('BROWSER_STALE')
+    if (result !== 'moved') throw new Error('BROWSER_ACTION_BLOCKED')
+    return
+  }
   const live=await ref.handle.evaluate(describeElement).catch(()=>null)
   if(!live || JSON.stringify(live)!==JSON.stringify(ref.info) || live.operation!==action.operation)throw new Error('BROWSER_STALE')
   if(action.operation==='download'){
@@ -14,11 +25,10 @@ export async function act(page, observation, raw, download) {
     return { attachment:await download(ref) }
   }
   if (action.operation === 'navigate') {
-    const site = origin(page.url())
     const target = pageUrl(live.href, site)
-    const destination = live.opensTab ? await page.context().newPage() : page
+    const destination = live.opensTab ? await createTab() : page
     try {
-      if (page.url() !== observation.url || !await ref.document.evaluate(node => node === document.documentElement).catch(() => false)
+      if (!await current()
         || JSON.stringify(await ref.handle.evaluate(describeElement).catch(() => null)) !== JSON.stringify(live)) throw new Error('BROWSER_STALE')
       await destination.goto(target, { waitUntil: 'domcontentloaded', timeout: 10000 }).catch(() => { throw new Error('BROWSER_ACTION_UNKNOWN') })
       if (origin(destination.url()) !== site) throw new Error('BROWSER_ACTION_UNKNOWN')
@@ -32,7 +42,7 @@ export async function act(page, observation, raw, download) {
     // Trial dispatch cannot submit. Once real dispatch starts a timeout may
     // still mean the page received the action: never classify that as stale.
     await ref.handle.click({trial:true,timeout:3000}).catch(()=>{throw new Error('BROWSER_ACTION_BLOCKED')})
-    if(observation.url!==page.url()||!await ref.document.evaluate(node=>node===document.documentElement).catch(()=>false)||JSON.stringify(await ref.handle.evaluate(describeElement).catch(()=>null))!==JSON.stringify(live))throw new Error('BROWSER_STALE')
+    if(!await current()||JSON.stringify(await ref.handle.evaluate(describeElement).catch(()=>null))!==JSON.stringify(live))throw new Error('BROWSER_STALE')
     const popup=live.opensTab?page.waitForEvent('popup',{timeout:3000}).catch(()=>null):null
     try{await ref.handle.click({timeout:5000})}catch{throw new Error('BROWSER_ACTION_UNKNOWN')}
     return popup?await popup:undefined

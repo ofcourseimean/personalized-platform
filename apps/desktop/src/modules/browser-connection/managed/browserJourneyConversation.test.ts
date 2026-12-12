@@ -104,3 +104,47 @@ it.each([false, true])('reads local evidence after searching and navigating to a
   ])
   expect(requests.slice(-2).map(request => request.tabId)).toEqual([9, 9])
 })
+
+it('recovers a missing excerpt, locates the matching private control and reads its detail without sending labels', async () => {
+  const origin = 'https://lesson.example.com'
+  useLibraryStore.getState().setCompanionBrowser({
+    sites: [origin], interactionSites: [origin], semanticRouting: false,
+    profiles: [{ origin, label: '测试学堂', role: 'portal' }],
+  })
+  let detail = false, sequence = 0
+  calls.native.mockImplementation(async (command, args) => {
+    if (command === 'managed_browser_configure') return { epoch: 7 }
+    const { kind, interaction } = args.request
+    if (kind === 'act') {
+      expect(interaction.elementId).toBe('correct')
+      expect(interaction.observationId).toBe('obs-' + sequence)
+      detail = true
+    }
+    const data = kind === 'tabs' ? [{ tabId: 3 }] : kind === 'act' ? { actionStatus: 'dispatched' } : {
+      origin, tabId: 3, observationId: 'obs-' + ++sequence, url: origin + (detail ? '/details' : '/list'),
+      text: detail ? '矩阵作业\n截止 12月1日 15:00' : '课程目录',
+      controls: detail ? [] : [
+        { id: 'wrong', operation: 'navigate', name: 'PRIVATE-A 矩阵作业' },
+        { id: 'correct', operation: 'navigate', name: 'PRIVATE-B 高等数学 矩阵作业' },
+      ],
+    }
+    return { verified: true, privateBrowser: true, origin, data }
+  })
+  let turn = 0
+  calls.generate.mockImplementation(async (request: AgentModelRequest) => {
+    expect(JSON.stringify(request)).not.toMatch(/PRIVATE-|12月1日/)
+    const args = { origin, tabId: 3, observationId: 'obs-' + sequence }
+    const tool = (name: string, values: object) => ({ type: 'tool_call', call: { id: 'step-' + turn, name, arguments: { ...args, ...values } } })
+    if (++turn === 2) {
+      expect(request.tools.some(t => t.name === 'browser.locate')).toBe(true)
+      return tool('browser.locate', { terms: ['高等数学', '矩阵作业'] })
+    }
+    if (turn === 3) {
+      const { candidates } = JSON.parse(request.messages.findLast(item => item.role === 'tool')!.content).data
+      return tool('browser.act', { elementId: candidates[0].elementId, operation: 'navigate' })
+    }
+    return tool('browser.extract', { phrase: '矩阵作业' })
+  })
+  expect(await sendCompanionTurn('去测试学堂查一下高等数学的矩阵作业什么时候截止')).toContain('截止 12月1日')
+  expect(turn).toBe(4)
+})

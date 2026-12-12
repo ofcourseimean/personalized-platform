@@ -30,3 +30,23 @@ export function extractPageEvidence(goal: string, text: string, raw: string) {
 }
 
 export const escapePageText = (value: string) => value.replace(/[\r\n\u2028\u2029]/gu, ' ').replace(/([\\\x60*_[\]<>])/gu, '\\$1')
+
+/** An empty local match invalidates the observed references but is not a final answer. */
+export class LocalEvidenceFlow {
+  private misses = 0
+  advance(request: PageEvidenceRequest, data: unknown, canExplore: boolean) {
+    const evidence = data as { excerpts?: string[]; truncated?: boolean } | undefined
+    if (evidence?.excerpts?.length) {
+      const snippets = evidence.excerpts.map(value => `> ${escapePageText(value)}`).join('\n\n')
+      return { verified: true, reply: `当前页核对到以下内容。\n\n${snippets}${evidence.truncated ? '\n\n页面较长，以上是当前可见节选。' : ''}` } as const
+    }
+    if (!canExplore || ++this.misses > 2) return {
+      verified: false, reply: '在已查看的页面里没找到对应字样，尚未核实你的问题。',
+    } as const
+    const { origin, tabId } = request
+    return {
+      next: { id: crypto.randomUUID(), name: 'browser.observe', arguments: { origin, tabId } },
+      instruction: '当前页面没有匹配证据，原引用已失效。请根据新观察改用搜索、翻页或其他相关详情。无可用路径时说明限制。',
+    } as const
+  }
+}

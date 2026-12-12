@@ -20,7 +20,7 @@ import { librarySeatOrigin, prepareLibrarySeatQuery } from '../../browser-connec
 import { AttachmentFlow } from '../../browser-connection/attachmentFlow'
 import { followedLiveReply } from '../../browser-connection/followedReply'
 import { creatorActivityReply } from '../../browser-connection/creatorActivityReply'
-import { escapePageText } from '../../browser-connection/pageEvidence'
+import { LocalEvidenceFlow, type PageEvidenceRequest } from '../../browser-connection/pageEvidence'
 import { ReplySession } from '../replies/session'
 import { REPLY_PROMPT } from '../replies/modelReply'
 import { requestsExecutionDetails } from '../replies/executionAnswer'
@@ -139,6 +139,7 @@ export async function runAgent(input: RunAgentInput) {
     { role: 'user', content: input.message },
   ]
   let toolSteps = 0
+  const localEvidence = new LocalEvidenceFlow()
   const toolDefinitions = input.registry.definitions()
   const command = stripCompanionAddress(input.message, input.context.companion.name)
   const folderFlow = !browserTask && !input.operation ? input.folderFlow : undefined
@@ -156,6 +157,7 @@ export async function runAgent(input: RunAgentInput) {
   const librarySeats = !input.operation && browserTask?.origins[0] === librarySeatOrigin && browserTask.origins.length === 1
     && !browserTask.explicitPage ? prepareLibrarySeatQuery(command) : undefined
   if (librarySeats?.reply) return finishLocal(librarySeats.reply, true)
+  if (browserTask && !publicSite) messages.push({ role: 'system', content: '授权页面的多步查询直接使用浏览器工具。控件名称被隐藏或有多个相似结果时，先用 browser.locate 逐字匹配用户给出的课程名、资料名等。候选只表示名称匹配，不代表目标已完成。需要更多信息时按当前控件切换区域、上翻下翻、返回列表或查看详情。只用最新观察引用。找不到时换路径，不能反复点击或用公开搜索代替。' })
   if (browserTask) messages.push({ role: 'system', content: publicSite?.prompt ?? browserTaskPrompt(browserTask) })
   const browserFlow = !input.operation && browserTask && !publicSite && !librarySeats ? new BrowserQueryFlow(browserTask, input.message) : undefined
   const attachmentFlow = browserTask?.downloadAllowed && !input.operation
@@ -189,6 +191,9 @@ export async function runAgent(input: RunAgentInput) {
   const liveName = followedQuery ? undefined : actionIntent.liveRoomName ?? actionIntent.liveStatusName
   const liveRoomFlow = liveName ? new LiveRoomFlow(liveName, toolDefinitions, actionIntent.liveStatusName ? 'status' : 'open', showSources) : undefined
   const publicReads = new PublicReadBudget()
+  const verificationOnly = (name: string) => browserFlow?.observationOnly && ![
+    'browser.observe', 'browser.read_page', 'browser.locate', 'browser.extract', 'browser.verify', 'browser.verify_collection',
+  ].includes(name)
   const browserReads = new BrowserReadBudget(!publicSite && !librarySeats && (Boolean(browserTask) || input.context.page === 'browser-query' || followedQuery || input.operation?.scope === 'browser' || experience?.scope === 'browser'))
   const methodWrites = new Set<string>()
   let modelRounds = 0
@@ -224,7 +229,7 @@ export async function runAgent(input: RunAgentInput) {
         const bufferActionResponse = actionIntent.expectsTool && !toolAttempted
         const answerInstruction = reply.answerInstruction
         response = await withCancellation(input.provider.generate(
-          { messages: answerInstruction ? [...messages, { role: 'system', content: answerInstruction }] : messages, context: input.context, tools: answerRepairUsed ? [] : modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : publicReads.allows(tool) && browserReads.allows(tool)) },
+          { messages: answerInstruction ? [...messages, { role: 'system', content: answerInstruction }] : messages, context: input.context, tools: answerRepairUsed ? [] : modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : !verificationOnly(tool.name) && publicReads.allows(tool) && browserReads.allows(tool)) },
           {
             onTextDelta: bufferActionResponse || reply.hasTools ? undefined : (delta) => {
               streamedThisStep = true
@@ -265,6 +270,7 @@ export async function runAgent(input: RunAgentInput) {
       }
       if(browserFlow?.requiresVerification){
         if(!verificationRetry){verificationRetry=true;messages.push({role:'system',content:attachmentFlow?'附件尚未下载。可以继续本轮授权内的操作，或只询问缺少的目标信息。不能用网页文字代替文件回执。':'已读取页面但任务尚无核验证据。请根据当前正文调用browser.verify，或在授权内继续观察/导航；证据不足不能假装查完。'});continue}
+        if (browserFlow.observationOnly) return finishLocal('上一步可能已执行，但当前页面无法确认结果。我已停止操作，避免重复执行。', true)
         if(attachmentFlow){
           execution.transition('clarifying')
           return finishLocal('还没有下载到能确认符合要求的附件。请告诉我课程或资料名称，或提供网站里的资料页链接。',true)
@@ -316,10 +322,10 @@ export async function runAgent(input: RunAgentInput) {
     const scopeBlock = scope && tool && !operationAllows(scope, tool.definition) ? '该工具超出本次方法的执行范围；方法不能扩大权限或启动嵌套任务' : writeKey && methodWrites.has(writeKey) ? '本次方法已尝试相同写入，不能重复；请先核对现场结果' : undefined
     const purposeBlock = browserBlock(call.name) ?? browserPurposeBlock(input.message, call, browserTask)
     const localDelivery = attachmentFlow?.owns(call) === true
-    const verificationBeforeDownload=attachmentFlow&&['browser.verify','browser.verify_collection'].includes(call.name)?'本轮需要下载文件，页面文字不能替代下载回执':undefined
+    const verificationBeforeDownload=attachmentFlow&&['browser.verify','browser.verify_collection','browser.extract'].includes(call.name)?'本轮需要下载文件，页面文字不能替代下载回执':undefined
     const siteBlock = publicSite?.authorize(call)
     const trustedPublicOpen = Boolean(publicSite && call.name === 'system.open' && !siteBlock)
-    const readBlock = purposeBlock ?? scopeBlock ?? siteBlock ?? verificationBeforeDownload ?? (localDelivery ? undefined : browserReads.check(call, tool?.definition) ?? (trustedRoomOpen || trustedPublicOpen ? undefined : publicReads.check(call, tool?.definition)))
+    const readBlock = (verificationOnly(call.name) ? '上一步可能已执行，当前只能观察和核验。' : undefined) ?? purposeBlock ?? scopeBlock ?? siteBlock ?? verificationBeforeDownload ?? (localDelivery ? undefined : browserReads.check(call, tool?.definition) ?? (trustedRoomOpen || trustedPublicOpen ? undefined : publicReads.check(call, tool?.definition)))
     let decision = tool ? input.permissions.check(tool.definition, call.arguments) : { allowed: true, reason: '工具不存在，由 Registry 返回错误' }
     if (readBlock) decision = { allowed: false, reason: readBlock }
     let confirmed = false
@@ -369,12 +375,16 @@ export async function runAgent(input: RunAgentInput) {
     browserReads.accept(call, result)
     if (call === creatorCall && browserTask?.creator) return finishLocal(creatorActivityReply(result, browserTask.creator, showSources), true)
     if (call.name === 'browser.extract' && result.success) {
-      const evidence = result.data as { excerpts: string[]; truncated: boolean }
-      if (!evidence?.excerpts?.length) return finishLocal('当前页的可见内容里暂未找到对应字样。', true)
-      execution.transition('verifying')
-      execution.transition('verified')
-      const snippets = evidence.excerpts.map(value => `> ${escapePageText(value)}`).join('\n\n')
-      return finishLocal(`当前页核对到以下内容。\n\n${snippets}${evidence.truncated ? '\n\n页面较长，以上是当前可见节选。' : ''}`, true)
+      const evidence = localEvidence.advance(call.arguments as PageEvidenceRequest, result.data, Boolean(browserFlow && !browserFlow.observationOnly))
+      if (evidence.next) {
+        messages.push({ role: 'assistant', content: '', toolCallId: call.id, toolName: call.name, toolCall: call },
+          toolResultMessage(call, { success: true, data: { found: false } }),
+          { role: 'system', content: evidence.instruction })
+        directAction = evidence.next
+        continue
+      }
+      if (evidence.verified) execution.transition('verified')
+      return finishLocal(evidence.reply, true)
     }
     reply.accept({ call, result, definition: tool?.definition })
     if (librarySeats?.call === call) return finishLocal(librarySeats.summarize(result), true)
@@ -401,6 +411,7 @@ export async function runAgent(input: RunAgentInput) {
     if (browserNext?.reply) return finishLocal(browserNext.reply)
     if (browserNext?.nextCall) {
       messages.push({ role: 'assistant', content: '', toolCallId: call.id, toolName: call.name, toolCall: call }, toolResultMessage(call, result))
+      if (browserNext.instruction) messages.push({ role: 'system', content: browserNext.instruction })
       directAction = browserNext.nextCall
       continue
     }
@@ -422,6 +433,7 @@ export async function runAgent(input: RunAgentInput) {
       return finishLocal(localRitualReply(result))
     }
     messages.push({ role: 'assistant', content: '', toolCallId: call.id, toolName: call.name, toolCall: call }, toolResultMessage(call, result))
+    if (browserNext?.instruction) messages.push({ role: 'system', content: browserNext.instruction })
     if (taskPlanRequired && call.name === 'task.create' && result.success) {
       const task = result.data && typeof result.data === 'object' && !Array.isArray(result.data)
         ? result.data as Record<string, unknown> : {}

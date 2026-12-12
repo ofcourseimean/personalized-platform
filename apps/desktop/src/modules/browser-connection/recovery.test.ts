@@ -12,6 +12,7 @@ it('bounds pre-dispatch refresh separately from a single uncertain-action observ
   expect(flow.advance(call,failure('BROWSER_STALE'))?.reply).toBeTruthy()
   const unknown=new BrowserQueryFlow(task,'查看通知')
   expect(unknown.advance(call,failure('BROWSER_ACTION_UNKNOWN'))?.nextCall?.name).toBe('browser.observe')
+  expect(unknown.observationOnly).toBe(true)
   expect(unknown.advance(call,failure('BROWSER_ACTION_UNKNOWN'))?.reply).toBeTruthy()
 })
 it('follows only a newly returned owned tab ID, then observes before acting',()=>{
@@ -23,4 +24,46 @@ it('follows only a newly returned owned tab ID, then observes before acting',()=
   expect(flow.advance(call,result)?.nextCall).toMatchObject({name:'browser.observe',arguments:{origin,tabId:2}})
   expect(budget.check({id:'observe',name:'browser.observe',arguments:{origin,tabId:2}})).toBeUndefined()
   expect(budget.check({id:'wrong',name:'browser.observe',arguments:{origin,tabId:3}})).toContain('不能猜测')
+})
+
+it('only waits and reobserves while a page is loading, then resets the recovery allowance', () => {
+  const flow = new BrowserQueryFlow(task, '查看通知')
+  const observe = { id: 'page', name: 'browser.observe', arguments: { origin, tabId: 1 } }
+  const loading = { success: true, data: { verified: true, data: { loading: true } } }
+  expect(flow.advance(observe, loading)?.nextCall?.name).toBe('browser.observe')
+  expect(flow.advance(observe, failure('BROWSER_PAGE_PENDING'))?.nextCall?.name).toBe('browser.observe')
+  expect(flow.advance(observe, loading)?.reply).toContain('仍在加载')
+  flow.advance(observe, { success: true, data: { verified: true, data: { observationId: 'ready' } } })
+  expect(flow.advance(observe, loading)?.nextCall?.name).toBe('browser.observe')
+})
+
+it('checks the authorized tab list when preparation times out without a tab receipt', () => {
+  const flow = new BrowserQueryFlow({ ...task, explicitPage: true }, '查看通知')
+  const prepare = flow.initialCall!
+  expect(prepare.name).toBe('browser.ensure_page')
+  const lookup = flow.advance(prepare, failure('BROWSER_PAGE_PENDING'))?.nextCall
+  expect(lookup).toMatchObject({ name: 'browser.tabs', arguments: { origin } })
+  expect(flow.advance(lookup!, { success: true, data: { verified: true, data: [] } })?.nextCall).toBeUndefined()
+})
+
+it('offers a different strategy after a suppressed repeat without starting another request', () => {
+  const flow = new BrowserQueryFlow(task, '查看通知')
+  expect(flow.advance(call, failure('BROWSER_NO_PROGRESS'))).toEqual({
+    instruction: expect.stringContaining('换用其他控件'),
+  })
+  expect(flow.requiresVerification).toBe(true)
+  expect(flow.observationOnly).toBe(false)
+})
+
+it('keeps locally verified reads available while denying further actions after a lost receipt', () => {
+  const budget = new BrowserReadBudget(true)
+  const tabs = { id: 'tabs', name: 'browser.tabs', arguments: { origin } }
+  expect(budget.check(tabs)).toBeUndefined()
+  budget.accept(tabs, { success: true, data: { data: [{ tabId: 1 }] } })
+  budget.accept(call, failure('BROWSER_ACTION_UNKNOWN'))
+  for (const name of ['browser.act', 'browser.collect', 'browser.ensure_page']) {
+    expect(budget.check({ id: name, name, arguments: { origin, tabId: 1 } })).toContain('只允许')
+  }
+  expect(budget.check({ id: 'locate', name: 'browser.locate', arguments: { origin, tabId: 2 } })).toContain('不能猜测')
+  expect(budget.check({ id: 'verify', name: 'browser.verify', arguments: { origin, tabId: 1 } })).toBeUndefined()
 })

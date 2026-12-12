@@ -7,34 +7,65 @@ import { browserNativeError } from './nativeError'
 import { BROWSER_AGENT_LIMITS } from './agentPolicy'
 import { assertAttachmentChoice } from './attachmentSelection'
 import { extractPageEvidence, type PageEvidenceRequest } from './pageEvidence'
+import { BrowserProgress } from './progress'
+
+import { locateControls, type LocateRequest } from './locate'
 
 interface Observation {observationId:string;text:string;url:string;title:string;loading:boolean;truncated:boolean;loginState?:string;controls:Array<{id:string;operation:string;name?:string}>}
 export interface BrowserEvidenceRequest {origin:string;tabId:number;observationId:string;quotes:string[];answer:string}
 export class BrowserExecution {
-  readonly session=new ExecutionSession('browser',BROWSER_AGENT_LIMITS.requests)
+  readonly session=new ExecutionSession('browser',BROWSER_AGENT_LIMITS.requests + 1)
   private readonly observations=new Map<string,Observation>()
+  private readonly progress = new BrowserProgress()
   private readonly task:BrowserTaskGoal|undefined
   private readonly goal:string
   constructor(task:BrowserTaskGoal|undefined,goal:string){this.task=task;this.goal=goal}
+  get limits() { return this.progress.limits }
   before(request:BrowserReadRequest){
-    this.session.transition(request.kind==='act'?'acting':request.kind==='ensure'?'preparing':'observing')
-    if(request.kind!=='act')return
+    if (request.kind !== 'act') {
+      this.session.transition(request.kind === 'ensure' ? 'preparing' : 'observing')
+      return
+    }
     const key=`${request.origin}:${request.tabId}`,page=this.observations.get(key),action=request.interaction
-    if(!page||!action||action.observationId!==page.observationId||page.loading||page.loginState&&page.loginState!=='continued'||!page.controls.some(control=>control.id===action.elementId&&control.operation===action.operation))throw browserNativeError('BROWSER_STALE:')
-    checkBrowserParameter(this.goal,action,page.controls.find(control=>control.id===action.elementId)!)
-    if(action.operation==='download')assertAttachmentChoice(this.goal,action.elementId,page.controls)
+    const control = page?.controls.find(control => control.id === action?.elementId && control.operation === action?.operation)
+    if(!page||!action||action.observationId!==page.observationId||page.loading||page.loginState&&page.loginState!=='continued'||!control)throw browserNativeError('BROWSER_STALE:')
+    try {
+      checkBrowserParameter(this.goal, action, control)
+      if (action.operation === 'download') assertAttachmentChoice(this.goal, action.elementId, page.controls)
+    } catch (error) {
+      if (error instanceof Error) throw Object.assign(error, { browserCode: 'BROWSER_ARGUMENT' })
+      throw error
+    }
+    const attempted = this.progress.check(page, control, action)
+    this.session.transition('acting')
     this.observations.delete(key)
+    return attempted
   }
-  accept(request:BrowserReadRequest,result:BrowserSnapshot){
+  accept(request:BrowserReadRequest,result:BrowserSnapshot,attempted?: ReturnType<BrowserExecution['before']>){
+    if (request.kind === 'act' && attempted && result.verified === true) {
+      const receipt = result.data as { actionStatus?: string; nextTabId?: number } | undefined
+      if (receipt?.actionStatus === 'dispatched') this.progress.dispatched(`${request.origin}:${receipt.nextTabId ?? request.tabId}`, attempted)
+    }
     if(!['page','observe'].includes(request.kind)||result.verified!==true)return
     const page=result.data as Observation|undefined
-    if(page&&typeof page.observationId==='string'&&typeof page.text==='string'&&Array.isArray(page.controls))this.observations.set(`${request.origin}:${request.tabId}`,page)
+    if (!page || typeof page.observationId !== 'string' || typeof page.text !== 'string') return
+    const key = `${request.origin}:${request.tabId}`
+    const observation = { ...page, controls: page.controls ?? [] }
+    this.observations.set(key, observation)
+    return this.progress.observe(key, observation)
   }
   observedLocation(input: Pick<BrowserEvidenceRequest, 'origin' | 'tabId' | 'observationId'>) {
     const page = this.observations.get(`${input.origin}:${input.tabId}`)
     return page?.observationId === input.observationId ? page.url : undefined
   }
   owns(input: Pick<BrowserEvidenceRequest, 'origin' | 'tabId' | 'observationId'>){return this.observations.get(`${input.origin}:${input.tabId}`)?.observationId===input.observationId}
+  locate(input: LocateRequest) {
+    const page = this.observations.get(`${input.origin}:${input.tabId}`)
+    if (!page || page.observationId !== input.observationId || page.loading || page.loginState && page.loginState !== 'continued') {
+      throw browserNativeError('BROWSER_STALE:')
+    }
+    return locateControls(this.goal, page.controls, input.terms)
+  }
   extract(input: PageEvidenceRequest) {
     const page = this.observations.get(`${input.origin}:${input.tabId}`)
     if (!page || page.observationId !== input.observationId || page.loading || page.loginState && page.loginState !== 'continued') {

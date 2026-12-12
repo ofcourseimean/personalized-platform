@@ -38,3 +38,17 @@ describe('remote execution boundary', () => {
     }
   })
 })
+
+it('preserves unknown dispatch across a failed observation until evidence is verified', () => {
+  const events = [
+    { type: 'tool_result' as const, timestamp: '', name: 'browser.act', callId: '1', result: {
+      success: false, error: { code: 'ExecutionFailed' as const, browserCode: 'BROWSER_ACTION_UNKNOWN', message: '等待核对' },
+    } },
+    { type: 'tool_result' as const, timestamp: '', name: 'browser.observe', callId: '2', result: { success: false } },
+  ]
+  const session = { id: 's', createdAt: '', events }
+  expect(remoteReceipt({ text: '失败', execution: { phase: 'handoff' }, session }).phase).toBe('uncertain')
+  expect(remoteReceipt({ text: '已核验', execution: { phase: 'verified' }, session: { ...session, events: [
+    ...events, { type: 'tool_result', timestamp: '', name: 'browser.verify', callId: '3', result: { success: true, data: { goalVerified: true } } },
+  ] } }).phase).toBe('completed')
+})

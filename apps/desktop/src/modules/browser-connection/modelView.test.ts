@@ -45,3 +45,19 @@ it('does not send content when review is missing, denied, revoked or contains a 
   await expect(createPrivacyProtectedProvider(source,{...options,requestReview:async()=>true}).generate(secret)).rejects.toThrow('已阻止')
   expect(generate).not.toHaveBeenCalled()
 })
+
+it('retires superseded control lists while retaining current controls and past statistics', () => {
+  const input = request()
+  const first = input.messages[1]
+  const envelope = JSON.parse(first.content)
+  envelope.data.data.controls = [{ id: 'outdated', operation: 'invoke', name: '查看PRIVATE' }]
+  first.content = JSON.stringify(envelope)
+  envelope.data.data.observationId = 'latest'
+  envelope.data.data.controls[0].id = 'current'
+  input.messages.push({ ...first, content: JSON.stringify(envelope) })
+  const result = projectBrowserRequest(input).request
+  expect(result.messages[1].content).toContain('未读邮件 2')
+  expect(result.messages[1].content).not.toMatch(/outdated|fresh|PRIVATE/)
+  expect(result.messages[2].content).toContain('current')
+  expect(first.content).toContain('outdated')
+})

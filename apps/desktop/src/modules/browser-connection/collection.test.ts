@@ -41,3 +41,22 @@ it('does not retry uncertain actions and refuses changed or expired evidence',as
   vi.useFakeTimers();vi.advanceTimersByTime(90001);await expect(collection.verify(input)).rejects.toThrow('过期')
   const fail=fixture([{},{}]);fail.read.mockImplementationOnce(async()=>{throw new Error('cancelled')});await expect(fail.collection.collect(request)).rejects.toThrow('cancelled')
 })
+
+it('follows a real next-page link into its returned tab and rechecks a final page without controls', async () => {
+  const { collection, read } = fixture([
+    { controls: [{ id: 'next', operation: 'navigate', name: '下一页' }] },
+    { controls: undefined, tabId: 9, text: '未读邮件 2\n没有更多了' },
+  ])
+  const base = read.getMockImplementation()!
+  read.mockImplementation(async req => {
+    const result = await base(req)
+    if (req.kind === 'act') result.data = { actionStatus: 'dispatched', nextTabId: 9 }
+    return result
+  })
+  const result = await collection.collect(request)
+  expect(result).toMatchObject({ visitedPages: 2, stopReason: 'end_marker' })
+  expect(read.mock.calls[1][0].interaction?.operation).toBe('navigate')
+  await expect(collection.verify({ ...request, collectionId: result.collectionId,
+    quotes: [{ page: 2, text: '未读邮件 2' }], answer: '第二页有2封未读邮件。' })).resolves.toMatchObject({ goalVerified: true })
+  expect(read.mock.calls.map(([req]) => req.tabId)).toEqual([4, 4, 9, 9])
+})

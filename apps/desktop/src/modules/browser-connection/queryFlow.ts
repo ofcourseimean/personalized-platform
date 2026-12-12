@@ -3,6 +3,12 @@ import type { BrowserTaskGoal } from './taskGoal'
 import { browserObjective } from './taskGoal'
 import { isBrowserConnectionCheck } from './taskIntent'
 
+const observeOnlyInstruction = '先前操作的结果未知。只可读取并核验当前页面，不得再打开页面、翻页、输入或下载。没有足够证据时说明结果仍待核对。'
+const noProgressInstruction = '当前页面没有出现可确认的变化。请根据现场换用其他控件或筛选条件，或核验已有证据。不要再次尝试相同操作。'
+const parameterInstruction = '本次参数未通过现场控件或用户原话核对。按当前控件和用户原话调整参数，或使用已有证据核验。'
+const budgetInstruction = '本轮页面操作预算已用完。请核验现有证据，证据不足时说明结果仍待核对。'
+type BrowserFlowStep = { nextCall?: AgentToolCall; reply?: string; instruction?: string }
+
 export function unboundBrowserToolBlock(message: string, name: string) {
   if (!name.startsWith('browser.')) return
   if (name === 'browser.status' && isBrowserConnectionCheck(message)) return
@@ -32,29 +38,66 @@ export class BrowserQueryFlow {
     this.prepared = Boolean(this.task.explicitPage)
     return this.call(this.prepared ? 'browser.ensure_page' : 'browser.tabs', { origin: this.task.origins[0] })
   }
-  advance(call: AgentToolCall, result: AgentToolResult): { nextCall?: AgentToolCall; reply?: string } | undefined {
-    if(call.name==='browser.collect'||call.name==='browser.read_content'){this.requiresVerification=true;return}
-    const code=result.error?.browserCode
-    if(['browser.act','browser.extract'].includes(call.name)&&!result.success&&['BROWSER_STALE','BROWSER_ACTION_BLOCKED'].includes(code??'')&&this.staleRecoveries++<2)return {nextCall:this.call('browser.observe',{origin:this.task.origins[0],tabId:(call.arguments as {tabId:number}).tabId})}
+  get observationOnly() { return this.checkedUncertainAction }
+  advance(call: AgentToolCall, result: AgentToolResult): BrowserFlowStep | undefined {
+    if (call.name === 'browser.ensure_page') this.prepared = true
+    const envelope = result.data as { data?: unknown; verified?: boolean; pageProgress?: string } | undefined
+    const receipt = call.name === 'browser.act' ? envelope?.data as { actionStatus?: string; nextTabId?: number } | undefined : undefined
+    let code = result.error?.browserCode
+    if (envelope?.verified === true && receipt?.actionStatus === 'stale') code = 'BROWSER_STALE'
+    if (envelope?.verified === true && receipt?.actionStatus === 'blocked') code = 'BROWSER_ACTION_BLOCKED'
+    if (code === 'BROWSER_NO_PROGRESS' || call.name === 'browser.act' && ['BROWSER_ARGUMENT', 'BROWSER_BUDGET'].includes(code ?? '')) {
+      this.requiresVerification = true
+      const instruction = code === 'BROWSER_NO_PROGRESS' ? noProgressInstruction : code === 'BROWSER_ARGUMENT' ? parameterInstruction : budgetInstruction
+      return { instruction }
+    }
+    if (['browser.act', 'browser.extract', 'browser.locate', 'browser.verify'].includes(call.name) && ['BROWSER_STALE', 'BROWSER_ACTION_BLOCKED'].includes(code ?? '')) {
+      if (this.staleRecoveries++ < 2) return { nextCall: this.observe(call) }
+      return { reply: '网页控件反复变化，暂时无法确认本次结果。现有操作引用已失效。' }
+    }
+    if (code === 'BROWSER_PAGE_PENDING' && ['browser.read_page', 'browser.observe', 'browser.extract', 'browser.locate', 'browser.verify', 'browser.read_content'].includes(call.name)) {
+      return this.waitForPage(call)
+    }
+    if (code === 'BROWSER_PAGE_PENDING' && call.name === 'browser.ensure_page') {
+      return { nextCall: this.call('browser.tabs', { origin: this.task.origins[0] }) }
+    }
+    if (call.name === 'browser.collect' || call.name === 'browser.read_content') {
+      this.requiresVerification = true
+      if (call.name === 'browser.collect' && result.success && (result.data as { actionOutcomeUnknown?: boolean } | undefined)?.actionOutcomeUnknown === true) {
+        this.checkedUncertainAction = true
+        return { instruction: observeOnlyInstruction }
+      }
+      return
+    }
     if (!['browser.tabs','browser.ensure_page','browser.read_page','browser.observe','browser.act'].includes(call.name)) return
-    if(!result.success&&code==='BROWSER_PAGE_PENDING'&&['browser.read_page','browser.observe'].includes(call.name)&&this.loadingRecoveries++<1)return {nextCall:this.call('browser.observe',{origin:this.task.origins[0],tabId:(call.arguments as {tabId:number}).tabId})}
-    if(call.name==='browser.act'&&!result.success&&!this.checkedUncertainAction&&result.error?.code!=='PermissionDenied'&&(!code||code==='BROWSER_ACTION_UNKNOWN')&&!/授权|权限|取消|停止|不在线|失效/u.test(result.error?.message??'')){
-      this.checkedUncertainAction=true
-      return {nextCall:this.call('browser.observe',{origin:this.task.origins[0],tabId:(call.arguments as {tabId:number}).tabId})}
+    if (call.name === 'browser.act') {
+      if (result.success && envelope?.verified === true && receipt?.actionStatus === 'dispatched') {
+        this.staleRecoveries = 0
+        return { nextCall: this.observe(call, receipt.nextTabId) }
+      }
+      if (code === 'BROWSER_ACTION_UNKNOWN' || result.success || !code && result.error?.code === 'ExecutionFailed' && !/授权|权限|取消|停止|不在线|失效/u.test(result.error.message)) {
+        if (this.observationOnly) return { reply: '先前网页操作仍待核对，当前没有证据确认结果。' }
+        this.checkedUncertainAction = true
+        this.requiresVerification = true
+        return { nextCall: this.observe(call), instruction: observeOnlyInstruction }
+      }
     }
+    if (!result.success && (result.error?.code === 'PermissionDenied' || code === 'BROWSER_SITE_PERMISSION')) {
+      return { reply: '本次浏览授权未通过或已撤销，目标结果仍未知。没有继续遍历其他网站。' }
+    }
+    if (!result.success && code === 'BROWSER_BUDGET') return { reply: '本轮已达到浏览请求或时间上限，当前页面结果仍待核对。' }
+    if (!result.success && this.observationOnly) return { reply: '先前网页操作仍待核对，当前页面没有返回可用的核验证据。' }
     if (!result.success) return { reply: '目标网页没有读到，不能据此回答本次查询。请按上面的连接或授权提示处理后再试；没有继续遍历其他网站。' }
-    const envelope = result.data as { data?: unknown; verified?: boolean }
     if (envelope?.verified !== true) return { reply: '页面回执无法核验，暂时不能判断本次查询结果。' }
-    if(call.name==='browser.act'){
-      if((envelope.data as {actionStatus?:string})?.actionStatus!=='dispatched')return {reply:'页面控件已变化或动作不符合安全范围；没有重复执行，请重新发起并观察。'}
-      const next=(envelope.data as {nextTabId?:number})?.nextTabId
-      return {nextCall:this.call('browser.observe',{origin:this.task.origins[0],tabId:next??(call.arguments as {tabId:number}).tabId})}
-    }
     if (['browser.read_page','browser.observe'].includes(call.name)) {
-      const page = envelope.data as { loginState?: string;observationId?:string } | undefined
-      this.requiresVerification=typeof page?.observationId==='string'
+      const page = envelope.data as { loginState?: string; observationId?: string; loading?: boolean } | undefined
       const loginReply = browserLoginReply(page?.loginState)
-      return loginReply ? {reply:loginReply} : undefined
+      if (loginReply) return { reply: loginReply }
+      if (page?.loading) return this.waitForPage(call)
+      this.loadingRecoveries = 0
+      this.requiresVerification ||= typeof page?.observationId === 'string'
+      if (envelope.pageProgress === 'unchanged') return { instruction: noProgressInstruction }
+      return
     }
     const tabs = Array.isArray(envelope.data) ? envelope.data as Array<{ tabId?: number; title?: string; url?: string }> : []
     if(!tabs.length){
@@ -74,6 +117,16 @@ export class BrowserQueryFlow {
     }
     if (!selected || !Number.isSafeInteger(selected.tabId) || selected.tabId! < 0) return { reply: '这个网站打开了多个页面或账号，暂时不能确定目标。请提供要查看的页面链接，或只保留目标页面后重试；不会任选一个账号读取。' }
     return { nextCall: this.call('browser.read_page', { origin: this.task.origins[0], tabId: selected.tabId! }) }
+  }
+  private waitForPage(call: AgentToolCall): BrowserFlowStep {
+    const nextCall = this.observe(call)
+    if (nextCall && this.loadingRecoveries++ < 2) return { nextCall }
+    return { reply: '目标页面仍在加载，暂时无法核对本次结果。已发出的操作仍待页面确认。' }
+  }
+  private observe(call: AgentToolCall, nextTabId?: number) {
+    const tabId = nextTabId ?? (call.arguments as { tabId?: number } | undefined)?.tabId
+    if (!Number.isSafeInteger(tabId) || tabId! < 0) return
+    return this.call('browser.observe', { origin: this.task.origins[0], tabId: tabId! })
   }
   private call(name: string, args: Record<string, unknown>): AgentToolCall { return { id: `browser-goal-${crypto.randomUUID()}`, name, arguments: args } }
 }

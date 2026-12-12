@@ -5,6 +5,7 @@ import { createBrowserServices } from './services'
 import { browserConnectionEnabled,browserAccessEnabled } from './authority'
 import { recordingDraft } from './recording/method'
 import { prepareOperationTurn } from '../operation-memory/turn'
+import { browserNativeError } from './nativeError'
 const mock=vi.hoisted(()=>({native:vi.fn(),configure:vi.fn()}))
 vi.mock('./native',()=>({browserNative:mock.native,configureBrowser:mock.configure}))
 vi.mock('../../infrastructure/libraryRepository',()=>({libraryRepository:{save:vi.fn(async()=>{})}}))
@@ -95,6 +96,32 @@ describe('live browser authority',()=>{
     const result=createBrowserServices('查看example.com',controller.signal).browserRead!({kind:'tabs',origin:'https://example.com'})
     await vi.waitFor(()=>expect(release).toBeTypeOf('function'));controller.abort();release({verified:true,data:{text:'PRIVATE-LATE'}})
     await expect(result).rejects.toThrow('已取消');expect(mock.native).toHaveBeenCalledWith('browser_bridge_cancel')
+  })
+  it('recovers legacy stale receipts without replaying an action whose Edge response timed out', async () => {
+    const origin = 'https://example.com'
+    useLibraryStore.getState().data.companion.browser!.interactionSites = [origin]
+    const read = { kind: 'observe' as const, origin, tabId: 7 }
+    const page = {
+      observationId: crypto.randomUUID(), url: origin + '/', text: '当前信息',
+      controls: [{ id: crypto.randomUUID(), operation: 'invoke' }],
+    }
+    const view = { verified: true, data: page }
+    mock.native.mockResolvedValue(view)
+      .mockResolvedValueOnce(view)
+      .mockResolvedValueOnce({ verified: true, data: { actionStatus: 'stale' } })
+      .mockResolvedValueOnce(view)
+      .mockRejectedValueOnce(browserNativeError('BROWSER_TIMEOUT:'))
+    const service = createBrowserServices('查看 example.com 网页信息')
+    const act = { ...read, kind: 'act' as const, interaction: {
+      observationId: page.observationId, elementId: page.controls[0].id, operation: 'invoke' as const,
+    } }
+    await service.browserRead!(read)
+    await expect(service.browserRead!(act)).rejects.toMatchObject({ browserCode: 'BROWSER_STALE' })
+    await service.browserRead!(read)
+    await expect(service.browserRead!(act)).rejects.toMatchObject({ browserCode: 'BROWSER_ACTION_UNKNOWN' })
+    await service.browserRead!(read)
+    await expect(service.browserRead!(act)).rejects.toMatchObject({ browserCode: 'BROWSER_ACTION_UNKNOWN' })
+    expect(mock.native.mock.calls.map(([, args]) => args.request.kind)).toEqual(['observe', 'act', 'observe', 'act', 'observe'])
   })
   it('never reads after permission or browser toggle revocation',async()=>{
     const service=createBrowserServices('查看example.com'),data=useLibraryStore.getState().data

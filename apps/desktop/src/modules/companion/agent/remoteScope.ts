@@ -1,3 +1,4 @@
+import { browserResultUncertain } from '../../browser-connection/budget'
 import { AgentToolRegistry } from './toolRegistry'
 import type { AgentSession, AgentToolDefinition } from './types'
 
@@ -5,7 +6,7 @@ export type RemoteAction = 'browser_query' | 'assist'
 const webTools = new Set([
   'web.search', 'web.read_page', 'web.read_json', 'web.live_status',
   'browser.status', 'browser.tabs', 'browser.read_page', 'browser.read_content',
-  'browser.observe', 'browser.ensure_page', 'browser.act', 'browser.extract',
+  'browser.observe', 'browser.ensure_page', 'browser.act', 'browser.locate','browser.extract',
   'browser.verify', 'browser.collect', 'browser.verify_collection',
   'browser.followed_live', 'browser.creator_activity',
 ])
@@ -50,6 +51,9 @@ export function remoteReceipt(result: { text: string; session: AgentSession; exe
   const events = result.session.events.filter(event => event.type === 'tool_result')
   const last = events.at(-1)
   if (!answer) return { phase: 'uncertain', answer: '目标电脑没有返回可核验的结果。' }
+  if (result.execution.phase !== 'verified' && events.some(event => browserResultUncertain(event.name, event.result))) {
+    return { phase: 'uncertain', answer: '先前的网页操作可能已经执行，但尚未核实结果。请核对页面后再决定是否继续。' }
+  }
   if (result.execution.phase === 'clarifying') return { phase: 'waiting', answer }
   if (!last) return { phase: 'uncertain', answer }
   if (!last.result.success) return { phase: last.result.error?.browserCode === 'BROWSER_ACTION_UNKNOWN' ? 'uncertain' : 'failed', answer }

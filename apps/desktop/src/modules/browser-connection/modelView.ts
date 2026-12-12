@@ -3,9 +3,10 @@ import { attachmentDate } from './attachmentSelection'
 
 // Fixed vocabulary only. A name may contain a private subject/account even
 // after conventional redaction, so never forward its unrecognized remainder.
-const vocabulary=/未读|已读|收件箱|邮件|消息|通知|公告|课程|作业|日程|动态|关注|直播|下一页|上一页|下一|上一|更多|查看|浏览|展开|收起|搜索|查询|查找|关键词|筛选|状态|排序|最新|最早|从新到旧|从旧到新|升序|降序|全部|时间|日期|起始|开始|结束|截止|月份|关闭|取消|返回|向下|滚动|一屏|YYYY-MM-DD|YYYY-MM|inbox|unread|search|filter|sort|next|previous|date|start|end|newest|oldest|ascending|descending|all|close|cancel/giu
+const vocabulary=/未读|已读|收件箱|邮件|消息|通知|公告|课程|作业|日程|动态|关注|直播|下一页|上一页|下一|上一|更多|查看|浏览|展开|收起|搜索|查询|查找|关键词|筛选|状态|排序|最新|最早|从新到旧|从旧到新|升序|降序|全部|时间|日期|起始|开始|结束|截止|月份|关闭|取消|返回|向上|向下|课件|资料|下载|附件|列表|详情|目录|刷新|过滤|章节|资源|滚动|一屏|YYYY-MM-DD|YYYY-MM|inbox|unread|search|filter|sort|next|previous|date|start|end|newest|oldest|ascending|descending|all|close|cancel/giu
 const object=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
 export function controlLabel(raw:unknown,index:number){
+  if (typeof raw === 'string' && /^(?:返回上一页|向[上下]滚动一屏(?:（区域 [1-9]\d?）)?)$/u.test(raw)) return raw
   const words=String(raw??'').match(vocabulary)??[]
   const label=[...new Set(words)].join(' ').slice(0,90)||`控件 ${index+1}`
   return label+(/（已选）$/.test(String(raw))?'（已选）':/（未选）$/.test(String(raw))?'（未选）':'')
@@ -44,14 +45,35 @@ function envelopeView(value:unknown,goal:string){
 export function projectBrowserRequest(request:AgentModelRequest){
   const reviewKeys:string[]=[]
   const goal=request.messages.filter(message=>message.role==='user').at(-1)?.content??''
-  const messages=request.messages.map(message=>{
+  // Only the newest observation can supply the next action. Older lists can
+  // otherwise dominate the context and invite selection of expired references.
+  let latestPage = -1
+  const messages=request.messages.map((message,index)=>{
+
     if(message.role!=='tool')return message
     let result:Record<string,unknown>
     try{result=object(JSON.parse(message.content))}catch{return message}
     const envelope=object(result.data)
     if(envelope.privateBrowser!==true)return message
+    if (typeof object(envelope.data).observationId === 'string') latestPage = index
     if(envelope.contentReview===true)reviewKeys.push(JSON.stringify(pageView(envelope.data,true,goal)))
     return {...message,content:JSON.stringify({...result,data:envelopeView(envelope,goal)})}
   })
+  for (let index = 0; index < latestPage; index++) {
+    const message = messages[index]
+    if (message.role !== 'tool') continue
+    if (message.toolName === 'browser.locate') {
+      messages[index] = { ...message, content: JSON.stringify({ expiredCandidates: true }) }
+      continue
+    }
+    if (message === request.messages[index]) continue
+    const result = JSON.parse(message.content)
+    const page = result.data?.data
+    if (!page?.observationId) continue
+    delete page.controls
+    delete page.observationId
+    page.superseded = true
+    messages[index] = { ...message, content: JSON.stringify(result) }
+  }
   return {request:{...request,messages},reviewKeys}
 }

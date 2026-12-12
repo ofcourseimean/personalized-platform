@@ -10,9 +10,12 @@ import { BrowserCollection,type CollectionRequest,type CollectionEvidence } from
 import { BROWSER_AGENT_LIMITS } from './agentPolicy'
 import type { PageEvidenceRequest } from './pageEvidence'
 import { browserNativeError } from './nativeError'
+import { browserActionMayHaveDispatched } from './progress'
 import { requestedAttachmentDestination, type AttachmentDestination } from './downloadDestination'
 import type { Attachment } from './attachmentFlow'
+import type { LocateRequest } from './locate'
 export interface BrowserServices {
+  browserLocate?(request: LocateRequest): ReturnType<BrowserExecution['locate']>
   browserTaskGoal?: BrowserTaskGoal
   assertBrowserAuthority?(): void
   authorizeBrowserQueryEgress?():void
@@ -39,7 +42,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const execution=new BrowserExecution(task,goal)
   let loginUsed = false
   let handoff:{origin:string;epoch:number}|undefined
-  let reads=0,actions=0,contentReads=0,collecting=false,uncertainAction=false
+  let reads=0,actions=0,contentReads=0,collecting=false,uncertainAction=false,actionInFlight=false
   const deadline=Date.now()+BROWSER_AGENT_LIMITS.elapsedMs
   const collection=new BrowserCollection(request=>services.browserRead!(request),goal,task)
   const guard = () => {
@@ -78,6 +81,11 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       }
     },
     browserHandoff:()=>handoff,
+    browserLocate(request) {
+      guard()
+      if (!requested.includes(request.origin)) throw browserNativeError('BROWSER_SITE_PERMISSION:')
+      return execution.locate(request)
+    },
     async browserExtract(request) {
       guard()
       const expected = execution.observedLocation(request)
@@ -112,9 +120,17 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     },
     async browserCollect(request){
       guard();if(!managed)throw new Error('连续浏览目前只在专用浏览器启用，兼容模式仍可逐页观察')
+      if (uncertainAction || actionInFlight) throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
       if(!/(?:全部|所有|查全|多页|翻页|逐页|连续|继续查找|汇总|all\b|pages?\b)/iu.test(goal))throw new Error('本次只要求普通查询，未授权连续翻页；如需汇总请明确范围')
       if(!requested.includes(request.origin)||!initial.companion.browser?.interactionSites?.includes(request.origin))throw new Error('本次目标尚未允许页面导航与检索')
-      collecting=true;try{const result=await collection.collect(request);guard();return result}finally{collecting=false}
+      collecting = true
+      try {
+        const result = await collection.collect(request)
+        guard()
+        return uncertainAction ? { ...result, actionOutcomeUnknown: true } : result
+      } finally {
+        collecting = false
+      }
     },
     async browserVerifyCollection(request){guard();const result=await collection.verify(request);guard();return result},
     browserTaskGoal: task,
@@ -130,9 +146,11 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     assertBrowserAuthority: guard,
     authorizeBrowserQueryEgress(){guard();if(!task?.origins.length||task.clarification||initial.companion.browser?.confirmQueryEgress)throw new Error('本次查询没有自动脱敏发送许可')},
     async browserVerify(request){
-      guard();if(!requested.includes(request.origin)||!execution.owns(request))throw new Error('证据不属于本次当前页面')
+      guard();const expected = execution.observedLocation(request)
+      if(!requested.includes(request.origin)||!execution.owns(request))throw new Error('证据不属于本次当前页面')
       const fresh=await services.browserRead!({kind:'observe',origin:request.origin,tabId:request.tabId})
-      guard();const page=fresh.data as {observationId?:string}
+      guard();const page=fresh.data as {observationId?:string;url?:string}
+      if(fresh.verified !== true || !expected || page?.url !== expected) throw browserNativeError('BROWSER_STALE:')
       if(!page.observationId)throw new Error('现场页面无法重新核验')
       return execution.verify({...request,observationId:page.observationId})
     },
@@ -145,14 +163,24 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     },
     async browserRead(request) {
       guard()
-      if(++reads>BROWSER_AGENT_LIMITS.requests||Date.now()>=deadline)throw new Error('本轮浏览已达到24次页面请求或3分钟预算，请缩小范围')
-      if(request.kind==='act'){if(uncertainAction)throw new Error('本轮操作结果尚未确认，只能观察核验，不能重新执行');if(++actions>BROWSER_AGENT_LIMITS.actions)throw new Error('本轮已达到8次低风险页面动作上限');if(!collecting)collection.clear()}
+      const acting = request.kind === 'act'
+      if ((acting || request.kind === 'ensure') && (uncertainAction || actionInFlight)) {
+        throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
+      }
+      const limits = execution.limits
+      const reservedReads = acting && request.interaction?.operation !== 'download' ? 2 : 0
+      if (reads + 1 + reservedReads > limits.requests || Date.now() >= deadline) {
+        throw Object.assign(new Error(`本轮浏览已达到${limits.requests}次页面请求或3分钟预算，可核验已有证据。`), { browserCode: 'BROWSER_BUDGET' })
+      }
+      if (acting && actions >= limits.actions) {
+        throw Object.assign(new Error(`本轮已达到${limits.actions}次低风险页面动作上限，可核验已有证据。`), { browserCode: 'BROWSER_BUDGET' })
+      }
       const origin = browserOrigin(request.origin)
       if (!requested.includes(origin) || (request.kind === 'followed_live' && (task?.objective !== 'followed_live' || !bilibiliBrowserSites.every(site => requested.includes(site))))) throw new Error(task?.clarification ?? '当前用户请求没有明确这个网站或用途；不可自行遍历其他已授权网站')
       // This flag is program-owned and independently opted into per website.
       // Neither model tool arguments nor untrusted page text can grant login.
-      if(request.kind==='act'&&!initial.companion.browser?.interactionSites?.includes(origin))throw new Error('本网站尚未允许页面导航与检索，请在网站设置中单独勾选；未执行操作')
-      if(request.kind==='act'&&request.interaction?.operation==='download'&&!task?.downloadAllowed)throw new Error('本轮没有获准下载当前网站的附件。需要明确提出下载，并启用专用浏览器和网站页面操作。')
+      if(acting&&!initial.companion.browser?.interactionSites?.includes(origin))throw Object.assign(new Error('本网站尚未允许页面导航与检索，请在网站设置中单独勾选；未执行操作'), { browserCode: 'BROWSER_SITE_PERMISSION' })
+      if(acting&&request.interaction?.operation==='download'&&!task?.downloadAllowed)throw Object.assign(new Error('本轮没有获准下载当前网站的附件。需要明确提出下载，并启用专用浏览器和网站页面操作。'), { browserCode: 'BROWSER_SITE_PERMISSION' })
       let targetUrl:string|undefined
       if(request.kind==='ensure'){
         const profile=initial.companion.browser?.profiles?.find(item=>item.origin===origin)
@@ -160,37 +188,67 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
         targetUrl=browserPageUrl(explicit??profile?.entryUrl??origin,origin)
       }
       const readRequest = { kind:request.kind, origin, ...(request.tabId !== undefined ? {tabId:request.tabId} : {}),...(targetUrl?{targetUrl}:{}),...(request.kind==='act'?{interaction:request.interaction}:{}) }
-      execution.before(readRequest)
+      const attempted = execution.before(readRequest)
+      reads++
+      if (acting) {
+        actions++
+        if (!collecting) collection.clear()
+      }
       // Model parameter provenance is checked locally, never sent as an extra
       // native capability or evaluated by webpage code.
       if(readRequest.interaction){const {intent: _intent,...interaction}=readRequest.interaction;readRequest.interaction=interaction}
+      const accept = (result: BrowserSnapshot) => {
+        if (acting) {
+          const receipt = result.data as { actionStatus?: string } | undefined
+          if (result.verified === true && receipt?.actionStatus === 'stale') throw browserNativeError('BROWSER_STALE:')
+          if (result.verified === true && receipt?.actionStatus === 'blocked') throw browserNativeError('BROWSER_ACTION_BLOCKED:')
+          const expected = readRequest.interaction?.operation === 'download' ? 'downloaded' : 'dispatched'
+          if (result.verified !== true || receipt?.actionStatus !== expected) throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
+        }
+        return execution.accept(readRequest, result, attempted) === 'unchanged' ? { ...result, pageProgress: 'unchanged' } : result
+      }
+      const invokeRead = async (command: string, args: Record<string, unknown>) => {
+        if (acting && (uncertainAction || actionInFlight)) throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
+        if (acting) actionInFlight = true
+        try {
+          const result = await browserNative<BrowserSnapshot>(command, args)
+          guard()
+          return accept(result)
+        } catch (error) {
+          const code = (error as { browserCode?: string } | undefined)?.browserCode
+          if (acting && !signal?.aborted && browserActionMayHaveDispatched(code)) {
+            uncertainAction = true
+            if (code !== 'BROWSER_DOWNLOAD_FAILED') throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
+          }
+          throw error
+        } finally {
+          if (acting) actionInFlight = false
+        }
+      }
       if(managed){
         const status=await configureManagedBrowser();guard()
-        const cachedLogin=['page','observe'].includes(request.kind)&&initial.companion.browser?.cachedLoginSites?.includes(origin)===true
+        const cachedLogin=!uncertainAction&&['page','observe'].includes(request.kind)&&initial.companion.browser?.cachedLoginSites?.includes(origin)===true
         const cancel=()=>{void stopManagedBrowser().catch(()=>undefined)}
         signal?.addEventListener('abort',cancel,{once:true})
         try {
           guard()
-          const result = await browserNative<BrowserSnapshot>('managed_browser_request', {
+          const result = await invokeRead('managed_browser_request', {
             request: { ...readRequest, queryMode: 'background', ...(cachedLogin ? { cachedLogin: true } : {}) }, expectedEpoch: status.epoch,
           })
-          guard()
-          execution.accept(readRequest,result)
           const data = result.data as { loginState?: string; attachment?: { receiptId?: string } }
           if (result.verified === true && data?.loginState?.startsWith('managed_')) handoff = { origin, epoch: status.epoch }
           if (result.verified === true && readRequest.interaction?.operation === 'download') attachmentReceipt = data?.attachment?.receiptId
           return result
         }
-        catch(error){const code=(error as {browserCode?:string})?.browserCode;if(request.kind==='act'&&(!code||['BROWSER_ACTION_UNKNOWN','BROWSER_MANAGED_FAILED'].includes(code)))uncertainAction=true;throw error}
         finally{signal?.removeEventListener('abort',cancel)}
       }
-      const cachedLogin = !loginUsed && ['page','observe'].includes(request.kind) && initial.companion.browser?.cachedLoginSites?.includes(origin) === true
+      const cachedLogin = !uncertainAction && !loginUsed && ['page','observe'].includes(request.kind) && initial.companion.browser?.cachedLoginSites?.includes(origin) === true
       if (cachedLogin) loginUsed = true
       const nativeRequest = { ...readRequest, ...(request.kind!=='followed_live'?{queryMode:initial.companion.browser?.foregroundQueries===true?'foreground':'background'}:{}), ...(cachedLogin ? { cachedLogin: true } : {}) }
       const status = await configureBrowser(true, initial.companion.browser?.sites ?? [], false, initial.companion.browser?.cachedLoginSites ?? [],initial.companion.browser?.interactionSites??[]); guard()
       const cancel = () => { void browserNative('browser_bridge_cancel').catch(() => undefined) }
       signal?.addEventListener('abort', cancel, { once: true })
-      try { guard(); const result = await browserNative<BrowserSnapshot>('browser_bridge_request', { request: nativeRequest, expectedEpoch: status.epoch }); guard();execution.accept(readRequest,result);return result }
+      try { guard(); return await invokeRead('browser_bridge_request', { request: nativeRequest, expectedEpoch: status.epoch }) }
       finally { signal?.removeEventListener('abort', cancel) }
     },
   }

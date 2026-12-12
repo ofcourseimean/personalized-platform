@@ -55,7 +55,7 @@ export class AgentToolRegistry {
       return { success: true, data: await tool.execute(args, services, context) }
     } catch (error) {
       const browserCode=call.name.startsWith('browser.')&&error instanceof Error?(error as Error&{browserCode?:string}).browserCode:undefined
-      return { success: false, error: { code: 'ExecutionFailed', message: error instanceof Error ? error.message : '工具执行失败',...(['BROWSER_STALE','BROWSER_ACTION_BLOCKED','BROWSER_ACTION_UNKNOWN','BROWSER_PAGE_PENDING'].includes(browserCode??'')?{browserCode}:{}) } }
+      return { success: false, error: { code: 'ExecutionFailed', message: error instanceof Error ? error.message : '工具执行失败',...(['BROWSER_STALE','BROWSER_ACTION_BLOCKED','BROWSER_ACTION_UNKNOWN','BROWSER_NO_PROGRESS','BROWSER_PAGE_PENDING','BROWSER_BUDGET','BROWSER_ARGUMENT','BROWSER_SITE_PERMISSION'].includes(browserCode??'')?{browserCode}:{}) } }
     }
   }
 }
