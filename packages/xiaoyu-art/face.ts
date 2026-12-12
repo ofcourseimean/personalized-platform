@@ -3,10 +3,10 @@ import type { XiaoyuPose } from './index'
 // The four eyes share head roll, but not the shape of the outer canthus.
 // Coordinates are in the 1536 × 1024 illustration, before the head transform.
 const eyes = [
-  [380, 149.7, -1],
-  [431.6, 137, 1],
-  [1107, 150.25, -1],
-  [1159, 137.6, 1],
+  [379, 150, -1],
+  [431, 137, 1],
+  [1083, 150, -1],
+  [1135, 137, 1],
 ] as const
 const roll = -.235
 const irisCache = new WeakMap<HTMLImageElement, HTMLCanvasElement[]>()
@@ -56,9 +56,9 @@ function pulseAt(phase: number, peak: number) {
 
 function skinUnderLashes(c: Ctx, left: boolean) {
   const skin = c.createLinearGradient(-12, 0, 20, 4)
-  skin.addColorStop(0, '#ffe9e7')
-  skin.addColorStop(.33, '#ffe4e0')
-  skin.addColorStop(.72, '#ffd9d4')
+  skin.addColorStop(0, '#fae2d6')
+  skin.addColorStop(.33, '#f9dbcf')
+  skin.addColorStop(.72, '#f8dacd')
   skin.addColorStop(.95, '#ecb6b4')
   skin.addColorStop(1, '#bb8b95')
   c.fillStyle = skin
@@ -171,13 +171,13 @@ function lips(c: Ctx, seated: boolean, pose: XiaoyuPose, joy: number) {
   const gap = action === 'talk' ? syllable * 8.5 * strength : joy * 2
   const smile = 2 + joy * 2.3 - (action === 'sleep' ? strength * 2 : 0)
   c.save()
-  c.translate(seated ? 1139 : 411.5, seated ? 173 : 172.65)
+  c.translate(seated ? 1116 : 412, seated ? 173 : 172.65)
   c.rotate(-.21)
   c.save()
   c.scale(1, .49)
   const patch = c.createRadialGradient(0, 0, 10, 0, 0, 16)
-  patch.addColorStop(0, '#ffedeb')
-  patch.addColorStop(1, '#ffedeb00')
+  patch.addColorStop(0, '#f9dbcf')
+  patch.addColorStop(1, '#f9dbcf00')
   c.fillStyle = patch
   c.fillRect(-16, -16, 32, 32)
   c.restore()
