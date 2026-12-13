@@ -1,4 +1,4 @@
-> 2026-12-12 · DEC129 当前仅保留 pixel 系列三张半身素材。下文记录历史造型，全身模型见 packages/xiaoyu-art。
+> 2026-12-12 · DEC129 当前仅保留 pixel 系列三张半身素材。下文记录历史造型，全身模型保留于独立分支 feature/xiaoyu-full-body。
 
 # Approved desktop pet art
 

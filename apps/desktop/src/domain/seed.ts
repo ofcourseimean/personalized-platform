@@ -364,5 +364,5 @@ export function normalizeLibrary(data: LibraryData): LibraryData {
 // activate a tracking preference left behind by an earlier pixel selection.
 function normalizedPetTracking(desktop?: LibraryData['companion']['desktop']) {
   const prefs=normalizePixelEnhancements(desktop?.pixelEnhancements)
-  return desktop?.pixelPetStyle==='pixel'||desktop?.pixelPetStyle==='full'?prefs:{...prefs,enabled:false}
+  return desktop?.pixelPetStyle==='pixel'?prefs:{...prefs,enabled:false}
 }

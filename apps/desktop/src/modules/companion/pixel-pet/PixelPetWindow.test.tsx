@@ -17,13 +17,11 @@ vi.mock('./PixelPetAppearance', () => ({ PixelPetAppearance: ({ pose, heartInput
 const snapshot = { ...emptyCompanionDesktopSnapshot, pixelPetEnabled: true, desktopVisible: true, desktopMode: 'interactive' as const }
 const layout = { scale: 1, pixelRatio: 1, ready: true, side: 'right-edge' as const, pose: 'float' as const }
 describe('pet window menu integration', () => {
-  it('samples the global pointer only for classic/other styles, never for the camera edition',()=>{
+  it('samples the global pointer only for classic, never for the camera edition',()=>{
     const view=render(<PixelPetWindow snapshot={{...snapshot,pixelPetStyle:'pixel',pixelEnhancements:{...DEFAULT_PIXEL_ENHANCEMENTS,enabled:true}}} layout={layout}/>)
     expect(native.pointer).toHaveBeenLastCalledWith(false)
     view.rerender(<PixelPetWindow snapshot={{...snapshot,pixelPetStyle:'pixel',pixelEnhancements:{...DEFAULT_PIXEL_ENHANCEMENTS,enabled:false}}} layout={layout}/>)
     expect(native.pointer).toHaveBeenLastCalledWith(true)
-    view.rerender(<PixelPetWindow snapshot={{...snapshot,pixelPetStyle:'full',pixelEnhancements:{...DEFAULT_PIXEL_ENHANCEMENTS,enabled:true}}} layout={layout}/>)
-    expect(native.pointer).toHaveBeenLastCalledWith(false)
   })
   it('keeps the local heart input in quiet mode without changing cursor passthrough', () => {
     const heartInput = { sample: { current: null }, marker: { current: null } }

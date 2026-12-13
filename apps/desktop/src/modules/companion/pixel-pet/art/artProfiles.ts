@@ -27,10 +27,6 @@ export const ART_PROFILES: Record<'pixel', ArtProfile> = {
   },
 }
 export const PET_STYLES = Object.values(ART_PROFILES)
-export const PET_CHOICES = [
-  {style:'pixel', label:ART_PROFILES.pixel.label},
-  {style:'full', label:'全身'},
-] as const
 export function artPlacement(profile: ArtProfile) {
   if(profile.placement)return profile.placement // v2 atlas calibration; old profiles unchanged
   if (profile.floating) {

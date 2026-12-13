@@ -15,7 +15,7 @@ describe('pixel pet development settings', () => {
   it('mounts the animated preview only while the details are open', () => {
     const { container } = render(<PixelPetSettings />)
     expect(screen.queryByTestId('pet-preview')).not.toBeInTheDocument()
-    const details = container.querySelector('details')!
+    const details = container.querySelector<HTMLDetailsElement>('.pet-settings-preview')!
     details.open = true
     fireEvent(details, new Event('toggle'))
     expect(screen.getByTestId('pet-preview')).toBeInTheDocument()
@@ -30,15 +30,9 @@ describe('pixel pet development settings', () => {
     fireEvent.click(screen.getByRole('button', { name: '开启鼠标互动' }))
     expect(store.setCompanionDesktopMode).toHaveBeenCalledWith('interactive')
   })
-  it('offers the new full body and original half body and persists the selection', () => {
+  it('omits redundant style selection', () => {
     render(<PixelPetSettings />)
-    const picker = screen.getByRole('combobox', { name: '桌宠造型' })
-    expect(picker).toHaveValue('pixel')
-    expect(screen.queryByRole('option', { name: '精细插画' })).not.toBeInTheDocument()
-    expect(screen.getByRole('option', { name: '像素半身' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: '全身' })).toBeInTheDocument()
-    fireEvent.change(picker, { target: { value: 'full' } })
-    expect(store.setCompanionPetStyle).toHaveBeenCalledWith('full')
+    expect(screen.queryByRole('combobox', {name:'桌宠造型'})).toBeNull()
   })
   it('offers mirrored left-edge selection and explains the mode shortcut', () => {
     render(<PixelPetSettings />)
@@ -46,7 +40,7 @@ describe('pixel pet development settings', () => {
     expect(picker).toHaveValue('right-edge')
     fireEvent.change(picker, { target: { value: 'left-edge' } })
     expect(store.setCompanionPetSide).toHaveBeenCalledWith('left-edge')
-    expect(screen.getAllByRole('status')[0]).toHaveTextContent('Ctrl+Alt+Q')
+    expect(screen.getByText(/切换桌宠与 WebM/)).toHaveTextContent('Ctrl+Alt+Q')
   })
   it('provides an explicit reversible mode switch without changing the asset configuration', () => {
     render(<PixelPetSettings />)

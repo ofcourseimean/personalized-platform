@@ -7,6 +7,13 @@ const commit = vi.hoisted(() => vi.fn())
 vi.mock('../../../state/persistence', () => ({ commitLibraryData: commit }))
 
 describe('pixel mode activation preserves the original library', () => {
+  it.each(['full', 'chibi', 'detailed'])('retires %s without enabling camera tracking', style => {
+    const data = createSeedLibrary()
+    Object.assign(data.companion.desktop, { pixelPetStyle: style, pixelEnhancements: {enabled:true} })
+    const { desktop } = normalizeLibrary(data).companion
+    expect(desktop.pixelPetStyle).toBe('pixel')
+    expect(desktop.pixelEnhancements?.enabled).toBe(false)
+  })
   it('enables interaction when explicitly selecting pixel mode without altering WebM assets', () => {
     const data = createSeedLibrary()
     data.companion.desktop.visual = { type: 'video', videos: { idle: 'base' } }
@@ -25,12 +32,12 @@ describe('pixel mode activation preserves the original library', () => {
   it('persists style and normalizes missing/invalid styles without altering WebM', () => {
     const data = createSeedLibrary()
     const slice = createCompanionSlice(() => ({ data }) as LibraryStore, vi.fn())
-    slice.setCompanionPetStyle('full')
+    slice.setCompanionPetStyle('pixel')
     const next = commit.mock.lastCall![0]
-    expect(next.companion.desktop.pixelPetStyle).toBe('full')
+    expect(next.companion.desktop.pixelPetStyle).toBe('pixel')
     expect(next.companion.desktop.visual).toBe(data.companion.desktop.visual)
     expect(next.companion.desktop.pixelPetEnabled).toBe(false)
-    expect(normalizeLibrary(JSON.parse(JSON.stringify(next))).companion.desktop.pixelPetStyle).toBe('full')
+    expect(normalizeLibrary(JSON.parse(JSON.stringify(next))).companion.desktop.pixelPetStyle).toBe('pixel')
     delete next.companion.desktop.pixelPetStyle
     expect(normalizeLibrary(next).companion.desktop.pixelPetStyle).toBe('pixel')
     next.companion.desktop.pixelPetStyle = 'untrusted-url'

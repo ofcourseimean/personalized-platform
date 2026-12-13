@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Figurine, InkMark } from '../companion/Figurine'
+import { Figurine } from '../companion/Figurine'
 import type { VoicePhase } from '../companion/figurine'
 import type { PetAction } from '../companion/figurineMotion'
 import './pet.css'
@@ -36,7 +36,7 @@ export function PetStage() {
   useEffect(() => {
     window.yiyuPetGreeting = () => setGreeting(value => value + 1)
     window.yiyuPetAction = value => {
-      if (typeof value === 'string' && ['lift', 'land', 'sit', 'stand', 'edge', 'walk', 'pet', 'stretch'].includes(value))
+      if (typeof value === 'string' && ['lift', 'land', 'sit', 'stand', 'edge'].includes(value))
         setAction(previous => ({ kind: value as PetAction, key: previous.key + 1 }))
     }
     window.yiyuPetContact = value => { if (typeof value === 'boolean') setContact(value) }
@@ -50,11 +50,6 @@ export function PetStage() {
       )
         return
       if (!['idle', 'listening', 'thinking', 'speaking', 'error'].includes(next.phase)) return
-      if (!next.visible || next.style === 'mark') {
-        setAction({ kind: 'idle', key: 0 })
-        setGreeting(0)
-        setContact(false)
-      }
       setState({
         ...next,
         status: next.status && ['正在听', '处理中', '正在回复', '语音异常', '代办中', '待你操作'].includes(next.status) ? next.status : undefined,
@@ -77,23 +72,16 @@ export function PetStage() {
       }
     >
       {state.style === 'mark' ? (
-        <InkMark label={'小鱼 · ' + state.phase} />
+        <div className="ink-mark" aria-label={'小鱼 · ' + state.phase}>
+          <i />
+          <i />
+          <i />
+        </div>
       ) : (
-        <Figurine
-          phase={state.phase}
-          motion={state.motion}
-          seated={state.pose === 'perch' || state.pose === 'bottom-edge'}
-          resting={state.resting}
-          greeting={greeting}
-          action={action.kind}
-          actionKey={action.key}
-          edge={state.pose ?? 'standing'}
-          contact={contact}
-          status={state.status}
-        />
+        <Figurine phase={state.phase} motion={state.motion && !state.resting} seated={state.pose === 'perch' || state.pose === 'bottom-edge'} resting={state.resting} greeting={greeting} action={action.kind} actionKey={action.key} edge={state.pose}/>
       )}
       {contact && state.style !== 'mark' && <div className="perch-contact" aria-label="松手坐下" />}
-      {state.status && <div className={state.style === 'mark' ? 'pet-status mark-status' : 'pet-status'} role="status">{state.status}</div>}
+      {state.status && <div className="pet-status" role="status">{state.status}</div>}
     </div>
   )
 }
