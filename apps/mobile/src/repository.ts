@@ -18,6 +18,7 @@ let records: Records = {}
 let client: SyncClient | null = null
 let error = ''
 let configError = ''
+let captureError = ''
 let busy = false
 let lastSync = ''
 let syncStatus: SyncProgress['status'] | undefined
@@ -29,6 +30,7 @@ const listeners = new Set<() => void>()
 let snapshot = {
   records,
   configError,
+  captureError,
   state: null as SyncState | null,
   error,
   busy,
@@ -40,6 +42,7 @@ function emit() {
   snapshot = {
     records,
     configError,
+    captureError,
     state: client?.state ?? null,
     error,
     busy,
@@ -78,12 +81,11 @@ function local<T>(mode: IDBTransactionMode, value?: T): Promise<T | null> {
   })
 }
 function install(state: SyncState) {
+  lastSync = state.lastCaughtUp ?? ''
   client = new SyncClient(state, {
     read: () => records,
-    persist: async (next) => {
-      await saveState(next)
-      emit()
-    },
+    persist: saveState,
+    committed: emit,
     transport: fetchTransport,
     apply: async (next) => {
       if (
@@ -120,9 +122,8 @@ export async function join(raw: string, name: string) {
   const pairing = readPairing(raw)
   const state = await connect(pairing.url, pairing.invite, name, fetchTransport, pairing)
   await saveState(state)
-  await saveEnrollment(null)
   install(state)
-  await sync()
+  await saveEnrollment(null).catch(() => undefined)
 }
 export function holdEdits() {
   editHolds++
@@ -144,7 +145,14 @@ export async function changeRecords(change: (current: Records) => Records) {
       await local('readwrite', next)
       records = next
       emit()
-      if (client) await client.capture(() => records)
+      if (client) {
+        try {
+          await client.capture(() => records)
+          captureError = ''
+        } catch {
+          captureError = '本机已保存，修改尚未进入同步队列。可点「现在同步」重试。'
+        }
+      }
       emit()
     } finally {
       pendingWrites--
@@ -197,9 +205,11 @@ export async function sync() {
   emit()
   try {
     await writes
-    const progress = await client.sync()
-    syncStatus = progress.status
-    if (progress.status === 'caught-up') lastSync = new Date().toISOString()
+    await client.syncForeground(() => !document.hidden, progress => {
+      syncStatus = progress.status
+      if (progress.status === 'caught-up') lastSync = new Date().toISOString()
+      emit()
+    }, () => { captureError = '' })
     try { await mobileConfigHandoff(client.state.config)?.tick(); configError = '' }
     catch { configError = '配置交接暂未完成，请检查交接状态，并确认中枢已更新。' }
   } catch (cause) {

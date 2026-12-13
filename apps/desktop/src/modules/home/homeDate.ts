@@ -27,5 +27,5 @@ export function useLiveDate() {
     }
   }, [])
 
-  return formatHomeDate(now)
+  return { ...formatHomeDate(now), now }
 }

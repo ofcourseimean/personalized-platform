@@ -4,7 +4,7 @@ import type { AgentTask } from '../../../domain/models'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { getActiveDeviceLink } from '../../device-link/runtime'
 import { projectVerifiedDeviceReceipt, TaskStepBlocked, verifyTaskToolOutcome } from '../../task-kernel/taskOutcome'
-import { deliveryReceipt } from './resultDelivery'
+import { deliveryReceipt } from './deliveryReceipt'
 
 export function useRemoteTaskWait(tasks: AgentTask[]) {
   const cancelled = useRef(new Set<string>())

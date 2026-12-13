@@ -1,5 +1,6 @@
 import { BookHeart, BookOpenText, ChevronDown, ChevronRight, CloudOff, PanelRight, Search, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { navigationItems } from './moduleManifest'
 import { resolveContentBackground } from './backgrounds'
 import { useLibraryStore } from '../state/useLibraryStore'
@@ -30,8 +31,14 @@ const HelpView = lazy(() => import('../modules/help/HelpView').then((module) => 
 const SettingsView = lazy(() => import('../modules/settings/SettingsView').then((module) => ({ default: module.SettingsView })))
 
 export function AppShell() {
-  const { data, health, saveStatus, navigate, closeChapter, selectChapter, toggleRightPanel } = useLibraryStore()
-  const { activeView, activeChapterId, openChapterIds } = data.session
+  const { session, settings, runtime, saveFailed, navigate, closeChapter, selectChapter, toggleRightPanel } = useLibraryStore(useShallow(state => ({
+    session: state.data.session, settings: state.data.settings, runtime: state.health?.runtime, saveFailed: state.saveStatus === 'error',
+    navigate: state.navigate, closeChapter: state.closeChapter, selectChapter: state.selectChapter, toggleRightPanel: state.toggleRightPanel,
+  })))
+  const { activeView, activeChapterId, openChapterIds } = session
+  const chapterTabs = useLibraryStore(useShallow(state => activeView === 'writing'
+    ? openChapterIds.map(id => state.data.chapters[id]?.title)
+    : []))
   const [searchOpen, setSearchOpen] = useState(false)
   const [writingNavigationOpen, setWritingNavigationOpen] = useState(() => window.localStorage.getItem('yiyu:writing-navigation-open') === 'true')
   useEffect(() => {
@@ -39,18 +46,18 @@ export function AppShell() {
     window.addEventListener('keydown', openSearch)
     return () => window.removeEventListener('keydown', openSearch)
   }, [])
-  const writingEnabled = data.settings.modules.find((module) => module.id === 'writing')?.enabled ?? true
-  const musicEnabled = data.settings.modules.find((module) => module.id === 'music')?.enabled ?? false
-  const answerBookEnabled = data.settings.modules.find((module) => module.id === 'answerBook')?.enabled ?? true
-  const truthEnabled = data.settings.modules.find((module) => module.id === 'truth')?.enabled ?? true
-  const fortuneEnabled = data.settings.modules.find((module) => module.id === 'fortune')?.enabled ?? true
-  const experiencesEnabled = data.settings.modules.find((module) => module.id === 'experiences')?.enabled ?? true
-  const ideasEnabled = data.settings.modules.find(module => module.id === 'ideas')?.enabled ?? true
-  const orderedNavigation = data.settings.navigationOrder.map((id) => navigationItems.find((item) => item.id === id)).filter((item) => item && !item.secondary && (item.group !== 'writing' || writingEnabled) && (item.id !== 'music' || musicEnabled) && (item.id !== 'answerBook' || answerBookEnabled) && (item.id !== 'truth' || truthEnabled) && (item.id !== 'fortune' || fortuneEnabled) && (item.id !== 'experiences' || experiencesEnabled) && (item.id !== 'ideas' || ideasEnabled))
+  const writingEnabled = settings.modules.find((module) => module.id === 'writing')?.enabled ?? true
+  const musicEnabled = settings.modules.find((module) => module.id === 'music')?.enabled ?? false
+  const answerBookEnabled = settings.modules.find((module) => module.id === 'answerBook')?.enabled ?? true
+  const truthEnabled = settings.modules.find((module) => module.id === 'truth')?.enabled ?? true
+  const fortuneEnabled = settings.modules.find((module) => module.id === 'fortune')?.enabled ?? true
+  const experiencesEnabled = settings.modules.find((module) => module.id === 'experiences')?.enabled ?? true
+  const ideasEnabled = settings.modules.find(module => module.id === 'ideas')?.enabled ?? true
+  const orderedNavigation = settings.navigationOrder.map((id) => navigationItems.find((item) => item.id === id)).filter((item) => item && !item.secondary && (item.group !== 'writing' || writingEnabled) && (item.id !== 'music' || musicEnabled) && (item.id !== 'answerBook' || answerBookEnabled) && (item.id !== 'truth' || truthEnabled) && (item.id !== 'fortune' || fortuneEnabled) && (item.id !== 'experiences' || experiencesEnabled) && (item.id !== 'ideas' || ideasEnabled))
   const writingViewActive = navigationItems.some((item) => item.group === 'writing' && item.id === activeView)
-  const contentBackground = resolveContentBackground(data.settings, activeView)
-  const sidebarBackground = useBackgroundImage(data.settings.backgrounds.images.sidebar)
-  const backgroundStyle = backgroundPresentation(data.settings.backgrounds).style
+  const contentBackground = resolveContentBackground(settings, activeView)
+  const sidebarBackground = useBackgroundImage(settings.backgrounds.images.sidebar)
+  const backgroundStyle = backgroundPresentation(settings.backgrounds).style
 
   const toggleWritingNavigation = () => {
     setWritingNavigationOpen((current) => {
@@ -78,9 +85,9 @@ export function AppShell() {
   })()
 
   return (
-    <div className={'app-frame' + (data.session.focusMode ? ' focus-mode' : '') + (contentBackground.image ? ' has-unified-background' : '')} style={backgroundStyle}>
-      <BackgroundArt source={contentBackground.image} settings={data.settings.backgrounds} />
-      <aside className={`primary-sidebar sidebar-background-${data.settings.backgrounds.sidebarMode}${sidebarBackground ? ' has-sidebar-background' : ''}`}>
+    <div className={'app-frame' + (session.focusMode ? ' focus-mode' : '') + (contentBackground.image ? ' has-unified-background' : '')} style={backgroundStyle}>
+      <BackgroundArt source={contentBackground.image} settings={settings.backgrounds} />
+      <aside className={`primary-sidebar sidebar-background-${settings.backgrounds.sidebarMode}${sidebarBackground ? ' has-sidebar-background' : ''}`}>
         {sidebarBackground && <div aria-hidden="true" className="sidebar-background-art"><img alt="" src={sidebarBackground} /></div>}
         <div className="brand-lockup">
           <div className="brand-mark small">隅</div>
@@ -115,27 +122,27 @@ export function AppShell() {
 
         <div className="sidebar-footer">
           <div className="quiet-note"><BookHeart size={16} /><span>今天也为自己<br />留下一点文字</span></div>
-          <div className="runtime-state"><span className="status-dot" />{health?.runtime === 'tauri' ? '本地资料库已连接' : '浏览器预览模式'}</div>
+          <div className="runtime-state"><span className="status-dot" />{runtime === 'tauri' ? '本地资料库已连接' : '浏览器预览模式'}</div>
         </div>
       </aside>
 
       <section className={`workspace${activeView !== 'writing' || !openChapterIds.length ? ' workspace-fortune' : ''}`}>
         <header className="window-toolbar">
-          {saveStatus === 'error' ? <div className="offline-chip save-error" role="alert">保存失败，请重试后再关闭应用</div> : null}
+          {saveFailed ? <div className="offline-chip save-error" role="alert">保存失败，请重试后再关闭应用</div> : null}
           <div className="toolbar-spacer" />
           <DesktopDeviceLink />
           <div className="offline-chip"><CloudOff size={14} /> 本地优先</div>
-          <button className={data.settings.showRightPanel ? 'icon-button active' : 'icon-button'} aria-label="切换右侧栏" onClick={toggleRightPanel}><PanelRight size={18} /></button>
+          <button className={settings.showRightPanel ? 'icon-button active' : 'icon-button'} aria-label="切换右侧栏" onClick={toggleRightPanel}><PanelRight size={18} /></button>
         </header>
 
         {activeView === 'writing' && openChapterIds.length > 0 && (
           <div className="tab-strip">
-            {openChapterIds.map((chapterId) => {
-              const chapter = data.chapters[chapterId]
-              if (!chapter) return null
+            {openChapterIds.map((chapterId, index) => {
+              const title = chapterTabs[index]
+              if (title === undefined) return null
               return (
                 <button className={chapterId === activeChapterId ? 'document-tab active' : 'document-tab'} key={chapterId} onClick={() => selectChapter(chapterId)}>
-                  <span>{chapter.title}</span>
+                  <span>{title}</span>
                   <X size={13} onClick={(event) => { event.stopPropagation(); closeChapter(chapterId) }} />
                 </button>
               )
@@ -149,7 +156,7 @@ export function AppShell() {
       <TakeoverPanel />
       <OperationMemoryPanel />
       <BrowserConnectionController />
-      {(activeView === 'music' || Boolean(data.session.currentTrackId)) && <PlaybackDock moduleEnabled={musicEnabled} showEmptyHint={activeView === 'music'} />}
+      {(activeView === 'music' || Boolean(session.currentTrackId)) && <PlaybackDock moduleEnabled={musicEnabled} showEmptyHint={activeView === 'music'} />}
     </div>
   )
 }

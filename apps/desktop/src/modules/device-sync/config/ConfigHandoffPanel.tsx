@@ -74,14 +74,16 @@ export function ConfigHandoffPanel({ client }: { client?: ConfigHandoff }) {
                 {incoming.stopped
                   ? incoming.sequence
                     ? '配置已保留 · 当前独立使用'
-                    : '已停止接收'
+                    : '申请已结束 · 原配置保留'
                   : incoming.sequence
                     ? '正在沿用 · 自动接收后续更新'
                     : incoming.request.value.expires < Date.now()
                       ? '本次请求已过期，请停止后重新申请'
-                      : '等已有设备确认'}
+                      : !incoming.submitted
+                        ? '申请尚未确认送达，刷新交接状态可重试'
+                        : '等已有设备确认'}
               </strong>
-              {waiting && (
+              {waiting && incoming.submitted && incoming.request.value.expires >= Date.now() && (
                 <>
                   <p>在已有设备打开同一设置，核对这组校验码：</p>
                   <code>{status?.code}</code>

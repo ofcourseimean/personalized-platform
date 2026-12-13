@@ -1,4 +1,5 @@
 import type { Records } from '@yiyu/sync'
+import { searchMatcher } from '../../desktop/src/modules/search/searchMatch'
 import type { TodoItem } from '../../desktop/src/domain/models'
 import {
   isTodoCompletedOn,
@@ -41,32 +42,33 @@ export function toggleTodo(todo: TodoItem, date: string, now = new Date()): Todo
 export function todoVisible(todo: TodoItem, date: string) {
   return !todo.repeat || todo.repeat === 'none' || recurringTodoOccursOn(todo, date)
 }
+const searchFields: Record<string, string[]> = {
+  todos: ['dueDate', 'note'],
+  assignments: ['subject', 'note'],
+  courses: ['teacher', 'location', 'note'],
+  calendar: ['date', 'time', 'note'],
+  diary: ['date', 'content'],
+  moods: ['date', 'note'],
+  ideas: ['name', 'summary', 'draft', 'description', 'seed'],
+}
+const searchLimit = 80
+
+export function searchMobileRecords(records: Records, query: string) {
+  const match = searchMatcher(query)
+  if (!match) return { matches: [], hasMore: false }
+  const results = Object.entries(records).flatMap(([key, value]) => {
+    const collection = key.split('/')[0]
+    if (!Object.hasOwn(searchFields, collection) || value.deletedAt || value.locked) return []
+    const title = text(value.title) || text(value.name) || text(value.date) || '心情记录'
+    const fieldNames = searchFields[collection]
+    const fields = fieldNames.filter(field => ['teacher', 'location', 'subject', 'date', 'time', 'dueDate'].includes(field)).map(field => text(value[field]))
+    const body = fieldNames.map(field => text(value[field])).filter(Boolean).join(' · ')
+    const result = match(title, fields, body)
+    return result ? [{ key, title, ...result }] : []
+  }).sort((a, b) => b.score - a.score)
+  return { matches: results.slice(0, searchLimit), hasMore: results.length > searchLimit }
+}
+
 export function searchable(records: Records, query: string) {
-  const needle = query.trim().toLocaleLowerCase()
-  if (!needle) return []
-  return Object.entries(records)
-    .filter(
-      ([key, value]) =>
-        ['todos', 'assignments', 'courses', 'calendar', 'diary', 'moods', 'ideas'].includes(
-          key.split('/')[0],
-        ) &&
-        !value.deletedAt &&
-        [
-          'title',
-          'name',
-          'note',
-          'content',
-          'plainText',
-          'description',
-          'summary',
-          'draft',
-          'question',
-          'background',
-        ].some(
-          (field) =>
-            typeof value[field] === 'string' &&
-            String(value[field]).toLocaleLowerCase().includes(needle),
-        ),
-    )
-    .slice(0, 80)
+  return searchMobileRecords(records, query).matches.map(({ key }) => [key, records[key]] as const)
 }

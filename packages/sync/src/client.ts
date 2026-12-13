@@ -10,6 +10,7 @@ export interface SyncAdapter {
   /** False means the editor is busy; retain the remote changes for the next pass. */
   apply(records: Records): Promise<boolean>
   persist(state: SyncState): Promise<void>
+  committed?(state: SyncState): void
   transport: Transport
 }
 export class SyncClient {
@@ -29,6 +30,7 @@ export class SyncClient {
   private async commit(next: SyncState) {
     await this.adapter.persist(next)
     this.state = next
+    this.adapter.committed?.(next)
   }
   /** A capture supplier is evaluated inside the queue against the currently committed library. */
   capture(records: Records | (() => Records)) {
@@ -80,18 +82,21 @@ export class SyncClient {
     await this.commit({ ...this.state, baseline: application.records, selected: application.selected, application: undefined })
     return true
   }
-  sync(): Promise<SyncProgress> {
+  sync(onCaptured?: () => void, batchBudgetMs = Infinity): Promise<SyncProgress> {
     return this.run(async () => {
+      const previous = this.state
       await this.recoverApplication()
       await this.captureCurrent(this.adapter.read())
+      onCaptured?.()
+      const deadline = performance.now() + batchBudgetMs
       let pages = 0, more = true, pending = draft(this.state), dirty = false
-      while (pages < 64 && (more || pending.pending.length)) {
+      while (pages < 64 && (more || pending.pending.length) && (pages === 0 || performance.now() < deadline)) {
         const sending = pending.pending.slice(0, 4)
         const response = (await this.adapter.transport(
           pending.config.url,
           '/v1/exchange',
           pending.config.token,
-          { after: pending.cursor, envelopes: sending },
+          { after: pending.cursor, envelopes: sending, space: pending.config.space, operationId: pending.cursorOperationId },
         )) as Exchange
         if (
           response?.space !== pending.config.space ||
@@ -120,8 +125,25 @@ export class SyncClient {
       if (dirty) await this.commit(pending)
       if (more || pending.pending.length) return { status: 'exchanging', pages, cursor: this.state.cursor }
       const applied = await this.apply()
+      if (applied && (!previous.lastCaughtUp || previous.cursor !== this.state.cursor || previous.more || previous.baseline !== this.state.baseline)) {
+        await this.commit({ ...this.state, lastCaughtUp: new Date().toISOString() })
+      }
       return { status: applied ? 'caught-up' : 'awaiting-application', pages, cursor: this.state.cursor }
     })
+  }
+  async syncForeground(
+    keepGoing: () => boolean,
+    onProgress: (progress: SyncProgress) => void,
+    onCaptured?: () => void,
+  ) {
+    // Leave additional pages to the normal poll after this foreground burst.
+    for (let round = 0; round < 8; round++) {
+      const progress = await this.sync(onCaptured, 2000)
+      onProgress(progress)
+      if (progress.status !== 'exchanging' || !keepGoing()) return
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      if (!keepGoing()) return
+    }
   }
   resolve(key: string, choice: string) {
     return this.run(async () => {

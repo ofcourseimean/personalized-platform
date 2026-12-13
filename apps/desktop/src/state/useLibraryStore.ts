@@ -323,7 +323,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     queueLibrarySave(data, set)
   },
 
-  saveChapter: async (chapterId, content, plainText) => {
+  saveChapter: async (chapterId, content, plainText, editedAt) => {
     const current = get().data
     const chapter = current.chapters[chapterId]
     if (!chapter || current.works.some(work=>work.id===chapter.workId && work.locked)) return false
@@ -334,7 +334,10 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     const versions = shouldSnapshot
       ? retainVersions([...chapter.versions, { id: id('version'), revision, content, plainText, wordCount: countChineseWords(plainText), reason: 'automatic' as const, pinned: false, createdAt: now }])
       : chapter.versions
-    const data = { ...current, chapters: { ...current.chapters, [chapterId]: { ...chapter, content, plainText, wordCount: countChineseWords(plainText), revision, versions, updatedAt: now } } }
+    const session = editedAt !== undefined && editedAt >= (current.session.lastEditedChapter?.at ?? 0)
+      ? { ...current.session, lastEditedChapter: { id: chapterId, at: editedAt } }
+      : current.session
+    const data = { ...current, session, chapters: { ...current.chapters, [chapterId]: { ...chapter, content, plainText, wordCount: countChineseWords(plainText), revision, versions, updatedAt: now } } }
     // Publish the revision before the first await. All subsequent edits and
     // other modules build on that revision. A save callback never restores a snapshot.
     set({ data })

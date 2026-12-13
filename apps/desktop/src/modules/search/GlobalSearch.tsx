@@ -9,7 +9,7 @@ export function GlobalSearch({ onClose }: { onClose: () => void }) {
   const data = useLibraryStore(state => state.data)
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState(0)
-  const { results, loading, error } = useApplicationSearch(data, query, true)
+  const { results, omitted, loading, error } = useApplicationSearch(data, query, true)
   const ref = useRef<HTMLElement>(null)
   const active = Math.min(selection, Math.max(0, results.length - 1))
   useEffect(() => {
@@ -46,6 +46,7 @@ export function GlobalSearch({ onClose }: { onClose: () => void }) {
         {results.map((hit, index) => <button className={index === active ? 'global-search-selected' : ''} key={hit.id} onClick={() => open(hit)}>
           <span className="global-search-group">{hit.group}</span><span><strong>{hit.title}</strong><small>{hit.excerpt}</small></span>
         </button>)}
+        {Boolean(omitted) && <p>还有 {omitted} 条结果，细化关键词可继续查找。</p>}
         {query.trim() && !loading && !error && !results.length && <p>没有找到相关内容</p>}
       </div>
     </section>

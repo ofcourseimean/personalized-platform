@@ -151,8 +151,9 @@ try {
     { owner, url, key, space: store.space },
   )
   await source.reload()
-  await source.getByText('已连接 · 已有手机').waitFor()
+  await source.getByText('已配对 · 已有手机').waitFor()
   await target.goto('http://127.0.0.1:1421/')
+  await target.getByLabel('设备名称').fill('我的手机')
   await target.getByRole('textbox', { name: /在电脑/ }).fill(pairing)
   await target.getByRole('button', { name: '连接我的中枢' }).click()
   await target.getByText('等已有设备确认', { exact: true }).waitFor()

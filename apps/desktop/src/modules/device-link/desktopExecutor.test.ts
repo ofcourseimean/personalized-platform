@@ -5,15 +5,16 @@ import { desktopExecutor } from './desktopExecutor'
 
 const mocks = vi.hoisted(() => {
   vi.stubGlobal('__TAURI_INTERNALS__', {})
-  return { invoke: vi.fn(), client: vi.fn() }
+  return { invoke: vi.fn(), client: vi.fn(), remoteTurn: vi.fn() }
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
-vi.mock('../companion/companionConversation', () => ({ sendRemoteCompanionTurn: vi.fn() }))
+vi.mock('../companion/remoteCompanionTurn', () => ({ sendRemoteCompanionTurn: mocks.remoteTurn }))
 vi.mock('./runtime', () => ({ getActiveDeviceLink: mocks.client }))
 
 beforeEach(() => {
   mocks.invoke.mockReset()
   mocks.client.mockReset()
+  mocks.remoteTurn.mockReset()
   const data = createSeedLibrary()
   data.companion.computer.enabled = true
   data.companion.computer.grants = [{ id: 'fixture-grant', createdAt: '2026-12-12', capability: 'file_read', targetKind: 'directory', mode: 'allow', target: 'C:\\approved' }]
@@ -22,6 +23,18 @@ beforeEach(() => {
 
 const entry = { path: 'C:\\approved\\fixture.txt', name: 'fixture.txt', size: 27, isDirectory: false }
 const request = { from: 'peer-a', taskId: 'file-task' }
+
+it('loads the remote runner for the first browser request and preserves its receipt', async () => {
+  expect(mocks.remoteTurn).not.toHaveBeenCalled()
+  const receipt = { phase: 'waiting', answer: '目标页面需要手动登录。' }
+  const controller = new AbortController()
+  mocks.remoteTurn.mockResolvedValueOnce(receipt)
+  await expect(desktopExecutor.run('browser_query', '查询已授权的页面', { ...request, signal: controller.signal }))
+    .resolves.toEqual(receipt)
+  expect(mocks.remoteTurn).toHaveBeenCalledExactlyOnceWith('查询已授权的页面', expect.objectContaining({
+    action: 'browser_query', signal: controller.signal, assertAllowed: expect.any(Function),
+  }))
+})
 
 it.each([{ entries: [entry], complete: false }, [entry]])('keeps a sole candidate available without claiming exhaustive matching %#', async receipt => {
   mocks.invoke.mockResolvedValueOnce(receipt)

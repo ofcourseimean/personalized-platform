@@ -47,6 +47,10 @@ const managedMessages:Record<string,string>={
   BROWSER_TAB_CHANGED:'后台页面发生跳转或已关闭，旧页面引用不可用；需要重新准备并观察，不必手动保持日常Edge标签页。',
   BROWSER_RESULT:'专用浏览器结果未通过页面身份或字段校验，不能确认查询结果；没有继续使用可疑结果。',
 }
+export function isBrowserNativeErrorCode(code: string): boolean {
+  return Object.hasOwn(messages, code)
+}
+
 export function browserNativeError(reason: unknown,command=''): Error & {browserCode?:string;deliveryCode?:string} {
   const raw = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : ''
   if (command === 'managed_browser_deliver_attachment') {

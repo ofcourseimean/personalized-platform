@@ -1,0 +1,24 @@
+.device-self-check {
+  margin-block: 12px;
+}
+
+.device-self-check-result {
+  margin-block: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft, var(--paper));
+}
+
+.device-self-check .device-self-check-result p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.device-self-check-result p:first-child {
+  font-weight: 600;
+}
+
+.connection .device-self-check button {
+  min-height: 44px;
+}

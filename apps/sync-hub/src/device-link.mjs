@@ -41,6 +41,13 @@ export class DeviceLinkRelay {
 
   active(value) { return id(value) && Boolean(this.db.prepare('SELECT 1 FROM devices WHERE id=? AND revoked=0').get(value)) }
 
+  check(device, now = Date.now()) {
+    const registered = Boolean(this.db.prepare('SELECT 1 FROM link_identity WHERE device=?').get(device.id))
+    const peers = this.db.prepare(`SELECT count(*) AS n FROM link_identity i JOIN devices d ON d.id=i.device
+      WHERE d.revoked=0 AND i.device<>? AND i.seen>=?`).get(device.id, now - 90_000).n
+    return { registered, peers }
+  }
+
   wake(deviceId) {
     for (const finish of this.waiters.get(deviceId) ?? []) finish()
   }

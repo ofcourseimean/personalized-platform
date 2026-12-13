@@ -10,6 +10,7 @@ import {
 import { resolve, join, dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
+import { hubCapacity } from './store.mjs'
 
 export function inspectHub(file) {
   const db = new DatabaseSync(resolve(file), { readOnly: true })
@@ -25,6 +26,12 @@ export function inspectHub(file) {
     return {
       devices: db.prepare('SELECT count(*) AS n FROM devices WHERE revoked=0').get().n,
       operations,
+      capacity: hubCapacity(db, operations),
+      pendingTransfers: db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='link_files'").get()
+        ? db.prepare(`SELECT count(*) AS n FROM link_files f
+          JOIN devices sender ON sender.id=f.sender JOIN devices recipient ON recipient.id=f.recipient
+          WHERE f.closed=0 AND f.expiry>? AND sender.revoked=0 AND recipient.revoked=0`).get(Date.now()).n
+        : 0,
     }
   } finally {
     db.close()
@@ -82,9 +89,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       throw Error(
         '用法：maintenance.mjs backup --data 原目录 --to 新备份文件；restore --file 备份 --to 新目录；inspect --file 文件',
       )
-    console.log(
-      `检查通过：${result.devices} 台有效设备，${result.operations} 条密文操作；未输出凭证或内容。`,
-    )
+    console.log(`检查通过。${result.devices} 台有效设备，${result.operations}/${result.capacity.operationLimit} 条密文操作，数据库 ${result.capacity.bytes}/${result.capacity.byteLimit} 字节。`)
+    if (result.capacity.full) console.log('中枢达到同步容量上限。')
+    console.log(`记录中的在途文件：${result.pendingTransfers} 笔。SQLite 备份不含临时分片。请在迁移前收完，恢复后由原设备重发仍需接收的文件。`)
   } catch (error) {
     console.error(error instanceof Error ? error.message : '维护未完成。')
     process.exitCode = 1

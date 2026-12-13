@@ -80,10 +80,17 @@ describe('native sync JSON transport', () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     rpc.invoke.mockResolvedValue('not-json')
-    await expect(transport(url, '/v1/config', token, {})).rejects.toThrow(SyntaxError)
+    await expect(transport(url, '/v1/config', token, {})).rejects.toThrow('中枢返回格式无效')
     rpc.invoke.mockRejectedValue(new Error('native request rejected'))
-    await expect(transport(url, '/v1/config', token, {})).rejects.toThrow('native request rejected')
+    await expect(transport(url, '/v1/config', token, {})).rejects.toThrow('无法完成中枢请求')
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('carries structured HTTP status into native device checks and sync errors', async () => {
+    rpc.invoke.mockRejectedValue('SYNC_HTTP_507')
+    await expect(transport(url, '/v1/exchange', token, {})).rejects.toMatchObject({ status: 507, message: expect.stringContaining('中枢空间不足') })
+    rpc.invoke.mockRejectedValue('SYNC_HTTP_404')
+    await expect(transport(url, '/v1/check', token, {})).rejects.toMatchObject({ status: 404 })
   })
 
   it('retains the existing fetch path for browser previews', async () => {

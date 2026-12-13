@@ -2,6 +2,7 @@ import { useSaveBeforeExit } from './state/useSaveBeforeExit'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { AppShell } from './app/AppShell'
 import { ErrorBoundary } from './app/ErrorBoundary'
+import { AgentTaskRuntime } from './modules/companion/tasks/AgentTaskRuntime'
 import { WindowTitleBar } from './app/WindowTitleBar'
 import { useLibraryStore } from './state/useLibraryStore'
 import { startupRepository, type StorageStatus } from './infrastructure/startupRepository'
@@ -22,7 +23,6 @@ const ListeningRuntime = lazy(() => import('./modules/music-companion/ListeningR
 const LyricsWindow = lazy(() => import('./modules/music-companion/lyrics-window/LyricsWindow').then(module => ({ default: module.LyricsWindow })))
 const HeartRateRuntime = lazy(() => import('./modules/heart-rate/HeartRateRuntime').then((module) => ({ default: module.HeartRateRuntime })))
 const DesktopTaskFeedbackWindow = lazy(() => import('./modules/companion/feedback/DesktopTaskFeedbackWindow').then((module) => ({ default: module.DesktopTaskFeedbackWindow })))
-const AgentTaskRuntime = lazy(() => import('./modules/companion/tasks/AgentTaskRuntime').then((module) => ({ default: module.AgentTaskRuntime })))
 const CompanionDesktopBridge = lazy(() => import('./modules/companion/CompanionDesktopBridge').then((module) => ({ default: module.CompanionDesktopBridge })))
 const DesktopCompanionWindow = lazy(() => import('./modules/companion/DesktopCompanionWindow').then((module) => ({ default: module.DesktopCompanionWindow })))
 const DesktopCompanionChatWindow = lazy(() => import('./modules/companion/DesktopCompanionChatWindow').then((module) => ({ default: module.DesktopCompanionChatWindow })))
@@ -70,5 +70,11 @@ function MainApp() {
 
   useDeviceSyncRuntime(ready)
 
-  return <div className="app-window"><WindowTitleBar /><ErrorBoundary><div className="app-background">{startupError ? <main className="launch-screen"><div className="brand-mark">隅</div><p>{startupError}</p></main> : storage && !storage.libraryExists ? <OnboardingWizard defaultDirectory={storage.directory} onComplete={completeOnboarding} /> : ready ? <><Suspense fallback={null}><CompanionDesktopBridge /><AgentTaskRuntime /><HeartRateRuntime /><ListeningRuntime /></Suspense><AppShell /></> : <main className="launch-screen"><div className="brand-mark">隅</div><p>正在拾起你的这一隅天地…</p></main>}</div></ErrorBoundary></div>
+  return <div className="app-window"><WindowTitleBar /><ErrorBoundary><div className="app-background">{startupError ? <main className="launch-screen"><div className="brand-mark">隅</div><p>{startupError}</p></main> : storage && !storage.libraryExists ? <OnboardingWizard defaultDirectory={storage.directory} onComplete={completeOnboarding} /> : ready ? <>
+    <AgentTaskRuntime />
+    <Suspense fallback={null}><CompanionDesktopBridge /></Suspense>
+    <Suspense fallback={null}><HeartRateRuntime /></Suspense>
+    <Suspense fallback={null}><ListeningRuntime /></Suspense>
+    <AppShell />
+  </> : <main className="launch-screen"><div className="brand-mark">隅</div><p>正在拾起你的这一隅天地…</p></main>}</div></ErrorBoundary></div>
 }

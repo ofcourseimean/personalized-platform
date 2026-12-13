@@ -44,3 +44,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, [contenteditabl
 ::selection { background: var(--accent-soft); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink-faint) 42%, transparent); border-radius: 8px; }
+
+:is(a, summary, textarea):focus-visible,
+.settings-view :is(h2, h3, summary):focus {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 3px;
+}
+:is(.settings-view, .help-view, .page-header) {
+  --ink-faint: color-mix(in srgb, var(--ink) 25%, var(--ink-soft));
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.settings-view, .help-view) * { transition: none; animation: none; }
+}

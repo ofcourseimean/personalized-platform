@@ -1,0 +1,15 @@
+.mobile-today .canvas-opening { padding-block: 10px 20px; margin-bottom: 16px; }
+.mobile-today .canvas-opening h1 { margin-bottom: 0; }
+.mobile-today .canvas-flow { gap: 28px; }
+.mobile-today .next-arrangement { padding-block: 14px; }
+.mobile-today .next-arrangement strong, .mobile-day-line strong { overflow-wrap: anywhere; }
+.mobile-day-line { min-height: 44px; width: 100%; display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; align-items: center; gap: 10px; padding-inline: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: start; }
+.mobile-day-line small, .mobile-day-line svg { color: var(--accent); }
+.mobile-day-empty { margin: 4px 0 8px; }
+.mobile-day-actions { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.mobile-today .text-button, .mobile-today .today-assignment, .mobile-today .todo-title, .mobile-today .todo-row > button { min-height: 44px; }
+.mobile-today .canvas-keepsake { padding-block: 8px; }
+.mobile-today .canvas-keepsake header { align-items: baseline; flex-wrap: wrap; }
+.mobile-today .canvas-keepsake h2 { overflow-wrap: anywhere; }
+.mobile-today .canvas-keepsake summary { min-height: 44px; line-height: 44px; cursor: pointer; }
+.mobile-today .canvas-keepsake summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

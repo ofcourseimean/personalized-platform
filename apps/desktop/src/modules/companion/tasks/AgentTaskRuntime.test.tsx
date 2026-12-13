@@ -18,6 +18,18 @@ vi.mock('../../../infrastructure/libraryRepository', () => ({ libraryRepository:
 vi.mock('./browserStep', () => ({ runBrowserStep: mocks.browser }))
 vi.mock('../../../infrastructure/companionProvider', () => ({ createCompanionProvider: () => ({ id: 'fixture', generate: mocks.generate }) }))
 
+async function prepareTasks() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.dynamicImportSettled()
+  })
+}
+
+async function openWorkspace(taskId: string) {
+  act(() => openAgentTaskWorkspace(taskId))
+  await act(async () => { await vi.dynamicImportSettled() })
+}
+
 function readTasks() {
   return useLibraryStore.getState().data.companion.tasks
 }
@@ -53,8 +65,8 @@ it('persists a wait, lets another task advance, and wakes once in StrictMode', a
   installTasks([task, next])
   const view = render(<StrictMode><AgentTaskRuntime /></StrictMode>)
 
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
+  await prepareTasks()
   expect(readTasks()).toMatchObject([
     { status: 'queued', steps: [{ status: 'pending', waitUntil: expect.any(Number) }] },
     { status: 'queued', steps: [{ status: 'pending', waitUntil: expect.any(Number) }] },
@@ -78,7 +90,7 @@ it('discards a browser receipt that arrives after the user stops the last step',
   })
   installTasks([task])
   render(<AgentTaskRuntime />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
   expect(mocks.browser).toHaveBeenCalledOnce()
 
   act(() => { useLibraryStore.getState().cancelAgentTask(task.id) })
@@ -104,7 +116,7 @@ it('resumes a saved condition after restart and passes only the completed probe 
   installTasks([task])
   useLibraryStore.getState().data.planner.todos = []
   const view = render(<AgentTaskRuntime />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
   expect(readTasks()[0]).toMatchObject({
     status: 'queued', currentStep: 0, steps: [{ waitUntil: expect.any(Number), conditionCheck: { attempts: 1, deadline: expect.any(Number) } }, { status: 'pending' }],
   })
@@ -127,7 +139,7 @@ it.each(['revoke', 'cancel', 'timeout'] as const)('stops a pending condition on 
   installTasks([task])
   useLibraryStore.getState().data.planner.todos = []
   render(<AgentTaskRuntime />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
   expect(readTasks()[0].status).toBe('queued')
   if (cause === 'revoke') {
     useLibraryStore.getState().data.companion.permissions.fullAccess = false
@@ -164,7 +176,7 @@ it('runs an expanded read suffix without replaying its persisted write prefix', 
     ],
   } } })
   render(<AgentTaskRuntime />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
   expect(readTasks()[0]).toMatchObject({ status: 'completed', replanCount: 1, steps: [
     { id: task.steps[0].id, status: 'completed' }, { toolName: 'todo.list', status: 'completed' }, { toolName: 'assignment.list', status: 'completed' },
   ] })
@@ -186,7 +198,7 @@ it('requires workspace review before using private web evidence and keeps the re
     return { verified: true, browserResult: 'local' }
   })
   render(<AgentTaskRuntime />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
   expect(readTasks()[0]).toMatchObject({ status: 'paused', currentStep: 1, steps: [
     { status: 'completed', result: { browserResult: 'local' } }, { confirmationRequired: true },
   ] })
@@ -194,7 +206,7 @@ it('requires workspace review before using private web evidence and keeps the re
   expect(useLibraryStore.getState().data.planner.todos).toEqual([])
   await act(async () => { await useLibraryStore.getState().confirmAgentTaskStep(task.id) })
   expect(readTasks()[0].status).toBe('paused')
-  act(() => openAgentTaskWorkspace(task.id))
+  await openWorkspace(task.id)
   expect(screen.getByText(text)).toBeTruthy()
   fireEvent.change(screen.getByRole('textbox', { name: '本机待办标题' }), { target: { value: '现场核验' } })
   await act(async () => {
@@ -221,7 +233,7 @@ it.each(['skipped', 'ahead'] as const)('does not announce completion from a %s c
   else task.currentStep = 1
   installTasks([task])
   render(<AgentTaskRuntime />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  await prepareTasks()
   expect(readTasks()[0].status).toBe(kind === 'skipped' ? 'failed' : 'paused')
   expect(mocks.emit.mock.calls.some(([, event]) => event === 'companion:transient-message')).toBe(false)
 })
@@ -241,7 +253,7 @@ it.each(['revoke', 'expire'] as const)('removes an open task preview when its re
     if (!useLibraryStore.getState().data.companion.permissions.fullAccess) throw new Error('已撤销')
   } })
   render(<AgentTaskRuntime />)
-  act(() => openAgentTaskWorkspace(task.id))
+  await openWorkspace(task.id)
   expect(screen.getByText(text)).toBeTruthy()
   if (change === 'revoke') act(() => useLibraryStore.getState().setCompanionPermissions({ fullAccess: false }))
   else await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000) })

@@ -220,4 +220,3 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     options.onStatus?.(undefined)
   }
 }
-export { sendRemoteCompanionTurn } from './remoteCompanionTurn'

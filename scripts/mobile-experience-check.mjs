@@ -207,7 +207,7 @@ try {
   await page.getByLabel('搜索关键词').fill('隐藏关键词')
   await page.getByText('本机手机记录里还没有找到。').waitFor()
   await page.getByRole('button', { name: '搜索手机记录' }).click()
-  await page.getByRole('button', { name: '管理待办' }).click()
+  await page.getByRole('button', { name: '记待办', exact: true }).click()
   await page.getByLabel('想做什么').fill('手机里的日常待办')
   await page.getByLabel('重复', { exact: true }).selectOption('daily')
   await page.getByRole('button', { name: '保存', exact: true }).click()

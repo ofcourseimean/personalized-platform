@@ -31,6 +31,17 @@ describe('continue writing ownership', () => {
     data.works[1].locked = true
     expect(continueWriting(data)).toMatchObject({ chapter: undefined, words: 0 })
   })
+  it('prefers the actual local edit over later external updates, with a live fallback', () => {
+    const data = fixture()
+    data.session.activeWorkId = 'b'
+    data.session.lastEditedChapter = { id: 'a1', at: 1 }
+    expect(continueWriting(data).chapter?.id).toBe('a1')
+    data.works[0].locked = true
+    expect(continueWriting(data).chapter?.id).toBe('b1')
+    data.works[0].locked = false
+    data.chapters.a1.deletedAt = 'today'
+    expect(continueWriting(data).chapter?.id).toBe('b1')
+  })
   it('synchronizes work when selecting or deep-linking across works and rejects trash/locks', () => {
     const data = fixture(); useLibraryStore.setState({ data })
     useLibraryStore.getState().selectChapter('b1')

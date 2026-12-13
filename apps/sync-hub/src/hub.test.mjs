@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -52,6 +52,41 @@ test('HTTP refuses foreign origins and unauthenticated requests; private content
     const result = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${root}` }, body: JSON.stringify({ name: 'test', device: randomUUID(), token: randomBytes(32).toString('hex') }) })
     assert.equal(result.status, 200)
     assert.ok((await result.json()).device)
+  } finally { await new Promise(resolve => server.close(resolve)); store.close() }
+})
+test('device check authenticates without changing sync, link, or config data', async () => {
+  const store = new HubStore(':memory:'), server = createHubServer(store)
+  try {
+    const owner = store.enroll(store.initialize(), 'owner')
+    const device = store.authenticate(owner.token)
+    const peer = store.enroll(store.invite(device).invite, 'private phone name')
+    const envelope = { id: randomUUID(), device: owner.device, iv: 'A'.repeat(16), body: 'A'.repeat(24) }
+    store.exchange(device, 0, [envelope])
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const check = async (token, cursor, operationId) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/check`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ cursor, operationId }),
+      })
+      return { status: response.status, data: await response.json() }
+    }
+    const exchange = (space, operationId) => fetch(`http://127.0.0.1:${server.address().port}/v1/exchange`, {
+      method: 'POST', headers: { Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({ after: 1, space, operationId, envelopes: [{ ...envelope, id: randomUUID() }] }),
+    })
+    const changes = store.db.prepare('SELECT total_changes() AS n')
+    const before = changes.get().n
+    assert.deepEqual(await check(owner.token, 1, envelope.id), { status: 200, data: {
+      v: 1, space: owner.space, device: owner.device, latest: 1, history: 'matched', full: false,
+      config: true, link: { registered: false, peers: 0 },
+    } })
+    assert.equal((await check(owner.token, 1, randomUUID())).data.history, 'mismatch')
+    assert.equal((await check(randomBytes(32).toString('hex'), 0)).status, 401)
+    assert.equal((await exchange(owner.space, randomUUID())).status, 409)
+    assert.equal((await exchange(randomUUID(), envelope.id)).status, 409)
+    assert.equal(changes.get().n, before)
+    assert.equal((await exchange(owner.space, envelope.id)).status, 200)
+    store.revoke(device, peer.device)
+    assert.deepEqual(await check(peer.token, 0), { status: 200, data: { v: 1, space: owner.space, revoked: true } })
   } finally { await new Promise(resolve => server.close(resolve)); store.close() }
 })
 test('HTTP link long poll wakes on delivery and times out with no events', async () => {
@@ -114,24 +149,38 @@ test('lost enrollment response retries the same identity; recovery needs owner c
 })
 test('online backup includes WAL, restores exact identities, and never overwrites an existing target', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'yiyu-hub-backup-'))
-  const store = new HubStore(join(directory, 'hub.sqlite'))
+  const store = new HubStore(join(directory, 'hub.sqlite')), server = createHubServer(store)
   let restored
   try {
     const owner = store.enroll(store.initialize(), 'temporary test'), device = store.authenticate(owner.token)
+    const recipient = store.enroll(store.invite(device).invite, 'recipient')
+    const former = store.enroll(store.invite(device).invite, 'revoked')
+    store.revoke(device, former.device)
+    const transfer = randomUUID()
+    store.db.prepare('INSERT INTO link_files(id,sender,recipient,size,chunks,expiry) VALUES(?,?,?,?,?,?)')
+      .run(transfer, owner.device, recipient.device, 24, 1, Date.now() + 60_000)
+    mkdirSync(join(store.linkDirectory, transfer), { recursive: true })
+    writeFileSync(join(store.linkDirectory, transfer, '0000'), 'test ciphertext chunk')
     const envelope = { id: randomUUID(), device: owner.device, iv: 'AAAAAAAAAAAAAAAA', body: 'A'.repeat(24) }
     store.exchange(device, 0, [envelope])
     const file = join(directory, 'backup.sqlite')
-    assert.deepEqual(await backupHub(directory, file), { devices: 1, operations: 1 })
+    const report = await backupHub(directory, file)
+    assert.equal(report.operations, 1)
+    assert.equal(report.pendingTransfers, 1)
+    assert.ok(report.capacity.bytes > 0)
     await assert.rejects(backupHub(directory, file))
     assert.throws(() => restoreHub(file, directory))
     const target = join(directory, 'restored')
-    assert.deepEqual(restoreHub(file, target), inspectHub(file))
-    assert.deepEqual(restoreHub(join(directory, 'hub.sqlite'), join(directory, 'restored-live')), { devices: 1, operations: 1 })
+    assert.equal(restoreHub(file, target).pendingTransfers, 1)
+    assert.equal(existsSync(join(target, 'link-files')), false)
+    assert.equal(restoreHub(join(directory, 'hub.sqlite'), join(directory, 'restored-live')).operations, 1)
     restored = new HubStore(join(target, 'hub.sqlite'))
     assert.equal(restored.space, store.space)
     assert.equal(restored.authenticate(owner.token).id, owner.device)
+    assert.equal(restored.authenticate(former.token), undefined)
+    assert.equal(restored.isRevoked(former.token), true)
     assert.deepEqual(restored.exchange(restored.authenticate(owner.token), 0, []).entries[0].envelope, envelope)
-  } finally { restored?.close(); store.close(); rmSync(directory, { recursive: true }) }
+  } finally { server.close(); restored?.close(); store.close(); rmSync(directory, { recursive: true }) }
 })
 
 test('refuses a recovery snapshot with a gap in operation sequence', async () => {

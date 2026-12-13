@@ -25,7 +25,11 @@ export function createHubServer(store, tls) {
       if (!credential) { reply(401, { error: 'authentication' }); return }
       const bootstrap = ['/v1/enroll', '/v1/recover'].includes(request.url)
       const device = bootstrap ? null : store.authenticate(credential)
-      if (!bootstrap && !device) { reply(401, { error: 'authentication' }); return }
+      if (!bootstrap && !device) {
+        if (request.url === '/v1/check' && store.isRevoked(credential)) reply(200, { v: 1, space: store.space, revoked: true })
+        else reply(401, { error: 'authentication' })
+        return
+      }
       let bytes = 0
       const chunks = []
       for await (const chunk of request) {
@@ -45,11 +49,15 @@ export function createHubServer(store, tls) {
         try { link.prune() } catch { /* Authorization is revoked immediately; retry physical cleanup on the next sweep. */ }
         reply(200, { success: true })
       }
-      else if (request.url === '/v1/exchange') reply(200, store.exchange(device, body.after, body.envelopes))
+      else if (request.url === '/v1/exchange') reply(200, store.exchange(device, body.after, body.envelopes, body.space, body.operationId))
+      else if (request.url === '/v1/check') reply(200, { ...store.check(device, body.cursor, body.operationId), config: true, link: link.check(device) })
       else if (request.url === '/v1/config') reply(200, configRelay.run(device, body))
       else if (request.url === '/v1/link') reply(200, await link.run(device, body, Date.now(), response))
       else reply(404, { error: 'path' })
-    } catch (error) { reply(error.status ?? 400, { error: error.status ? error.message : '请求无效；未返回内部信息' }) }
+    } catch (error) {
+      if (error.errcode === 13) reply(507, { error: '中枢空间不足' })
+      else reply(error.status ?? 400, { error: error.status ? error.message : '请求无效；未返回内部信息' })
+    }
   }
   const server = tls ? https.createServer(tls, handler) : http.createServer(handler)
   server.requestTimeout = 35_000

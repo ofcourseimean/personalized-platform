@@ -3,7 +3,7 @@ import { libraryRepository } from '../infrastructure/libraryRepository'
 import type { LibraryStore } from './libraryStoreTypes'
 
 type Edit = { chapterId: string; content: JSONContent; plainText: string; save: LibraryStore['saveChapter'] }
-const pending = new Map<string,Edit>()
+const pending = new Map<string, Edit & { editedAt: number }>()
 const inFlight = new Set<Promise<boolean>>()
 let drafts = Promise.resolve()
 
@@ -15,12 +15,12 @@ export function writeDraft(job: () => Promise<void>) {
 }
 export function hasUncommittedEdits() { return pending.size > 0 || inFlight.size > 0 }
 export function hasPendingChapter(id:string) { return pending.has(id) }
-export function stageEdit(edit:Edit) { pending.set(edit.chapterId,edit) }
+export function stageEdit(edit:Edit) { pending.set(edit.chapterId, { ...edit, editedAt: Date.now() }) }
 export function flushChapter(id:string) {
   const edit = pending.get(id)
   if (!edit) return Promise.resolve(true)
   pending.delete(id)
-  const result = edit.save(id,edit.content,edit.plainText).then(saved=>saved !== false,()=>false)
+  const result = edit.save(id, edit.content, edit.plainText, edit.editedAt).then(saved=>saved !== false,()=>false)
   inFlight.add(result)
   void result.then(()=>inFlight.delete(result))
   return result

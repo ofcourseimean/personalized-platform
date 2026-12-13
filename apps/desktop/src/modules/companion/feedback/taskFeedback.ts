@@ -48,6 +48,7 @@ export function createFeedbackSession() {
   let dismissed = false
   let current: TaskFeedback | undefined
   return {
+    get expiresAt() { return expiresAt },
     update(task: AgentTask | undefined, now: number, visible: boolean) {
       const nextKey = task ? [task.id, task.status, task.currentStep, needsTaskConfirmation(task), task.steps.map((step) => step.status).join(',')].join(':') : ''
       if (nextKey !== key) {

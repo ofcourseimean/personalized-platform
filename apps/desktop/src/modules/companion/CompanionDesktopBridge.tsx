@@ -16,10 +16,10 @@ import { reservedPetShortcutLabel } from './pixel-pet/petShortcutKeys'
 import { usePetVersionShortcut } from './pixel-pet/usePetVersionShortcut'
 import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { CompanionDesktopMode, CompanionVideoState } from '../../domain/models'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { companionDesktopSnapshot, companionVisualAssetIds } from './companionDesktop'
-import { sendCompanionTurn } from './companionConversation'
 import { configuredClipsForState, isTransientVideoState } from './companionVideoPlayback'
 import type { AgentRuntimeStatus } from './agent'
 import { createSpeechToTextProvider, createTextToSpeechProvider } from '../../infrastructure/companionVoiceProvider'
@@ -37,8 +37,12 @@ import { clearLiveStatusTarget } from './liveStatusSession'
 const isTauri = () => '__TAURI_INTERNALS__' in window
 
 export function CompanionDesktopBridge() {
-  const { data, playback, setCompanionDesktop, setCompanionPersonality, clearCompanionMessages } = useLibraryStore()
-  usePlannerNotifications(data)
+  const { companion, activeView, currentTrackId, assets, externalAiProcessing, playing, setCompanionDesktop, setCompanionPersonality, clearCompanionMessages } = useLibraryStore(useShallow(state => ({
+    companion: state.data.companion, activeView: state.data.session.activeView, currentTrackId: state.data.session.currentTrackId,
+    assets: state.data.assets, externalAiProcessing: state.data.settings.trust.externalAiProcessing, playing: state.playback.playing,
+    setCompanionDesktop: state.setCompanionDesktop, setCompanionPersonality: state.setCompanionPersonality, clearCompanionMessages: state.clearCompanionMessages,
+  })))
+  usePlannerNotifications()
   const learnedTrack = useRef<string | undefined>(undefined)
   const sending = useRef(false)
   useEffect(()=>isTauri()?receiveBrowserHandoff('desktop',message=>{if(sending.current)return false;void emitTo('main','companion:chat-send',{message,resumeBrowserTask:true});return true}):undefined,[])
@@ -61,15 +65,15 @@ export function CompanionDesktopBridge() {
   const switchPetMode = useCallback((pixel: boolean) => setDesktopModeOverride(pixel ? 'interactive' : undefined), [])
   usePetPoseSync()
   usePetMenuActions()
-  usePetModeShortcut(data.companion.desktop.toggleShortcut, data.companion.desktop.quietShortcut, data.companion.computer.enabled ? data.companion.computer.emergencyShortcut : '', switchPetMode)
-  usePetVersionShortcut(data.companion.desktop.toggleShortcut, data.companion.desktop.quietShortcut, data.companion.computer.enabled ? data.companion.computer.emergencyShortcut : '')
+  usePetModeShortcut(companion.desktop.toggleShortcut, companion.desktop.quietShortcut, companion.computer.enabled ? companion.computer.emergencyShortcut : '', switchPetMode)
+  usePetVersionShortcut(companion.desktop.toggleShortcut, companion.desktop.quietShortcut, companion.computer.enabled ? companion.computer.emergencyShortcut : '')
   const [agentStatus, setAgentStatus] = useState<AgentRuntimeStatus>()
-  const snapshot = useMemo(() => companionDesktopSnapshot(data.companion, data.session.activeView, playback.playing, data.assets, visualState, agentStatus, data.settings.trust.externalAiProcessing, desktopModeOverride), [data.companion, data.session.activeView, playback.playing, data.assets, visualState, agentStatus, data.settings.trust.externalAiProcessing, desktopModeOverride])
+  const snapshot = useMemo(() => companionDesktopSnapshot(companion, activeView, playing, assets, visualState, agentStatus, externalAiProcessing, desktopModeOverride), [companion, activeView, playing, assets, visualState, agentStatus, externalAiProcessing, desktopModeOverride])
   useEffect(() => {
-    void syncBackgroundRuntime(data.companion.voice.wakeEnabled || data.companion.computer.backgroundReminders).catch((error) => {
+    void syncBackgroundRuntime(companion.voice.wakeEnabled || companion.computer.backgroundReminders).catch((error) => {
       console.warn('Unable to synchronize background voice wake:', error)
     })
-  }, [data.companion.voice.wakeEnabled, data.companion.computer.backgroundReminders])
+  }, [companion.voice.wakeEnabled, companion.computer.backgroundReminders])
   const taskDetailsOpened = useCallback(() => { setDesktopModeOverride('interactive'); chatVisible.current = true }, [])
   useTaskFeedbackBridge(snapshot, taskDetailsOpened)
   usePixelPetPerceptionBridge(snapshot)
@@ -268,48 +272,51 @@ export function CompanionDesktopBridge() {
           await playAudioBlob(blob, spokenAudio)
         },
       })
-      void sendCompanionTurn(event.payload.message, {
-        resumeBrowserTask:event.payload.resumeBrowserTask===true,
-        conversationChannel:'desktop',
-        onTransientMessage: (message) => {
-          if (activeTurn.current === turn && !turn.signal.aborted) void emitTo('companion-chat', 'companion:transient-message', message)
-        },
-        onStatus: (status) => { if (activeTurn.current === turn) setAgentStatus(status) },
-        onTextDelta: (delta) => {
-          if (activeTurn.current === turn && !turn.signal.aborted) void emitTo('companion-chat', 'companion:stream-text', { text: delta, append: true })
-        },
-        onTextReset: () => {
-          if (activeTurn.current === turn && !turn.signal.aborted) void emitTo('companion-chat', 'companion:stream-text', { text: '' })
-        },
-        onVisualState: (state) => {
-          if (activeTurn.current !== turn) return
-          responseVisualState = state
-        },
-        inputMode: event.payload.inputMode ?? 'text',
-        voiceReplyLength: voice.replyLength,
-        signal: turn.signal,
-        requestPermission: (request: AgentPermissionRequest) => new Promise((resolve) => {
-          const requestId = crypto.randomUUID()
-          permissionRequests.current.set(requestId, resolve)
-          void emitTo('companion-chat', 'companion:permission-request', { requestId, request })
-          window.setTimeout(() => {
-            const pending = permissionRequests.current.get(requestId)
-            if (!pending) return
-            permissionRequests.current.delete(requestId)
-            pending(false)
-          }, 120_000)
-        }),
-        requestPrivacyReview: (request: PrivacyReviewRequest) => new Promise((resolve) => {
-          const requestId = crypto.randomUUID()
-          privacyRequests.current.set(requestId, resolve)
-          void emitTo('companion-chat', 'companion:privacy-review-request', { requestId, request })
-          window.setTimeout(() => {
-            const pending = privacyRequests.current.get(requestId)
-            if (!pending) return
-            privacyRequests.current.delete(requestId)
-            pending(false)
-          }, 120_000)
-        }),
+      void import('./companionConversation').then(({ sendCompanionTurn }) => {
+        turn.signal.throwIfAborted()
+        return sendCompanionTurn(event.payload.message, {
+          resumeBrowserTask:event.payload.resumeBrowserTask===true,
+          conversationChannel:'desktop',
+          onTransientMessage: (message) => {
+            if (activeTurn.current === turn && !turn.signal.aborted) void emitTo('companion-chat', 'companion:transient-message', message)
+          },
+          onStatus: (status) => { if (activeTurn.current === turn) setAgentStatus(status) },
+          onTextDelta: (delta) => {
+            if (activeTurn.current === turn && !turn.signal.aborted) void emitTo('companion-chat', 'companion:stream-text', { text: delta, append: true })
+          },
+          onTextReset: () => {
+            if (activeTurn.current === turn && !turn.signal.aborted) void emitTo('companion-chat', 'companion:stream-text', { text: '' })
+          },
+          onVisualState: (state) => {
+            if (activeTurn.current !== turn) return
+            responseVisualState = state
+          },
+          inputMode: event.payload.inputMode ?? 'text',
+          voiceReplyLength: voice.replyLength,
+          signal: turn.signal,
+          requestPermission: (request: AgentPermissionRequest) => new Promise((resolve) => {
+            const requestId = crypto.randomUUID()
+            permissionRequests.current.set(requestId, resolve)
+            void emitTo('companion-chat', 'companion:permission-request', { requestId, request })
+            window.setTimeout(() => {
+              const pending = permissionRequests.current.get(requestId)
+              if (!pending) return
+              permissionRequests.current.delete(requestId)
+              pending(false)
+            }, 120_000)
+          }),
+          requestPrivacyReview: (request: PrivacyReviewRequest) => new Promise((resolve) => {
+            const requestId = crypto.randomUUID()
+            privacyRequests.current.set(requestId, resolve)
+            void emitTo('companion-chat', 'companion:privacy-review-request', { requestId, request })
+            window.setTimeout(() => {
+              const pending = privacyRequests.current.get(requestId)
+              if (!pending) return
+              privacyRequests.current.delete(requestId)
+              pending(false)
+            }, 120_000)
+          }),
+        })
       }).then((responseText) => {
         if (turn.signal.aborted) return
         const taskActive = useLibraryStore.getState().data.companion.tasks.some(occupiesExecutor)
@@ -377,7 +384,7 @@ export function CompanionDesktopBridge() {
   }, [clearCompanionMessages, publish, setCompanionDesktop])
   useEffect(() => {
     if (!isTauri()) return
-    const visible = data.companion.desktop.visible
+    const visible = companion.desktop.visible
     const becameVisible = visible && !wasDesktopVisible.current
     wasDesktopVisible.current = visible
     if (becameVisible && !snapshotRef.current.pixelPetEnabled && visualStateRef.current !== 'listening' && Date.now() - lastGreetingAt.current >= 2 * 60 * 60 * 1000 && configuredClipsForState(snapshotRef.current.visual, 'greeting').length > 0) {
@@ -396,10 +403,10 @@ export function CompanionDesktopBridge() {
         await Promise.all([desktop.hide(), chat?.hide()])
       }
     })
-  }, [data.companion.desktop.visible, publish])
+  }, [companion.desktop.visible, publish])
   useEffect(() => {
     if (!isTauri()) return
-    const shortcut = data.companion.desktop.toggleShortcut
+    const shortcut = companion.desktop.toggleShortcut
     if (!shortcut) {
       window.localStorage.removeItem('yiyu:companion-shortcut-status')
       return
@@ -424,11 +431,11 @@ export function CompanionDesktopBridge() {
       if (!disposed) report(error instanceof Error ? `快捷键注册失败：${error.message}` : '快捷键注册失败，可能已被其他程序占用。')
     })
     return () => { disposed = true; void unregister(shortcut).catch(() => undefined) }
-  }, [data.companion.desktop.toggleShortcut])
+  }, [companion.desktop.toggleShortcut])
   useEffect(() => {
     if (!isTauri()) return
-    const shortcut = data.companion.desktop.quietShortcut
-    const visibilityShortcut = data.companion.desktop.toggleShortcut
+    const shortcut = companion.desktop.quietShortcut
+    const visibilityShortcut = companion.desktop.toggleShortcut
     const report = (message: string) => {
       window.localStorage.setItem('yiyu:companion-quiet-shortcut-status', message)
       window.dispatchEvent(new CustomEvent('yiyu:companion-quiet-shortcut-status', { detail: message }))
@@ -465,13 +472,13 @@ export function CompanionDesktopBridge() {
       if (!disposed) report(error instanceof Error ? `快捷键注册失败：${error.message}` : '快捷键注册失败，可能已被其他程序占用。')
     })
     return () => { disposed = true; void unregister(shortcut).catch(() => undefined) }
-  }, [data.companion.desktop.quietShortcut, data.companion.desktop.toggleShortcut])
+  }, [companion.desktop.quietShortcut, companion.desktop.toggleShortcut])
   useEffect(() => {
-    if (!isTauri() || !data.companion.computer.enabled) return
-    const shortcut = data.companion.computer.emergencyShortcut
+    if (!isTauri() || !companion.computer.enabled) return
+    const shortcut = companion.computer.emergencyShortcut
     if (!shortcut) return
     if (reservedPetShortcutLabel(shortcut)) { window.localStorage.setItem('yiyu:computer-shortcut-status', `${reservedPetShortcutLabel(shortcut)}，请为紧急停止另选组合。`); return }
-    if ([data.companion.desktop.toggleShortcut, data.companion.desktop.quietShortcut].includes(shortcut)) {
+    if ([companion.desktop.toggleShortcut, companion.desktop.quietShortcut].includes(shortcut)) {
       window.localStorage.setItem('yiyu:computer-shortcut-status', '紧急停止快捷键与伙伴快捷键冲突。')
       return
     }
@@ -491,12 +498,12 @@ export function CompanionDesktopBridge() {
       if (!disposed) window.localStorage.setItem('yiyu:computer-shortcut-status', error instanceof Error ? error.message : '紧急停止快捷键注册失败。')
     })
     return () => { disposed = true; void unregister(shortcut).catch(() => undefined) }
-  }, [data.companion.computer.enabled, data.companion.computer.emergencyShortcut, data.companion.desktop.quietShortcut, data.companion.desktop.toggleShortcut])
+  }, [companion.computer.enabled, companion.computer.emergencyShortcut, companion.desktop.quietShortcut, companion.desktop.toggleShortcut])
   useEffect(() => {
-    const trackId = data.session.currentTrackId
-    if (!trackId || !playback.playing || learnedTrack.current === trackId || !data.companion.growth.enabled || !data.companion.permissions.musicContext) return
+    const trackId = currentTrackId
+    if (!trackId || !playing || learnedTrack.current === trackId || !companion.growth.enabled || !companion.permissions.musicContext) return
     learnedTrack.current = trackId
-    setCompanionPersonality({ curiosity: data.companion.personality.curiosity + 1 }, '已授权的音乐偏好互动')
-  }, [data.session.currentTrackId, playback.playing, data.companion.growth.enabled, data.companion.permissions.musicContext, data.companion.personality.curiosity, setCompanionPersonality])
+    setCompanionPersonality({ curiosity: companion.personality.curiosity + 1 }, '已授权的音乐偏好互动')
+  }, [currentTrackId, playing, companion.growth.enabled, companion.permissions.musicContext, companion.personality.curiosity, setCompanionPersonality])
   return null
 }

@@ -78,10 +78,12 @@ describe('durable clients', () => {
   function setup() {
     const log: Envelope[] = []
     let offline = false
+    let loseResponse = false
     const transport: Transport = async (_url, _path, _token, body) => {
       if (offline) throw new Error('offline')
       const request = body as { after: number; envelopes: Envelope[] }
       for (const envelope of request.envelopes) if (!log.some(item => item.id === envelope.id)) log.push(envelope)
+      if (loseResponse) { loseResponse = false; throw new Error('lost response') }
       const entries = log.slice(request.after, request.after + 4).map((envelope, i) => ({ seq: request.after + i + 1, envelope }))
       return { space, cursor: entries.at(-1)?.seq ?? request.after, more: log.length > request.after + 4, entries }
     }
@@ -90,7 +92,7 @@ describe('durable clients', () => {
       const client = new SyncClient(state, { read: () => records, apply: async value => { if (busy) return false; records = value; return true }, persist: async value => { durable = structuredClone(value) }, transport })
       return { client, read: () => records, edit: (value: Records) => { records = value }, durable: () => durable, busy: (value: boolean) => { busy = value } }
     }
-    return { device, log, offline: (value: boolean) => { offline = value } }
+    return { device, log, offline: (value: boolean) => { offline = value }, loseResponse: () => { loseResponse = true } }
   }
   it('recovers offline outbox and merges different records across two devices', async () => {
     const env = setup(), state = fresh(), a = env.device(state), b = env.device(fresh(state.config.key))
@@ -110,6 +112,55 @@ describe('durable clients', () => {
     await expect(client.sync()).rejects.toThrow('disk full')
     expect(send).not.toHaveBeenCalled()
     expect(client.state.pending).toEqual([])
+  })
+  it('retries capturing a locally saved record without asking for another local write', async () => {
+    const env = setup(), records = todo('already saved'), receiver = env.device(fresh()), state = fresh(receiver.client.state.config.key)
+    let journalAvailable = false
+    const client = new SyncClient(state, {
+      read: () => records, apply: async () => true,
+      persist: async () => { if (!journalAvailable) throw new Error('journal unavailable') },
+      transport: async (_url, _path, _token, body) => {
+        const { envelopes, after } = body as { envelopes: Envelope[]; after: number }
+        env.log.push(...envelopes)
+        return { space, cursor: env.log.length, more: false, entries: env.log.slice(after).map((envelope, index) => ({ seq: after + index + 1, envelope })) }
+      },
+    })
+    await expect(client.capture(records)).rejects.toThrow('journal unavailable')
+    expect(env.log).toHaveLength(0)
+    journalAvailable = true
+    await client.sync()
+    await receiver.client.sync()
+    expect(env.log).toHaveLength(1)
+    expect(receiver.read()).toEqual(records)
+  })
+  it('keeps three offline diary branches if an acknowledgement is lost after commit', async () => {
+    const env = setup(), state = fresh()
+    const a = env.device(state), b = env.device(fresh(state.config.key)), c = env.device(fresh(state.config.key))
+    const key = 'diary/2026-12-13'
+    const entry = { date: '2026-12-13', title: 'base title', content: 'base content', updatedAt: 'now' }
+    a.edit({ [key]: entry }); await a.client.sync(); await b.client.sync(); await c.client.sync()
+    a.edit({ [key]: { ...entry, title: 'offline title' } })
+    b.edit({ [key]: { ...entry, content: 'offline content' } })
+    c.edit({})
+    await c.client.sync()
+    env.loseResponse()
+    await expect(a.client.sync()).rejects.toThrow('lost response')
+    expect(a.durable().pending).toHaveLength(1)
+    await b.client.sync(); await a.client.sync(); await c.client.sync()
+    expect(env.log).toHaveLength(4)
+    expect(heads(a.client.state, key).map(version => version.value)).toEqual(expect.arrayContaining([
+      null, expect.objectContaining({ title: 'offline title' }), expect.objectContaining({ content: 'offline content' }),
+    ]))
+    expect(a.read()[key].title).toBe('offline title')
+    expect(b.read()[key].content).toBe('offline content')
+    expect(c.read()[key]).toBeUndefined()
+    const chosen = heads(a.client.state, key).find(version => version.value?.content === 'offline content')!
+    await a.client.resolve(key, chosen.id)
+    await a.client.sync(); await b.client.sync(); await c.client.sync()
+    expect(env.log).toHaveLength(5)
+    expect(a.read()).toEqual(b.read())
+    expect(b.read()).toEqual(c.read())
+    expect(conflicts(c.client.state)).toEqual([])
   })
   it('retains remote changes while editor is busy and applies on next pass', async () => {
     const env = setup(), state = fresh(), a = env.device(state), b = env.device(fresh(state.config.key))
@@ -165,6 +216,26 @@ describe('durable clients', () => {
     await expect(resumed.sync()).resolves.toMatchObject({ status: 'caught-up' })
     expect(resumed.state.operations).toHaveLength(1)
     expect(resumed.state.pending).toHaveLength(0)
+  })
+  it.each([1000, 10000])('catches up %i records in bounded foreground bursts', async count => {
+    const env = setup(), source = fresh(), receiver = env.device(fresh(source.config.key))
+    const records = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+      const id = `long-${index}`
+      return [`todos/${id}`, { ...todo(id)['todos/task-1'], id }]
+    }))
+    await capture(source, records)
+    env.log.push(...source.pending)
+    const progress = vi.fn()
+    await receiver.client.syncForeground(() => false, progress)
+    expect(progress).toHaveBeenCalledOnce()
+    expect(receiver.read()).toEqual({})
+    for (let burst = 0; burst < 6 && receiver.client.state.cursor < count; burst++) {
+      progress.mockClear()
+      await receiver.client.syncForeground(() => true, progress)
+      expect(progress.mock.calls.length).toBeLessThanOrEqual(8)
+    }
+    expect(receiver.client.state.cursor).toBe(count)
+    expect(receiver.read()).toEqual(records)
   })
 })
 

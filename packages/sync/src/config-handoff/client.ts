@@ -47,6 +47,7 @@ interface Local {
 }
 export class ConfigHandoff {
   private busy = false
+  private polling?: Promise<ConfigChannel[]>
   private closed = false
   private pending: ConfigChannel[] = []
   private config: SyncConfig
@@ -84,6 +85,9 @@ export class ConfigHandoff {
     return this.transport(this.config.url, '/v1/config', this.config.token, { operation, ...body })
   }
   async request(scopes: ConfigScope[], follow: boolean) {
+    // A settings mount can start a status poll just as enrollment completes.
+    // Only wait for that read cycle. Never enqueue a second user action.
+    if (this.polling) await this.polling.catch(() => undefined)
     this.guard()
     if (this.busy) throw new Error('请等待当前交接完成。')
     this.busy = true
@@ -191,6 +195,14 @@ export class ConfigHandoff {
     return request
   }
   async tick(): Promise<ConfigChannel[]> {
+    if (this.polling) return this.polling
+    if (this.busy) return this.pending
+    const cycle = this.poll()
+    this.polling = cycle
+    try { return await cycle }
+    finally { this.polling = undefined }
+  }
+  private async poll(): Promise<ConfigChannel[]> {
     if (this.busy) return this.pending
     this.guard()
     this.busy = true

@@ -5,7 +5,7 @@ use tauri::WebviewWindow;
 const MAX_JSON_BYTES: usize = 2_900_000;
 
 fn endpoint(url: &str, path: &str) -> Result<reqwest::Url, String> {
-    if !["/v1/enroll", "/v1/recover", "/v1/invites", "/v1/devices", "/v1/revoke", "/v1/exchange", "/v1/config", "/v1/link"].contains(&path) {
+    if !["/v1/enroll", "/v1/recover", "/v1/invites", "/v1/devices", "/v1/revoke", "/v1/exchange", "/v1/config", "/v1/link", "/v1/check"].contains(&path) {
         return Err("不支持的同步操作".into());
     }
     let base = reqwest::Url::parse(url).map_err(|_| "中枢地址无效")?;
@@ -55,9 +55,9 @@ async fn send_json(url: &str, path: &str, token: &str, body: String, timeout: Du
     // the original request and response text for HMAC and device-code agreement.
     let mut response = client.post(target).bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body).send().await.map_err(|_| "无法连接中枢；请检查地址、网络与HTTPS证书。本机资料保留。")?;
+        .body(body).send().await.map_err(|_| "SYNC_NETWORK")?;
     if !response.status().is_success() {
-        return Err(if response.status().as_u16() == 401 { "设备凭证失效、邀请已用或设备被撤销" } else { "中枢拒绝本次请求；请检查容量、协议及连接状态" }.into());
+        return Err(format!("SYNC_HTTP_{}", response.status().as_u16()));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "同步响应中断")? {

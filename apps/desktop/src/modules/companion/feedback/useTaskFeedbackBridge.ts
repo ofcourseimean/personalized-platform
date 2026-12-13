@@ -39,6 +39,7 @@ export function useTaskFeedbackBridge(snapshot: CompanionDesktopSnapshot, onDeta
     let shown: TaskFeedback | undefined
     let lastKey = ''
     let movedTimer: number | undefined
+    let expireTimer: number | undefined
     let chain: Promise<unknown> = Promise.resolve()
     let pair: { portrait?: TauriWindow; bubble?: TauriWindow; chat?: TauriWindow } = {}
     const stops: (() => void)[] = []
@@ -50,6 +51,10 @@ export function useTaskFeedbackBridge(snapshot: CompanionDesktopSnapshot, onDeta
     const update = (reposition = false) => {
       if (!visible()) hovered = false
       const next = session.update(latest.current.task, Date.now(), visible())
+      window.clearTimeout(expireTimer)
+      if (next && !next.needsConfirmation) {
+        expireTimer = window.setTimeout(() => update(), Math.max(0, session.expiresAt - Date.now()))
+      }
       const notice = next ?? (hovered && visible() && shown?.taskId === latest.current.task?.id ? shown : undefined)
       const key = JSON.stringify([notice, latest.current.desktopMode])
       if (!reposition && key === lastKey) return
@@ -108,10 +113,9 @@ export function useTaskFeedbackBridge(snapshot: CompanionDesktopSnapshot, onDeta
       }
       update(true)
     })().catch((error) => { if (!disposed) console.warn('Task feedback setup:', error) })
-    const timer = window.setInterval(() => update(), 500)
     return () => {
       disposed = true; revision++; refresh.current = () => undefined
-      window.clearInterval(timer); window.clearTimeout(movedTimer)
+      window.clearTimeout(expireTimer); window.clearTimeout(movedTimer)
       stops.forEach((stop) => stop())
       // Queue cleanup after an already-running show, so it cannot reappear late.
       enqueue(async () => { await pair.bubble?.hide(); await invoke('companion_feedback_publish', { feedback: null, topmost: latest.current.desktopMode !== 'normal' }) })

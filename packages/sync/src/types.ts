@@ -52,6 +52,7 @@ export interface SyncState {
   config: SyncConfig
   cursor: number
   cursorOperationId?: string
+  lastCaughtUp?: string
   more?: boolean
   operations: Operation[]
   pending: Envelope[]

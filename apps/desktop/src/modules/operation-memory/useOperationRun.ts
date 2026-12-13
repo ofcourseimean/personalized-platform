@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLibraryStore } from '../../state/useLibraryStore'
-import { sendCompanionTurn } from '../companion/companionConversation'
 import type { AgentPermissionRequest } from '../companion/agent/types'
 import type { PrivacyReviewRequest } from '../privacy'
 import type { OperationSelection, OperationRunStatus } from '../../domain/operations/types'
@@ -28,12 +27,15 @@ export function useOperationRun(selection: OperationSelection) {
     setBusy(true); setText(''); setRun(undefined)
     let receipt: { state: OperationRunStatus; count: number } = { state: 'handoff', count: 0 }
     try {
+      const { sendCompanionTurn } = await import('../companion/companionConversation')
+      controller.signal.throwIfAborted()
       const reply = await sendCompanionTurn('', { operation: selection, signal: controller.signal,
         onStatus: value => setStatus(value && 'toolName' in value ? `正在使用 ${value.toolName}` : value ? '正在核对与执行' : ''),
         requestPermission: request => new Promise(done => { resolve.current = done; setPermission(request) }),
         requestPrivacyReview: request => new Promise(done => { resolve.current = done; setReview(request) }),
         onOperationReceipt: (state, count) => { receipt = { state, count } },
       })
+      controller.signal.throwIfAborted()
       setText(reply)
     } catch (reason) { receipt.state = controller.signal.aborted ? 'cancelled' : 'error'; setText(controller.signal.aborted ? '已停止，不再执行下一步。已发出的动作或请求无法撤回。' : reason instanceof Error ? reason.message : '执行失败') }
     finally {

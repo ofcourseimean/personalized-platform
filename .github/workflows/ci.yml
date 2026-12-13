@@ -60,6 +60,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm agent:benchmark
       - run: pnpm mobile:build
+      - name: Mobile routing, layouts and gestures
+        run: |
+          export YIYU_UI_BROWSER_PATH="$(command -v google-chrome)"
+          test -x "$YIYU_UI_BROWSER_PATH"
+          "$YIYU_UI_BROWSER_PATH" --version
+          node apps/mobile/checks/turn-router-check.mjs
+          node apps/mobile/checks/turn-web-check.mjs
+          node apps/mobile/checks/pet-stage-check.mjs
+          node scripts/mobile-tablet-check.mjs
+          node scripts/mobile-experience-check.mjs
+          node scripts/config-handoff-browser-check.mjs
+          pnpm --filter @yiyu/desktop exec vite build
+          node scripts/device-sync-browser-check.mjs
+      - name: Preserve synthetic mobile previews on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-fixtures
+          path: |
+            .inputs/mobile-tablet/*.png
+            .inputs/mobile-experience/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 5
       - name: Native Android and phone evidence
         working-directory: apps/mobile/android
         run: |

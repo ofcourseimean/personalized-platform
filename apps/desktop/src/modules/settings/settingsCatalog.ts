@@ -23,7 +23,7 @@ export const settingsGroups = [
   },
   {
     id: 'library', title: '数据与同步', pages: [
-      { id: 'sync', title: '多端同步', keywords: '连接 云端 中枢 设备 邀请 手机 让一隅 随你同行' },
+      { id: 'sync', title: '多端同步', keywords: '连接 云端 中枢 设备自检 配对 邀请 手机 让一隅 随你同行' },
       { id: 'data', title: '数据管理', keywords: '备份 恢复 导入 导出 迁移 资源 曲库' },
     ],
   },

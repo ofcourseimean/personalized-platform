@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
-import type { LibraryData } from '../../domain/models'
+import { useShallow } from 'zustand/react/shallow'
+import { useLibraryStore } from '../../state/useLibraryStore'
 import { createComputerService } from '../../infrastructure/computerService'
 import { assignmentOccurrences, deadlineLabel } from '../../domain/assignments/dates'
 
@@ -11,9 +12,14 @@ function localTime(date: string, time = '09:00') {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed.getTime()
 }
 
-export function usePlannerNotifications(data: LibraryData) {
+export function usePlannerNotifications() {
+  const { settings, calendarEvents, todos, assignments } = useLibraryStore(useShallow(state => ({
+    settings: state.data.companion.computer,
+    calendarEvents: state.data.planner.calendarEvents,
+    todos: state.data.planner.todos,
+    assignments: state.data.planner.assignments,
+  })))
   useEffect(() => {
-    const settings = data.companion.computer
     if (!isTauri() || !settings.enabled || !settings.backgroundReminders) return
 
     const service = createComputerService(settings)
@@ -21,15 +27,15 @@ export function usePlannerNotifications(data: LibraryData) {
       const now = Date.now()
       const lead = Math.max(0, settings.reminderLeadMinutes) * 60_000
       const candidates = [
-        ...assignmentOccurrences(data.planner.assignments ?? [], new Date(now)).filter(item => item.status !== 'submitted' && item.status !== 'skipped').map(item => ({ kind: 'assignment', id: `${item.assignment.id}:${item.key}`, title: '作业即将截止', body: `${item.assignment.title} · ${deadlineLabel(item)}`, target: item.deadline })),
-        ...data.planner.calendarEvents.map((event) => ({
+        ...assignmentOccurrences(assignments ?? [], new Date(now)).filter(item => item.status !== 'submitted' && item.status !== 'skipped').map(item => ({ kind: 'assignment', id: `${item.assignment.id}:${item.key}`, title: '作业即将截止', body: `${item.assignment.title} · ${deadlineLabel(item)}`, target: item.deadline })),
+        ...calendarEvents.map((event) => ({
           kind: 'calendar',
           id: event.id,
           title: '日历事务即将开始',
           body: event.title + (event.time ? ' · ' + event.time : ''),
           target: localTime(event.date, event.time),
         })),
-        ...data.planner.todos.filter((todo) => !todo.completed && todo.dueDate).map((todo) => ({
+        ...todos.filter((todo) => !todo.completed && todo.dueDate).map((todo) => ({
           kind: 'todo',
           id: todo.id,
           title: '待办即将到期',
@@ -51,5 +57,5 @@ export function usePlannerNotifications(data: LibraryData) {
     check()
     const timer = window.setInterval(check, 30_000)
     return () => window.clearInterval(timer)
-  }, [data.companion.computer, data.planner.calendarEvents, data.planner.todos, data.planner.assignments])
+  }, [settings, calendarEvents, todos, assignments])
 }

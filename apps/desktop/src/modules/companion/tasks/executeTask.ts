@@ -26,10 +26,6 @@ const isTauri = () => '__TAURI_INTERNALS__' in window
 
 const abortError = taskAbortError
 
-export function taskById(id: string) {
-  return useLibraryStore.getState().data.companion.tasks.find((task) => task.id === id)
-}
-
 function currentPermissionEnvironment() {
   const state = useLibraryStore.getState()
   return {
@@ -43,7 +39,6 @@ function currentPermissionEnvironment() {
 
 export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioElement }) {
   const { signal } = run
-  await run.claim()
   const task = run.current()
   const recordingPlan = task.steps.some(step => step.action === 'screen.record_start')
   const prepared = recordingPlan ? await prepareSpeech(task, signal) : undefined
@@ -217,7 +212,7 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
     }
     const recurring = nextOccurrence(completed)
     await run.commit({ status: 'completed', runId: undefined, completedAt: new Date().toISOString(), error: undefined, ...recurring })
-    const after = taskById(task.id)
+    const after = useLibraryStore.getState().data.companion.tasks.find(item => item.id === task.id)
     if (after?.status !== 'completed' && !(recurring.schedule?.lastRun && after?.schedule?.lastRun === recurring.schedule.lastRun && after.status === 'queued')) return
     const video = completed.artifacts.findLast((artifact) => artifact.type === 'video')
     const content = video ? `任务“${task.title}”已经完成。视频已保存到：${video.path}` : `任务“${task.title}”已经完成。`

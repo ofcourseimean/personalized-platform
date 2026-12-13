@@ -339,3 +339,13 @@ describe('separate per-device configuration handoff', () => {
     expect((await old.status()).approvals).toBe(0)
   })
 })
+
+it('serializes the first inheritance request behind a concurrent settings poll', async () => {
+  const hub = mailbox()
+  const client = new ConfigHandoff(config(), hub.transport, native())
+  const polling = client.tick()
+  const request = client.request(['model'], true)
+  await Promise.all([polling, request])
+  expect((await client.status()).incoming?.submitted).toBe(true)
+  expect(hub.channels).toHaveLength(1)
+})

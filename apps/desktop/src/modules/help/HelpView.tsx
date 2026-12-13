@@ -1,3 +1,4 @@
+import { version } from '../../../package.json'
 import { BookOpenCheck, CalendarDays, Download, KeyRound, LifeBuoy, LockKeyhole, Search, ShieldCheck, Sparkles } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { diagnosticRepository } from '../../infrastructure/diagnosticRepository'
@@ -9,7 +10,7 @@ const sections: HelpSection[] = [
   {
     id: 'daily', title: '日常与规划', description: '日历、课表、待办、心情与日记', icon: <CalendarDays />,
     guides: [
-      { title: '日历与课表', body: '日历用于添加具体日期的事务；课程和待办不会挤进月历格，而是在所选日期的右侧栏显示。当前学期按 2026-09-14 起共 16 周计算，课表会依据全周、周次区间和单双周自动过滤。' },
+      { title: '日历与课表', body: '日历用于添加具体日期的事务；课程和待办不会挤进月历格，而是在所选日期的右侧栏显示。学期起点和周数以本机设置为准，课表会依据全周、周次区间和单双周自动过滤。' },
       { title: '待办与周期次数', body: '不重复任务选择日期；每日任务不需要日期；每周任务可以选择星期几。像“一周跑三次”这样的目标使用周期次数，每记录一次就增加一个 mark，达到目标后仍可继续记录。时间、重复、重要程度和撤销记录收纳在任务设置中。' },
       { title: '待办休假', body: '在待办页选择“今天休假”后，当天不需要完成任何待办，也不会降低重复任务的完成率。休假不会删除已经记录的完成数据，可以随时撤销。' },
       { title: '日记与自动保存', body: '从导航打开日记时默认进入今天；从日历进入则打开所选日期。停止输入约 700ms 后自动保存，切换日期或离开页面也会补存；手动保存只需要点击一次。日记归在创作空间，不在页面中重复显示当天课程。' },
@@ -50,6 +51,8 @@ const sections: HelpSection[] = [
       { title: '外部 AI 总开关', body: '设置 → 隐私与安全可以禁止所有外部 AI 处理，并分别控制是否携带已授权上下文、最近对话，以及是否在本地长期保留聊天。关闭外部处理后，本地 Mock 仍可使用。' },
       { title: '私密词典与发送前保护', body: '外发时会替换私密词典中的名字、手机号、邮箱、IP 和本机路径等信息，模型回答回到本机后恢复原词。默认自动脱敏后继续，新识别到身份证、银行卡或需要发送私人网页正文时显示脱敏预览。私钥、API Key、密码和 Token 会直接阻止发送。可在隐私设置中选择每轮确认。' },
       { title: '语音隐私边界', body: '待机唤醒词和声纹在本机处理，原始声纹录音不会保存，声纹特征由 Windows 安全存储保护；只有通过唤醒后说出的聊天音频才发送给 ElevenLabs。转写文字、模型请求和语音合成文字仍经过隐私保护。声纹只减少误唤醒，不是身份认证，也不会绕过任何写入确认。' },
+      { title: '配对与设备自检', body: '在已连接的电脑打开设置 → 数据与同步 → 多端同步，邀请另一台设备。配对后可单独申请沿用模型配置，操作权限仍在每台设备本地开启。设备自检只读检查连接与服务状态，不能保证另一台设备在线或任务已执行。网页预览不能验证桌面系统权限。' },
+      { title: '缺少记录或文件', body: '本机保存后，修改还需要发送到中枢，再由另一台设备接收。先检查两端的待发送和冲突。迁移中枢前请收完在途文件，数据库备份不含临时文件分片。缺失文件请从原设备重发。' },
       { title: '完整备份与恢复', body: '设置 → 数据与同步 → 数据管理提供默认每 3 天、保留 3 份的自动快照，相同 WebM 等素材共享保存。自动快照从记录中预览恢复，迁移必须复制整个备份目录（含共享素材）；立即完整备份仍是可单独携带的文件，旧完整备份仍可恢复。恢复前校验数据与全部素材，并先创建完整安全备份。API Key 不进入备份；加密作品在备份中仍保持密文。' },
       { title: '作品加密与忘记密码', body: '加密后正文、标题、版本、关系和相关图片进入独立 vault，切走窗口、锁屏或超时会重新锁定。密码不会保存，一隅没有后门，也无法重置密码；恢复备份同样不能绕过密码。' },
       { title: '诊断包包含什么', body: '诊断包只包含版本、系统、数据数量、文件大小和脱敏后的代码崩溃位置，不包含正文、标题、完整本机路径、录音或 API Key。提交前仍建议自行查看压缩包中的 diagnostics.json。' },
@@ -68,9 +71,9 @@ export function HelpView() {
   const createDiagnostics = async () => { try { setDiagnosticMessage(`诊断包已保存：${await diagnosticRepository.create()}`) } catch (error) { setDiagnosticMessage(error instanceof Error ? error.message : '无法创建诊断包') } }
 
   return <main className="help-view scroll-view">
-    <header className="page-header help-header"><div><p className="eyebrow">帮助中心 · 2.0</p><h1>遇到问题时，从这里开始</h1><p>按功能查找使用方法、权限边界和恢复路径，不要求完成固定验收清单。</p></div></header>
+    <header className="page-header help-header"><div><p className="eyebrow">帮助中心 · {version} · 试用构建 DEC130 · {'__TAURI_INTERNALS__' in window ? '桌面客户端' : '网页预览'}</p><h1>遇到问题时，从这里开始</h1><p>按功能查找使用方法、权限边界和恢复路径，不要求完成固定验收清单。</p></div></header>
     <label className="help-search"><Search size={16} /><input aria-label="搜索帮助" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索：待办、WebM、语音、隐私、备份…" />{query && <button type="button" onClick={() => setQuery('')}>清除</button>}</label>
-    <nav className="help-topics" aria-label="帮助主题">{sections.map((section) => <a key={section.id} href={`#help-${section.id}`}>{section.icon}<span><strong>{section.title}</strong><small>{section.description}</small></span></a>)}</nav>
+    <nav className="help-topics" aria-label="帮助主题">{visibleSections.map((section) => <a key={section.id} href={`#help-${section.id}`}>{section.icon}<span><strong>{section.title}</strong><small>{section.description}</small></span></a>)}</nav>
     {visibleSections.length ? <section className="help-directory">{visibleSections.map((section) => <article className="help-card" id={`help-${section.id}`} key={section.id}><header>{section.icon}<span><h2>{section.title}</h2><p>{section.description}</p></span></header><div className="guide-list">{section.guides.map((guide) => <details key={guide.title} open={query ? true : undefined}><summary>{guide.title}</summary><p>{guide.body}</p></details>)}</div></article>)}</section> : <section className="help-empty"><Search /><strong>没有找到相关说明</strong><p>试试更短的词，例如“语音”“待办”或“备份”。</p></section>}
     <section className="help-support"><article className="help-card diagnostic-card"><LifeBuoy /><span><h2>脱敏诊断包</h2><p>{diagnosticMessage}</p><small><ShieldCheck size={13} />导出前仍建议查看压缩包中的 diagnostics.json。</small></span><button className="primary-button" onClick={() => void createDiagnostics()}><Download size={15} />导出诊断包</button></article><article className="help-warning"><LockKeyhole /><div><strong>最后一道安全提醒</strong><p><KeyRound size={13} />加密密码丢失无法恢复；重要文稿请至少保留一份完整备份。不要用真实 API Key 测试隐私阻断。</p></div></article></section>
   </main>

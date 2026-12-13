@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { FILE_CHUNK, FILE_LIMIT, type DeviceLinkRow, type DeviceTaskOutcome, type LinkAction } from '@yiyu/sync'
 import { useLibraryStore } from '../../state/useLibraryStore'
-import { sendRemoteCompanionTurn } from '../companion/companionConversation'
 import { loadDeviceLinkSettings } from './settings'
 import { getActiveDeviceLink, type DeviceExecutor } from './runtime'
 
@@ -181,6 +180,8 @@ async function runDesktopAction(
       if (action === 'assist' && trustedRemote && !meta?.confirmedBySender) {
         return { phase: 'failed', answer: '跨端电脑代办必须先在发起设备确认后才能执行。' }
       }
+      const { sendRemoteCompanionTurn } = await import('../companion/remoteCompanionTurn')
+      guard()
       return await sendRemoteCompanionTurn(goal, {
         action, signal: meta?.signal, assertAllowed: guard,
         requestPermission: async ({ tool }) => {

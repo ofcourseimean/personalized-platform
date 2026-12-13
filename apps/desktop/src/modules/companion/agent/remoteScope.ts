@@ -1,6 +1,7 @@
 import { browserResultUncertain } from '../../browser-connection/budget'
+import { browserInterruptionMessages, browserToolInterruption, type BrowserInterruption } from '../../browser-connection/taskInterruption'
 import { AgentToolRegistry } from './toolRegistry'
-import type { AgentSession, AgentToolDefinition } from './types'
+import type { AgentSession, AgentToolDefinition, AgentToolResult } from './types'
 
 export type RemoteAction = 'browser_query' | 'assist'
 const webTools = new Set([
@@ -42,25 +43,55 @@ export function remoteRegistry(source: AgentToolRegistry, action: RemoteAction) 
   return registry
 }
 
-type RemoteReceipt = {
+export type RemoteReceipt = {
   phase: 'completed' | 'failed' | 'waiting' | 'uncertain' | 'submitted' | 'cancelled'
   answer: string
+  browserInterruption?: BrowserInterruption
 }
-export function remoteReceipt(result: { text: string; session: AgentSession; execution: { phase: string }; browserOutcome?: 'verified' | 'partial' | 'uncertain' | 'needs_user'; browserActionUncertain?: boolean }): RemoteReceipt {
+
+function interrupted(phase: 'waiting' | 'uncertain', reason: BrowserInterruption, answer: string = browserInterruptionMessages[reason]): RemoteReceipt {
+  return { phase, answer, browserInterruption: reason }
+}
+
+function browserActionDispatched(event: { name: string; result: AgentToolResult }) {
+  if (event.name !== 'browser.act' || !event.result.success) return false
+  const receipt = event.result.data as { verified?: boolean; data?: { actionStatus?: string } } | undefined
+  return receipt?.verified === true && receipt.data?.actionStatus === 'dispatched'
+}
+
+export function remoteReceipt(result: { text: string; session: AgentSession; execution: { phase: string }; browserOutcome?: 'verified' | 'partial' | 'uncertain' | 'needs_user'; browserActionUncertain?: boolean; browserInterruption?: BrowserInterruption }, action?: RemoteAction, privacyDeclined = false): RemoteReceipt {
   const answer = result.text.trim()
   const events = result.session.events.filter(event => event.type === 'tool_result')
   const last = events.at(-1)
-  if (!answer) return { phase: 'uncertain', answer: '目标电脑没有返回可核验的结果。' }
-  if (result.browserActionUncertain) return { phase: 'uncertain', answer }
-  if (result.browserOutcome === 'verified') return { phase: 'completed', answer }
-  if (result.browserOutcome === 'partial' || result.browserOutcome === 'needs_user') return { phase: 'waiting', answer }
-  if (result.browserOutcome === 'uncertain') return { phase: 'uncertain', answer }
-  if (result.execution.phase !== 'verified' && events.some(event => browserResultUncertain(event.name, event.result))) {
-    return { phase: 'uncertain', answer: '先前的网页操作可能已经执行，但尚未核实结果。请核对页面后再决定是否继续。' }
+  if (result.browserActionUncertain || result.browserOutcome === 'uncertain' ||
+    result.execution.phase !== 'verified' && events.some(event => browserResultUncertain(event.name, event.result))) {
+    return interrupted('uncertain', 'unknown_action')
   }
+  if (answer && result.browserOutcome === 'verified') return { phase: 'completed', answer }
+  if (result.browserOutcome === 'partial') return interrupted('waiting', 'partial', answer || undefined)
+  if (result.execution.phase !== 'verified' && events.some(browserActionDispatched)) {
+    return interrupted('uncertain', 'unknown_action')
+  }
+  if (privacyDeclined) return interrupted('waiting', 'privacy_review')
+  if (result.browserInterruption) return interrupted('waiting', result.browserInterruption, answer || undefined)
+  const browserReason = last?.name.startsWith('browser.') ? browserToolInterruption(last.result) : undefined
+  if (browserReason) return interrupted(browserReason === 'unknown_action' ? 'uncertain' : 'waiting', browserReason)
+  const followed = last?.name === 'browser.followed_live' && last.result.success
+    ? last.result.data as { verified?: boolean; data?: { loggedIn?: boolean; complete?: boolean } } | undefined
+    : undefined
+  if (followed?.verified && followed.data?.loggedIn === true && followed.data.complete === false) {
+    return interrupted('waiting', 'partial', answer || undefined)
+  }
+  if (action === 'browser_query' || result.browserOutcome === 'needs_user') {
+    if (result.execution.phase === 'clarifying') return interrupted('waiting', 'target', answer || undefined)
+    if (result.browserOutcome === 'needs_user') return interrupted('waiting', 'unverified')
+  }
+  if (!answer) return interrupted('uncertain', 'unverified')
   if (result.execution.phase === 'clarifying') return { phase: 'waiting', answer }
   if (!last) return { phase: 'uncertain', answer }
-  if (!last.result.success) return { phase: last.result.error?.browserCode === 'BROWSER_ACTION_UNKNOWN' ? 'uncertain' : 'failed', answer }
+  if (!last.result.success) return action === 'browser_query'
+    ? { phase: 'failed', answer: browserInterruptionMessages.unverified, browserInterruption: 'unverified' }
+    : { phase: 'failed', answer }
   if (last.name === 'computer.takeover') return { phase: 'waiting', answer }
   if (last.name === 'system.open' || last.name === 'app.open') return { phase: 'submitted', answer }
   const receipt = last.result.data as { goalVerified?: boolean; verified?: boolean; data?: { complete?: boolean; loggedIn?: boolean; actionStatus?: string } } | undefined
@@ -69,8 +100,9 @@ export function remoteReceipt(result: { text: string; session: AgentSession; exe
     || last.name === 'browser.extract'
     || (last.name === 'browser.act' && receipt?.verified === true && receipt.data?.actionStatus === 'downloaded')
   )
-  const verifiedLive = last.name === 'browser.followed_live' && receipt?.verified === true &&
-    receipt.data?.loggedIn === true && receipt.data.complete === true
+  const verifiedLive = followed?.verified === true && followed.data?.loggedIn === true && followed.data.complete === true
   if (verifiedBrowser || verifiedLive) return { phase: 'completed', answer }
-  return { phase: 'uncertain', answer }
+  return action === 'browser_query'
+    ? interrupted('uncertain', 'unverified')
+    : { phase: 'uncertain', answer }
 }

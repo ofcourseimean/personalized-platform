@@ -9,7 +9,7 @@ import type { SyncConfig } from '@yiyu/sync'
 import { transport } from './transport'
 
 export { transport }
-interface DeviceSyncView { state: SyncState | null; busy: boolean; error: string; configError?: string; lastSync?: string; syncStatus?: SyncProgress['status'] }
+interface DeviceSyncView { state: SyncState | null; busy: boolean; error: string; captureError?: string; configError?: string; lastSync?: string; syncStatus?: SyncProgress['status'] }
 export const useDeviceSync = create<DeviceSyncView>(() => ({ state: null, busy: false, error: '' }))
 let client: SyncClient | null = null
 let started: Promise<void> | undefined
@@ -25,7 +25,8 @@ export function isDeviceSyncActive(config: SyncConfig) {
 function install(state: SyncState) {
   client = new SyncClient(state, {
     read: committedRecords,
-    persist: async value => { await saveState(value); useDeviceSync.setState({ state: value }) },
+    persist: saveState,
+    committed: value => useDeviceSync.setState({ state: value }),
     transport,
     apply: async records => {
       const store = useLibraryStore.getState()
@@ -46,7 +47,7 @@ function install(state: SyncState) {
       }
     },
   })
-  useDeviceSync.setState({ state })
+  useDeviceSync.setState({ state, lastSync: state.lastCaughtUp })
 }
 export function startDeviceSync() {
   if (started) return started
@@ -60,7 +61,10 @@ export function startDeviceSync() {
       const owner = client
       clearTimeout(captureTimer)
       captureTimer = setTimeout(() => {
-        if (owner === client && !paused && isDeviceSyncActive(owner.state.config)) void owner.capture(committedRecords).catch(fail)
+        if (owner === client && !paused && isDeviceSyncActive(owner.state.config)) void owner.capture(committedRecords).then(
+          () => useDeviceSync.setState({ captureError: undefined }),
+          () => useDeviceSync.setState({ captureError: '本机已保存，修改尚未进入同步队列。可点「现在同步」重试。' }),
+        )
       }, 2000)
     })
   })().catch(fail)
@@ -70,10 +74,12 @@ export async function syncNow() {
   if (inFlight || !client || paused) return inFlight
   clearTimeout(captureTimer)
   useDeviceSync.setState({ busy: true, error: '' })
-  inFlight = client.sync().then(async progress => {
+  const owner = client
+  inFlight = owner.syncForeground(() => !document.hidden && !paused && owner === client, progress => {
     useDeviceSync.setState({ syncStatus: progress.status, ...(progress.status === 'caught-up' ? { lastSync: new Date().toISOString() } : {}) })
-    if (client) {
-      try { await desktopConfigHandoff(client.state.config)?.tick(); useDeviceSync.setState({ configError: '' }) }
+  }, () => useDeviceSync.setState({ captureError: undefined })).then(async () => {
+    if (!paused && owner === client) {
+      try { await desktopConfigHandoff(owner.state.config)?.tick(); useDeviceSync.setState({ configError: '' }) }
       catch { useDeviceSync.setState({ configError: '配置交接暂未完成，请在配置交接中检查，并确认中枢已更新。' }) }
     }
   }).catch(fail).finally(() => { inFlight = undefined; useDeviceSync.setState({ busy: false }) })
@@ -81,16 +87,19 @@ export async function syncNow() {
 }
 export async function joinDevice(raw: string, name: string, url?: string) {
   if (client) throw new Error('本机已连接中枢；请勿重复加入。')
-  const isRecovery = !url && typeof JSON.parse(raw)?.recovery === 'string'
+  let isRecovery = false
+  if (!url) {
+    try { isRecovery = typeof JSON.parse(raw)?.recovery === 'string' }
+    catch { throw new Error('邀请或恢复包格式无效。请完整复制。') }
+  }
   const pairing = url || isRecovery ? undefined : readPairing(raw)
   const state = isRecovery ? await recover(raw, name, transport) : await connect(url ?? pairing!.url, pairing?.invite ?? raw.trim(), name, transport, pairing)
   if (url) state.config.recovery = raw.trim()
   state.config.libraryScope = libraryScope()
   // Local save can fail: do not start networking without durable device state.
   await saveState(state)
-  await saveEnrollment(null)
   install(state)
-  await syncNow()
+  await saveEnrollment(null).catch(() => undefined)
 }
 export async function createDeviceInvite() {
   if (!client) throw new Error('请先连接中枢。')
@@ -110,7 +119,7 @@ export async function disconnectDevice() {
     await client?.idle()
     await saveState(null)
     client = null
-    useDeviceSync.setState({ state: null, error: '', lastSync: undefined, syncStatus: undefined })
+    useDeviceSync.setState({ state: null, error: '', captureError: undefined, configError: undefined, lastSync: undefined, syncStatus: undefined })
   } finally { paused = false }
 }
 export function conflictKeys() { return client ? conflicts(client.state) : [] }

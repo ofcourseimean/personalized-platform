@@ -530,6 +530,7 @@ export interface LibraryData {
     activeView: ViewId
     activeWorkId: string
     activeChapterId: string
+    lastEditedChapter?: { id: string; at: number }
     openChapterIds: string[]
     focusMode: boolean
     cursorByChapter: Record<string, number>

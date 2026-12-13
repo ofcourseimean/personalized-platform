@@ -1,7 +1,7 @@
 /* Available window space, not device identity or physical pixels, determines the composition. */
 .folio-workspace { flex: 1; min-height: 0; min-width: 0; display: flex; overflow: hidden; }
 :root .mobile-app .folio-workspace > .page-content { min-width: 0; animation: none; }
-.folio-margin, .tablet-margin-toggle, .calendar-day-notes { display: none; }
+.folio-margin, .folio-foot .tablet-margin-toggle, .calendar-day-notes { display: none; }
 .calendar-workspace, .assignment-columns, .mood-workspace { display: grid; min-width: 0; }
 .calendar-workspace > *, .assignment-columns > *, .mood-workspace > * { min-width: 0; }
 
@@ -64,8 +64,8 @@
   .folio-margin button svg { width: 13px; opacity: .5; }
   .folio-margin button[aria-current='page'] { color: var(--accent); background: var(--wash); box-shadow: inset 2px 0 var(--accent); }
   .folio-margin > p { font-size: 9px; color: var(--muted); margin-top: 36px; letter-spacing: .12em; }
-  .tablet-margin-toggle { display: inline-flex; }
-  [data-margin='closed'] .folio-margin, [data-page='ideas'] .folio-margin, [data-page='ideas'] .tablet-margin-toggle { display: none; }
+  .folio-foot .tablet-margin-toggle { display: inline-flex; }
+  [data-margin='closed'] .folio-margin, [data-page='ideas'] .folio-margin, [data-page='ideas'] .folio-foot .tablet-margin-toggle { display: none; }
   .mood-workspace { grid-template-columns: minmax(340px, .9fr) minmax(0, 1.25fr); gap: 44px; align-items: start; }
   .mood-writing { border-right: 1px solid var(--line); padding-right: 32px; }
   .mood-reflection > .section-heading { margin-top: 0; }

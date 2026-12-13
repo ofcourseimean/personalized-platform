@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSeedLibrary } from '../../domain/seed'
-import { searchApplication } from './applicationSearch'
+import { searchMobileRecords } from '../../../../mobile/src/data'
+import { searchApplication, searchApplicationResults } from './applicationSearch'
 
 describe('local whole application search', () => {
   it('finds content across chapters, diary, experiences, todo, people and music with destinations', () => {
@@ -35,5 +36,25 @@ describe('local whole application search', () => {
     expect(JSON.stringify(data)).toBe(snapshot)
     data.planner.diaryEntries = Array.from({ length: 30 }, (_, i) => ({ date: `2026-10-${i + 1}`, title: '匹配', content: '', updatedAt: '' }))
     expect(searchApplication(data, '匹配')).toHaveLength(8)
+    expect(searchApplicationResults(data, '匹配').omitted).toBe(22)
   })
+})
+
+it('searches mobile teacher, classroom, and subject while excluding unavailable records', () => {
+  const records = {
+    'courses/a': { title: '甲', teacher: '乙', location: '丙 Ａ101' },
+    'courses/b': { title: '甲', teacher: '丁' },
+    'courses/trash': { title: '甲', teacher: '乙', deletedAt: 'now' },
+    'assignments/a': { title: '习题', subject: '数学' },
+    'diary/secret': { title: '习题', content: '数学', locked: true },
+    'chapters/desktop': { title: '数学' },
+  }
+  for (const [query, keys] of [
+    ['甲', ['courses/a', 'courses/b']], ['乙', ['courses/a']], ['丙，A101', ['courses/a']],
+    ['习题', ['assignments/a']], ['数学', ['assignments/a']],
+  ] as const) expect(searchMobileRecords(records, query).matches.map(hit => hit.key)).toEqual(keys)
+  const many = Object.fromEntries(Array.from({ length: 81 }, (_, index) => [`todos/${index}`, { title: '共同' }]))
+  const result = searchMobileRecords(many, '共同')
+  expect(result.matches).toHaveLength(80)
+  expect(result.hasMore).toBe(true)
 })

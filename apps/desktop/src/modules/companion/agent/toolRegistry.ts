@@ -1,4 +1,5 @@
 import { withWriteReceipts } from '../../../state/writeReceipts'
+import { isBrowserNativeErrorCode } from '../../browser-connection/nativeError'
 import type { AgentApplicationServices } from './applicationServices'
 import type { AgentJsonSchemaProperty, AgentToolCall, AgentToolDefinition, AgentToolExecutionContext, AgentToolResult } from './types'
 
@@ -55,8 +56,9 @@ export class AgentToolRegistry {
     try {
       return { success: true, data: await withWriteReceipts(() => tool.execute(args, services, context)) }
     } catch (error) {
-      const browserCode=call.name.startsWith('browser.')&&error instanceof Error?(error as Error&{browserCode?:string}).browserCode:undefined
-      return { success: false, error: { code: 'ExecutionFailed', message: error instanceof Error ? error.message : '工具执行失败',...(['BROWSER_STALE','BROWSER_ACTION_BLOCKED','BROWSER_ACTION_UNKNOWN','BROWSER_NO_PROGRESS','BROWSER_PAGE_PENDING','BROWSER_BUDGET','BROWSER_ARGUMENT','BROWSER_SITE_PERMISSION'].includes(browserCode??'')?{browserCode}:{}) } }
+      const browserCode = call.name.startsWith('browser.') && error instanceof Error ? (error as Error & { browserCode?: string }).browserCode : undefined
+      const knownBrowserCode = browserCode && (isBrowserNativeErrorCode(browserCode) || browserCode === 'BROWSER_BUDGET')
+      return { success: false, error: { code: 'ExecutionFailed', message: error instanceof Error ? error.message : '工具执行失败', ...(knownBrowserCode ? { browserCode } : {}) } }
     }
   }
 }

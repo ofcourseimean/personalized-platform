@@ -5,3 +5,4 @@ export type OperationMemoryRequest = { mode: 'library' } | { mode: 'edit'; draft
 export function openOperationMemory(detail: OperationMemoryRequest) {
   window.dispatchEvent(new CustomEvent(operationMemoryEvent, { detail }))
 }
+export const operationTrainingEvent = 'yiyu:operation-training'

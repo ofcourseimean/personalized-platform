@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Records } from '@yiyu/sync'
 import type {
   Assignment,
@@ -36,13 +36,13 @@ export function PlannerPage({
       ? { collection: target.split('/')[0], key: target }
       : undefined,
   )
-  const [date, setDate] = useState(today()),
-    [month, setMonth] = useState(() => new Date())
+  const [date, setDate] = useState(() => target?.startsWith('calendar/') && typeof records[target]?.date === 'string' ? records[target].date : today()),
+    [month, setMonth] = useState(() => new Date(date + 'T12:00:00'))
   const [todoFilter, setTodoFilter] = useState<'pending' | 'done' | 'all'>('pending')
   const todos = rows<TodoItem>(records, 'todos').filter((todo) => todoVisible(todo, today()))
   const assignments = rows<Assignment>(records, 'assignments'),
     overview = assignmentOverview(assignments)
-  const appointments = rows<CalendarEvent>(records, 'calendar')
+  const appointments = useMemo(() => rows<CalendarEvent>(records, 'calendar'), [records])
   const courses = rows<Course>(records, 'courses').sort(
     (a, b) => a.day - b.day || a.period - b.period,
   )

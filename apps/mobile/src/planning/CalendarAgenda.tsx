@@ -1,3 +1,5 @@
+import { useMemo } from 'react'
+import { groupByDate } from '../../../desktop/src/modules/planner/daySummary'
 import type { CalendarEvent } from '../../../desktop/src/domain/models'
 import { calendarDates } from '../../../desktop/src/modules/planner/plannerDates'
 import { today } from '../data'
@@ -7,7 +9,8 @@ export function CalendarAgenda({ appointments, date, month, setDate, setMonth, e
   setDate(date: string): void; setMonth(month: Date): void
   edit(item: CalendarEvent): void; remove(key: string): void
 }) {
-  const selected = appointments.filter(item => item.date === date).sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''))
+  const byDate = useMemo(() => groupByDate(appointments), [appointments])
+  const selected = [...(byDate.get(date) ?? [])].sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''))
   return <div className="calendar-workspace">
     <section className="calendar-month" aria-label="月历">
       <div className="month-heading">
@@ -18,7 +21,7 @@ export function CalendarAgenda({ appointments, date, month, setDate, setMonth, e
       <div className="month-grid">
         {'一二三四五六日'.split('').map(day => <small key={day}>{day}</small>)}
         {calendarDates(month).map(day => {
-          const key = day.toLocaleDateString('sv-SE'), events = appointments.filter(item => item.date === key)
+          const key = today(day), events = byDate.get(key) ?? []
           return <button className={day.getMonth() !== month.getMonth() ? 'outside-month' : ''} aria-pressed={date === key} aria-label={key} key={key} onClick={() => setDate(key)}>
             <span className="calendar-day-number">{day.getDate()}</span>
             {!!events.length && <i/>}

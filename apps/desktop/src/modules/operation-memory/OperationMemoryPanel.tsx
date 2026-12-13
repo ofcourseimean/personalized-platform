@@ -4,8 +4,7 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { libraryRepository } from '../../infrastructure/libraryRepository'
 import type { OperationDraft } from '../../domain/operations/types'
 import { validateOperationDraft } from '../../domain/operations/method'
-import { operationMemoryEvent, type OperationMemoryRequest, openOperationMemory } from './events'
-import { operationTrainingEvent } from './turn'
+import { operationMemoryEvent, operationTrainingEvent, type OperationMemoryRequest, openOperationMemory } from './events'
 import { OperationEditor } from './OperationEditor'
 import { OperationLibrary } from './OperationLibrary'
 import { OperationRunner } from './OperationRunner'
@@ -17,10 +16,11 @@ export function OperationMemoryPanel() {
   const [screen, setScreen] = useState<Screen>()
   const [training, setTraining] = useState<string>()
   const [error, setError] = useState('')
-  const data = useLibraryStore(state => state.data)
+  const modules = useLibraryStore(state => state.data.settings.modules)
+  const operations = useLibraryStore(state => state.data.companion.operations)
   const saveStatus = useLibraryStore(state => state.saveStatus)
-  const status = moduleStatus(data.settings.modules, 'companion')
-  const active = data.companion.operations?.find(item => item.id === (screen && 'id' in screen ? screen.id : undefined))
+  const status = moduleStatus(modules, 'companion')
+  const active = operations?.find(item => item.id === (screen && 'id' in screen ? screen.id : undefined))
   useEffect(() => {
     if (!screen) return
     const previous = document.activeElement as HTMLElement | null

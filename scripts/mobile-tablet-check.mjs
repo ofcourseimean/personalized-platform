@@ -40,6 +40,7 @@ try {
         'courses/c1': { id: 'c1', title: '平板课表测试', day: 1, period: 1, teacher: '虚构', location: '东楼101', weeks: '1-16', note: '' },
         'calendar/c1': { id: 'c1', title: '上午讨论', date, time: '09:00', note: '本地虚构安排' },
         'calendar/c2': { id: 'c2', title: '下午整理', date, time: '15:00', note: '' },
+        'assignments/a1': { id: 'a1', title: '平板作业', subject: '空间几何', note: '', rules: [], periods: {} },
         'todos/t1': { id: 't1', title: '平板待办', repeat: 'none', note: '虚构' },
       }, 'current')
       tx.oncomplete = () => { db.close(); done() }
@@ -62,9 +63,15 @@ try {
     assert.ok(bounds.appTop >= -1 && bounds.footerVisible && bounds.overflow <= 2 && bounds.bodyOverflow <= 2 && bounds.footerGap >= -1, `${label}: no horizontal overflow or footer overlap ${JSON.stringify(bounds)}`)
   }
   const routes = ['回到日常画布', '课表', '日程', '待办', '作业', '日记', '心情与回望', '想法工坊', '和小鱼说话', '连接与设置']
-  for (const [width, height] of [[1440, 960], [960, 1440], [1920, 1280], [1100, 760], [800, 900], [600, 820], [390, 844], [320, 740], [1440, 450]]) {
+  for (const [width, height] of [[1440, 960], [960, 1440], [1920, 1280], [1100, 760], [1099, 760], [840, 900], [839, 900], [600, 820], [390, 844], [360, 800], [320, 740], [1440, 450]]) {
     await page.setViewportSize({ width, height })
-    for (const label of routes) { await open(label); await checkShell(`${width}x${height} ${label}`) }
+    for (const label of routes) {
+      await open(label)
+      await checkShell(`${width}x${height} ${label}`)
+      const showMargin = width >= 1100 && label !== '想法工坊'
+      assert.equal(await page.getByRole('button', { name: '切换大屏卷目' }).isVisible(), showMargin)
+      assert.equal(await page.getByRole('navigation', { name: '常用卷目' }).isVisible(), showMargin)
+    }
     console.log(`TABLET_LAYOUT_OK ${width}x${height}`)
   }
   await page.setViewportSize({ width: 1440, height: 960 })
@@ -106,6 +113,24 @@ try {
   await page.setViewportSize({ width: 1440, height: 960 })
   await checkShell('ideas after composing and resize')
   await page.screenshot({ path: resolve(output, 'ideas-wide.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open('课表')
+  await page.getByRole('button', { name: '搜索手机记录' }).click()
+  const searchInput = page.getByRole('searchbox', { name: '搜索关键词' })
+  await searchInput.fill('东楼１０１，虚构')
+  await page.getByRole('button', { name: /平板课表测试/ }).waitFor()
+  await searchInput.fill('空间几何')
+  await page.getByRole('button', { name: /平板作业/ }).click()
+  await page.getByRole('dialog').waitFor()
+  const nativeBack = () => page.evaluate(() => window.dispatchEvent(new Event('yiyu-back', { cancelable: true })))
+  await nativeBack()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await nativeBack()
+  assert.equal(await searchInput.inputValue(), '空间几何')
+  await page.getByRole('button', { name: /平板作业/ }).waitFor()
+  await nativeBack()
+  await page.getByRole('heading', { name: '这一周的课' }).waitFor()
+  await page.setViewportSize({ width: 1440, height: 960 })
   for (const mode of ['dark', 'light']) {
     await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
     await open('回到日常画布'); await checkShell(mode)
@@ -113,5 +138,5 @@ try {
   }
   assert.equal(errors.length, 0, errors.join('\n'))
   await context.close()
-  console.log('YIYU_TABLET_UI_OK: 9 viewport sizes × 10 routes, actual split calendar/diary, larger timetable, resizable editor/draft/focus, collapsible margin and focused ideas, light/dark/reduced motion')
+  console.log('YIYU_TABLET_UI_OK: 12 viewport sizes × 10 routes, actual split calendar/diary, larger timetable, resizable editor/draft/focus, collapsible margin, search return and focused ideas, light/dark/reduced motion')
 } finally { await browser?.close(); await new Promise(done => server.close(done)) }

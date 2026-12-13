@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { conflicts, heads } from '@yiyu/sync'
+import { conflicts, fetchTransport, heads, SyncHttpError } from '@yiyu/sync'
 import { getSnapshot, join, resolveVersion, sync } from '../repository'
 import type { Action } from './HomePage'
 import { CompanionSettings } from '../companion/CompanionSettings'
@@ -8,6 +8,7 @@ import { HubMigration } from '../components/HubMigration'
 import '../native'
 import { ConfigHandoffPanel } from '../../../desktop/src/modules/device-sync/config/ConfigHandoffPanel'
 import { mobileConfigHandoff } from '../configHandoff'
+import { DeviceSelfCheck } from '../../../desktop/src/modules/device-sync/DeviceSelfCheck'
 export function SettingsPage({
   snapshot,
   action,
@@ -21,9 +22,14 @@ export function SettingsPage({
     [message, setMessage] = useState('')
   const [inherit, setInherit] = useState(true)
   const [deviceName, setDeviceName] = useState('我的安卓设备')
+  const [joining, setJoining] = useState(false)
+  const handoff = state ? mobileConfigHandoff(state.config) : undefined
+  const selfCheck = <DeviceSelfCheck key={state ? `${state.config.device}/${state.config.url}` : 'unpaired'}
+    state={state} transport={fetchTransport} lastSync={lastSync} status={syncStatus}
+    captureError={snapshot.captureError} configAvailable={Boolean(handoff)} />
   return (
     <section className="connection">
-      <p className="eyebrow">在这里安顿，也随你同行</p>
+      <p className="eyebrow">一隅随行 · {window.YiyuMobile ? '安卓端' : '网页预览'} · DEC130</p>
       <h1>连接与设置</h1>
       {message && (
         <p className="notice" role="status">
@@ -34,13 +40,14 @@ export function SettingsPage({
         <h2>让一隅，随你同行</h2>
         {state ? (
           <>
-            <p>已连接 · {state.config.name}</p>
+            <p>已配对 · {state.config.name}</p>
             <button disabled={snapshot.busy} onClick={() => void action(sync)}>{snapshot.busy ? '正在同步…' : '现在同步'}</button>
+            {selfCheck}
             <HubMigration current={state.config.url} />
-            <ConfigHandoffPanel client={mobileConfigHandoff(state.config)}/>
+            {joining ? <p role="status">正在完成配对设置…</p> : <ConfigHandoffPanel client={handoff}/>}
             {snapshot.configError && <p className="footnote" role="status">{snapshot.configError}</p>}
             <p className="footnote">
-              {syncStatus === 'awaiting-application' ? '已收到修改，等待本机应用' : syncStatus === 'exchanging' || state.more ? '还有修改待交换' : lastSync ? `最近同步 ${new Date(lastSync).toLocaleTimeString()}` : '等待同步'} ·{' '}
+              {syncStatus === 'awaiting-application' ? '已收到修改，等待本机应用' : syncStatus === 'exchanging' || state.more ? `仍在追赶，已收到第 ${state.cursor} 条记录` : lastSync ? `最近同步 ${new Date(lastSync).toLocaleTimeString()}` : '等待同步'} ·{' '}
               {state.pending.length} 项待发送
             </p>
             {conflicts(state)
@@ -79,7 +86,7 @@ export function SettingsPage({
           <>
             <label>这台设备的称呼<input aria-label="设备名称" maxLength={60} value={deviceName} onChange={event => setDeviceName(event.target.value)}/></label>
             <label>
-              在电脑「数据管理」生成邀请，粘贴到这里
+              在电脑「设置 → 数据与同步 → 多端同步」点击「邀请另一台设备」，将邀请粘贴到这里
               <textarea
                 value={invitation}
                 onChange={(event) => setInvitation(event.target.value)}
@@ -90,18 +97,35 @@ export function SettingsPage({
             <label><input type="checkbox" checked={inherit} onChange={event => setInherit(event.target.checked)}/>连接后申请沿用对话模型配置（需已有设备批准）</label>
             <button
               className="primary"
-              disabled={!invitation.trim() || !deviceName.trim()}
+              disabled={joining || !invitation.trim() || !deviceName.trim()}
               onClick={() =>
                 void action(async () => {
-                  await join(invitation, deviceName.trim())
-                  setInvitation('')
-                  const connected = getSnapshot().state
-                  if (inherit && connected) await mobileConfigHandoff(connected.config)?.request(['model'], true)
+                  setJoining(true)
+                  setMessage('')
+                  try {
+                    await join(invitation, deviceName.trim())
+                    setInvitation('')
+                    const connected = getSnapshot().state
+                    if (inherit && connected) {
+                      const config = mobileConfigHandoff(connected.config)
+                      setMessage('已配对。请在「沿用已有配置」查看申请进度。')
+                      try {
+                        if (!config) setMessage('已配对，模型配置尚未接收。请在支持配置交接的 Android 安装版申请。')
+                        else await config.request(['model'], true)
+                      } catch (error) {
+                        setMessage(error instanceof SyncHttpError && error.status === 404
+                          ? '已配对，模型配置尚未接收。请更新中枢，再到「沿用已有配置」点「刷新交接状态」。'
+                          : '已配对，模型配置尚未接收。请到「沿用已有配置」刷新交接状态或重新申请。')
+                      }
+                    }
+                    void sync()
+                  } finally { setJoining(false) }
                 })
               }
             >
               连接我的中枢
             </button>
+            {selfCheck}
           </>
         )}
         <p className="footnote">

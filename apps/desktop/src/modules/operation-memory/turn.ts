@@ -8,7 +8,9 @@ import { assertOperationAccess } from './services'
 import { learnSuccessfulOperation, verifiedBrowserMethodResult, type OperationEvidence } from './automaticLearning'
 import { verifyTaskToolOutcome } from '../task-kernel/taskOutcome'
 
-export const operationTrainingEvent = 'yiyu:operation-training'
+import { operationTrainingEvent } from './events'
+
+export { operationTrainingEvent } from './events'
 export function prepareOperationTurn(selection: OperationSelection) {
   assertOperationAccess()
   const data = useLibraryStore.getState().data

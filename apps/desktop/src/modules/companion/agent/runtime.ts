@@ -18,6 +18,7 @@ import { browserTaskPrompt } from '../../browser-connection/taskGoal'
 import { isBrowserConnectionCheck } from '../../browser-connection/taskIntent'
 import { BrowserQueryFlow, browserPurposeBlock, unboundBrowserToolBlock } from '../../browser-connection/queryFlow'
 import { BrowserJourneyFlow, type BrowserOutcome } from '../../browser-connection/journeyFlow'
+import type { BrowserInterruption } from '../../browser-connection/taskInterruption'
 import { PublicSiteFlow } from '../../browser-connection/publicSiteFlow'
 import { librarySeatOrigin, prepareLibrarySeatQuery } from '../../browser-connection/librarySeats'
 import { AttachmentFlow } from '../../browser-connection/attachmentFlow'
@@ -122,12 +123,13 @@ export async function runAgent(input: RunAgentInput) {
   let browserFlow: BrowserQueryFlow | undefined
   let incompleteEvidence = false
   let actionUncertain = false
-  const browserState = (): { browserOutcome?: BrowserOutcome; browserActionUncertain?: boolean } => {
+  let browserInterruption: BrowserInterruption | undefined
+  const browserState = (): { browserOutcome?: BrowserOutcome; browserActionUncertain?: boolean; browserInterruption?: BrowserInterruption } => {
     if (!browserFlow) return {}
     const browserActionUncertain = actionUncertain || browserFlow.observationOnly
     const browserOutcome: BrowserOutcome = execution.phase === 'verified' && !incompleteEvidence && !browserJourney?.partial
       ? 'verified' : incompleteEvidence || browserJourney?.anyVerified ? 'partial' : browserActionUncertain ? 'uncertain' : 'needs_user'
-    return { browserOutcome, ...(browserActionUncertain ? { browserActionUncertain: true } : {}) }
+    return { browserOutcome, browserInterruption, ...(browserActionUncertain ? { browserActionUncertain: true } : {}) }
   }
   const browserSteps = BROWSER_AGENT_LIMITS.requests + (browserTask?.downloadAllowed ? 2 : 0)
   const execution=new ExecutionSession(browserTask?'browser':input.operation?.scope==='public_web'?'public_web':'application',browserTask?browserSteps:16)
@@ -507,14 +509,17 @@ export async function runAgent(input: RunAgentInput) {
     if (['browser.verify','browser.verify_collection'].includes(call.name) && result.success) {
       const verified = result.data as { answer?: string; goalVerified?: boolean; partial?: boolean }
       incompleteEvidence = verified.partial === true
-      if (browserJourney && verified.goalVerified !== true) return finishLocal('这一站没有返回可核对的证据。', true)
+      if (verified.goalVerified !== true) return finishLocal('这一站没有返回可核对的证据。', true)
       if (browserJourney && continueJourney(verified.answer ?? '', incompleteEvidence)) continue
       if (!browserFlow?.observationOnly) execution.transition('verified')
       return finishLocal(browserJourney ? verified.answer ?? '' : '')
     }
     if (purposeBlock) return finishLocal(purposeBlock, Boolean(browserBlock(call.name)))
     const browserNext = browserFlow?.advance(call, result)
-    if (browserNext?.reply) return finishLocal(browserNext.reply)
+    if (browserNext?.reply) {
+      browserInterruption = browserNext.interruption
+      return finishLocal(browserNext.reply)
+    }
     if (browserNext?.nextCall) {
       messages.push({ role: 'assistant', content: '', toolCallId: call.id, toolName: call.name, toolCall: call }, toolResultMessage(call, result))
       if (browserNext.instruction) messages.push({ role: 'system', content: browserNext.instruction })

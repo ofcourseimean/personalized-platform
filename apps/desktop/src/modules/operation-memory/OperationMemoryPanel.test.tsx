@@ -52,12 +52,21 @@ describe('reviewable methods UI', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     window.removeEventListener(takeoverRequestEvent, listener)
   })
-  it('stops a pending request when closed and ignores its late content', async () => {
-    let release!: (value: string) => void
-    calls.send.mockImplementation(async (_message, options) => { await new Promise<string>(resolve => { release = resolve }); if (options.signal.aborted) throw new Error('cancelled'); return 'LATE-BODY' })
+  it('cancels before the lazy executor starts', async () => {
     render(<OperationMemoryPanel />); chooseMethod()
     fireEvent.change(screen.getByRole('textbox', { name: '本次关键词' }), { target: { value: '信息' } })
     fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '开始本次任务' }))
+    fireEvent.click(screen.getByRole('button', { name: '停止并关闭操作记忆' }))
+    await waitFor(() => expect(useLibraryStore.getState().data.companion.operations![0].runs[0]?.status).toBe('cancelled'))
+    expect(calls.send).not.toHaveBeenCalled()
+  })
+  it('stops a pending request when closed and ignores its late content', async () => {
+    let release!: (value: string) => void
+    calls.send.mockImplementation(async () => { await new Promise<string>(resolve => { release = resolve }); return 'LATE-BODY' })
+    render(<OperationMemoryPanel />); chooseMethod()
+    fireEvent.change(screen.getByRole('textbox', { name: '本次关键词' }), { target: { value: '信息' } })
+    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: '开始本次任务' }))
+    await waitFor(() => expect(release).toBeTypeOf('function'))
     fireEvent.click(screen.getByRole('button', { name: '停止并关闭操作记忆' }))
     await act(async () => release(''))
     await waitFor(() => expect(useLibraryStore.getState().data.companion.operations![0].runs[0].status).toBe('cancelled'))

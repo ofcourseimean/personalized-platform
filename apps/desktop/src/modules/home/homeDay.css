@@ -1,0 +1,28 @@
+.home-greeting { margin-bottom: 22px; }
+.home-greeting > p { margin: 0 0 7px; color: var(--accent-strong); font-size: 12px; }
+.home-greeting h1 { margin: 0; font: 500 clamp(25px, 3vw, 38px)/1.3 var(--serif); }
+.home-day, .home-resume { margin-bottom: 20px; border-block-start: 1px solid var(--line); }
+.home-day-group > header, .home-resume { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.home-day-group > header { margin-block: 5px 0; }
+.home-day-group h2, .home-resume h2 { margin: 0; font: 500 18px/1.35 var(--serif); overflow-wrap: anywhere; }
+.home-day-group h2 span { margin-left: 4px; color: var(--ink-soft); font-size: 12px; }
+.home-day-row, .home-day-link { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ink); text-align: start; background: transparent; }
+.home-day-row { width: 100%; padding: 5px 8px; border-radius: 6px; border-bottom: 1px solid var(--line); }
+.home-day-row:hover, .home-day-link:hover { background: var(--surface-soft); }
+.home-day-row > small { width: 4rem; flex-shrink: 0; color: var(--ink-soft); }
+.home-day-row > strong { font: 500 14px var(--serif); overflow-wrap: anywhere; }
+.home-day-row:only-of-type > strong { font-size: 17px; }
+.home-day-row > svg { flex-shrink: 0; color: var(--accent); }
+.home-day-link { padding-inline: 8px; border-radius: 6px; color: var(--accent-strong); font-size: 12px; }
+.home-day-link.secondary { color: var(--ink-soft); }
+.home-day-empty { margin: 12px 0 0; color: var(--ink-soft); font-size: 13px; }
+.home-day-actions { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; }
+.home-resume { padding-top: 12px; }
+.home-resume p { margin: 4px 0; color: var(--ink-soft); font-size: 12px; }
+.home-resume-preview { flex-basis: 100%; color: var(--ink-soft); font-size: 12px; }
+.home-resume-preview summary { width: max-content; min-height: 32px; line-height: 32px; cursor: pointer; }
+.home-resume-preview > p { overflow-wrap: anywhere; }
+.home-day :focus-visible, .home-resume :focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .home-resume button { transition: none; transform: none; }
+}

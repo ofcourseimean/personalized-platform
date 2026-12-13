@@ -3,6 +3,7 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { createPrivacyProtectedProvider, type PrivacyReviewRequest } from '../privacy'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
 import { routeBrowserTurn } from '../browser-connection/semanticSiteRouting'
+import { browserInterruptionMessages } from '../browser-connection/taskInterruption'
 import { AgentPermissionEngine, buildAgentAccess, buildAgentContext, createCompanionToolRegistry, runAgent } from './agent'
 import { remoteRegistry, remoteReceipt, type RemoteAction } from './agent/remoteScope'
 import type { AgentPermissionRequest } from './agent/types'
@@ -19,7 +20,13 @@ interface RemoteOptions {
 
 // No local conversation history, pending selections, training, or follow-up handlers.
 export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptions): Promise<ReturnType<typeof remoteReceipt>> {
-  const { signal, action, requestPrivacyReview } = options
+  const { signal, action } = options
+  let privacyDeclined = false
+  const requestPrivacyReview = async (request: PrivacyReviewRequest) => {
+    const allowed = await options.requestPrivacyReview(request)
+    privacyDeclined ||= !allowed
+    return allowed
+  }
   const message = goal.trim()
   if (!message) return { phase: 'failed', answer: '缺少代办目标。' }
   signal?.throwIfAborted()
@@ -39,7 +46,7 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
   const services = createLiveCompanionApplicationServices(data, access, requestPrivacyReview, signal, message, chosen)
   const browser = services.browserTaskGoal
   if (action === 'browser_query' && browser?.downloadAllowed) {
-    return { phase: 'waiting', answer: '查询只允许浏览。下载文件请改用需要确认的跨端代办。' }
+    return { phase: 'waiting', browserInterruption: 'permission', answer: '查询只允许浏览。下载文件请改用需要确认的跨端代办。' }
   }
   const browserGuard = browser && data.companion.browser?.enabled ? services.assertBrowserAuthority : undefined
   const assertAuthority = () => {
@@ -75,9 +82,14 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
     }),
     signal, assertAllowed, requestPermission: options.requestPermission,
     onAudit: entry => useLibraryStore.getState().addCompanionAudit([entry]),
+  }).catch((error: unknown) => {
+    assertAllowed()
+    if (privacyDeclined) return undefined
+    throw error
   })
   signal?.throwIfAborted()
-  const receipt = remoteReceipt(result)
+  if (!result) return { phase: 'waiting', browserInterruption: 'privacy_review', answer: browserInterruptionMessages.privacy_review }
+  const receipt = remoteReceipt(result, action, privacyDeclined)
   if (action === 'browser_query' && browserGuard && receipt.phase === 'completed' && options.onVerifiedBrowserResult) {
     assertAllowed()
     options.onVerifiedBrowserResult({ text: receipt.answer, assertAuthority() {
