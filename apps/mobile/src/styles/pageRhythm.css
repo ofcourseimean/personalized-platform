@@ -46,3 +46,23 @@
     padding: 0; text-decoration: underline; text-underline-offset: 5px;
   }
 }
+
+:root .mobile-app .page-content > :is(.folio-diary,.mood-page,.connection,.planner-page) {
+  & .diary-open-page, & .mood-entry {
+    background:var(--surface); padding:18px clamp(10px,3vw,26px); border-radius:4px 10px 8px 4px;
+    border:1px solid var(--line); box-shadow:0 10px 24px -14px #45382936;
+  }
+  & .diary-open-page { border-left:4px double var(--line); }
+  & .mood-entry { margin-top:16px; }
+  & .mood-grid button { border-radius:18px 18px 6px 6px; padding-inline:0; }
+  & .mood-grid button i {
+    width:20px; height:20px; border-radius:46% 54% 60% 40%;
+    background:radial-gradient(ellipse at 70% 65%,var(--mood-color) 35%,transparent 105%);
+  }
+  & .mood-grid button[data-chosen] {
+    background:color-mix(in srgb,var(--mood-color) 21%,transparent);
+    & i::after { content:'✓'; display:block; color:#2a2822; font:600 14px/20px system-ui; }
+  }
+  & .paper-card > h2, & .section-heading > h2 { border-left:3px solid var(--heading-ink); padding-left:10px; }
+  & .schedule-table [data-today] { background:color-mix(in srgb,var(--accent) 12%,var(--paper)); }
+}

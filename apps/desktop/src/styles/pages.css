@@ -52,49 +52,6 @@
   }
 }
 
-/* 一条纸面阅读流，色点和线条区分时段。 */
-.home-view.scroll-view {
-  & > :is(.home-day,.home-resume,.home-mood-card,.morning-question-card) {
-    background: transparent;
-    border: 0;
-    border-top: 1px solid var(--page-rule);
-    border-radius: 0;
-    box-shadow: none;
-    margin: 0;
-    padding: var(--section-space) 0;
-  }
-  & .home-day-empty { margin-top: 0; font-size: 15px; }
-  & .home-day-link, & .home-resume :is(p,summary) { font-size: 13px; }
-  & .home-mood-periods { gap: 0; }
-  & .home-mood-periods article {
-    padding: 12px clamp(10px,1.3vw,21px);
-    border: 0;
-    box-shadow: none;
-    border-radius: 0;
-    background: transparent;
-  }
-  & .home-mood-periods article.suggested::before { content: none; }
-  & .home-mood-periods article.suggested strong::before {
-    content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
-    margin: 0 6px 2px 0; background: var(--accent);
-  }
-  & .home-mood-periods strong { font-size: 14px; }
-  & .home-mood-periods small, & .mood-reflection-header > span { font-size: 11px; }
-  & .home-mood-periods article > button, & .mood-day-switch button { font-size: 12px; min-height: 32px; }
-  & .morning-question-card::before { content: none; }
-  & .morning-question-card > :is(header,div) { padding-inline: 0; }
-  & .morning-question-card > header { padding-top: 0; }
-  & .morning-question-pending { font-size: 13px; }
-  @media (min-width: 1181px) {
-    & .home-mood-periods article + article { border-left: 1px solid var(--page-rule); }
-    & .home-mood-periods article:first-child { padding-left: 0; }
-  }
-  @media (max-width: 1180px) {
-    & .home-mood-periods { grid-template-columns: 1fr; }
-    & .home-mood-periods article + article { border-top: 1px solid var(--line); }
-  }
-}
-
 /* 表格和编辑纸保留实体边缘，旁注与清单用分隔线。 */
 .planner-view.scroll-view {
   & :is(.calendar-agenda,.course-editor,.today-courses,.agenda-journal) {

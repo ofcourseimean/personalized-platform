@@ -1,0 +1,136 @@
+/* 同一张桌面上，纸、题签和页边注分三个层次。 */
+.scroll-view:is(.home-view,.todo-view,.planner-view,.diary-view,.experiences-view,.help-view,.settings-view) {
+  --paper-shadow: 0 1px 2px #3326110b, 0 10px 28px -12px #33261122;
+  --paper-light: linear-gradient(118deg, var(--surface), var(--panel-solid));
+  --book-face: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+  & > :is(.page-header,.home-greeting) h1 { font-family: var(--book-face); letter-spacing: .06em; }
+  & :is(.month-card,.schedule-board,.journal-editor,.todo-compose,.home-mood-card) {
+    background: var(--paper-light);
+    box-shadow: var(--paper-shadow);
+    border: 1px solid var(--line);
+    border-radius: 5px 12px 10px 5px;
+  }
+}
+.home-view.scroll-view {
+  --gutter: clamp(16px,2.3vw,34px);
+  & > .home-greeting { margin-bottom: 14px; }
+  & .home-day { padding: 8px 0; margin-bottom: 12px; }
+  & .home-day:has(.home-day-empty) { display:flex; flex-wrap:wrap; gap: 4px 28px; align-items:center; }
+  & .home-day-empty { margin: 0; color:var(--page-note); font-size:15px; }
+  & .home-day-actions { margin:0; }
+  & .home-day-link, & .home-resume :is(p,summary) { font-size:13px; }
+  & .home-mood-card { padding: 21px var(--gutter) 12px; margin:0 0 22px; }
+  & .home-mood-card > header { flex-wrap:wrap; gap:12px; margin:0; }
+  & .home-mood-card h2 { font:500 19px/1.5 var(--book-face); }
+  & .home-mood-card .eyebrow { margin:0 0 5px; color:var(--accent-strong); font-size:12px; letter-spacing:.14em; }
+  & .mood-day-switch button, & .mood-record-date input { font-size:12px; min-height:34px; }
+  & .day-shore { margin:0 calc(-1 * var(--gutter)) 5px; }
+  & .home-mood-periods { gap:0; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  & .home-mood-periods article {
+    display:grid; grid-template-columns:minmax(0,1fr) auto;
+    border:0; border-radius:0; padding:4px var(--gutter); gap:5px; background:none;
+    &:first-child { padding-left:0; }
+    &:last-child { padding-right:0; }
+    & + article { border-left:1px solid var(--page-rule); }
+    &::before { content:none; }
+    & strong { font:500 16px var(--book-face); }
+    & small { font-size:12px; line-height:1.6; }
+    & em { font:12px var(--serif); color:var(--accent-strong); margin-left:8px; }
+    & .mood-blend-bar { grid-row:2; height:6px; }
+    & button {
+      grid-area:1/2; padding:7px 12px; min-height:35px; font-size:13px;
+      background:var(--surface-soft); color:var(--accent-strong);
+    }
+    &.suggested button, & button:hover { color:var(--surface); background:var(--accent-strong); }
+  }
+  & .mood-editor { border:0; padding:14px 0; background:transparent; }
+  & .mood-choice-grid button {
+    color:var(--ink); background:transparent; font-size:14px; padding:10px;
+    grid-template-columns:16px 1fr 14px;
+    &:hover:not(:disabled), &:has(b:not(:empty)) { background:color-mix(in srgb,var(--mood-color) 18%,transparent); }
+    & i { width:15px; height:15px; box-shadow:0 0 9px color-mix(in srgb,var(--mood-color) 45%,transparent); }
+  }
+  & .mood-editor :is(b,header strong,footer button) { font-size:13px; }
+  & .home-resume {
+    border:0; padding: 2px 0 2px 20px; border-left:3px solid var(--accent-soft);
+    & > div { min-width:0; }
+    & h2 { font-family:var(--book-face); }
+    & .primary-button { background:transparent; color:var(--accent-strong); }
+    & .primary-button:hover { background:var(--accent-soft); }
+  }
+  & .morning-question-card {
+    border:0; border-radius:4px; box-shadow:none;
+    background:linear-gradient(100deg,color-mix(in srgb,var(--sage) 14%,var(--surface)),transparent);
+    & h2 { font-family:var(--book-face); }
+  }
+  & .morning-question-pending { font-size:13px; }
+  @media (max-width:1000px) {
+    & .home-mood-periods article { grid-template-columns:100%; align-content:start; padding:4px 10px; }
+    & .home-mood-periods article button { grid-area:3/1; justify-self:start; }
+    & .mood-choice-grid { grid-template-columns:repeat(3,1fr); }
+  }
+}
+.diary-view.scroll-view .journal-editor {
+  border-left:4px double var(--page-rule);
+  box-shadow: inset 12px 0 14px -14px var(--accent-soft), 3px 4px var(--panel-solid), var(--paper-shadow);
+}
+.todo-view.scroll-view {
+  & .todo-compose { border-left:3px solid var(--sage); }
+  & .todo-empty { padding:32px 0; color:var(--page-note); }
+  & .todo-empty p { font:16px var(--book-face); }
+  & .todo-empty button { display:inline-flex; align-items:center; gap:6px; padding:10px 14px; color:var(--accent-strong); background:none; border-bottom:1px dashed var(--accent); }
+}
+.planner-view.scroll-view {
+  & .month-grid > button[aria-current=date] > span:first-child { outline:1px solid var(--accent-strong); outline-offset:2px; border-radius:50%; }
+  & .month-grid > button.selected > span:first-child { background:var(--accent-strong); color:var(--surface); }
+  & .calendar-agenda { padding-left:18px; border-left:1px solid var(--page-rule); }
+}
+.help-view.scroll-view .guide-list details:is([open],:hover) { background:color-mix(in srgb,var(--surface) 72%,transparent); }
+.help-view.scroll-view .guide-list details { padding-inline:12px; }
+.settings-view.scroll-view .settings-title h2, .help-view.scroll-view .help-card > header h2 {
+  border-left:3px solid var(--accent); padding-left:12px; font-family:var(--book-face);
+}
+.experiences-view.scroll-view .keepsake-ticket {
+  background:linear-gradient(160deg,var(--surface) 45%,var(--accent-soft));
+  & svg { color:var(--accent-strong); }
+  & i { color:var(--accent-strong); border-block:1px dashed var(--accent); width:100%; padding:10px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .keepsake-ticket { transition: transform .3s ease; }
+  .keepsake-ticket:hover { transform:rotate(1deg) translateY(-5px); }
+  .home-view .mood-choice-grid button i { transition:transform .22s; }
+  .home-view .mood-choice-grid button:hover i { transform:scale(1.22); }
+}
+
+/* 一枚压在日期旁的叶签，只在页眉空白处出现。 */
+.diary-view.scroll-view {
+  & .journal-date-row {
+    gap:12px;
+    &::after { content:''; flex:1; height:60px; background:url('./pressedLeaf.svg') right center/contain no-repeat; }
+    & span { order:1; padding:5px 7px; color:var(--accent-strong); border:1px solid currentColor; border-radius:4px; font:14px var(--book-face); }
+    & label, & input { font-size:13px; }
+  }
+  & .journal-editor { min-width:0; }
+  & .journal-title { width:100%; min-width:0; font-family:var(--book-face); }
+  & .journal-editor > textarea { font-size:16px; line-height:2; }
+  & .journal-editor footer small { font-size:12px; }
+}
+.todo-view.scroll-view {
+  & .todo-compose-main > input { border-bottom:1px dashed var(--page-rule); font-size:16px; }
+  & .todo-compose :is(input[type=date],select) { font-size:13px; }
+  & .todo-fields input { font-size:15px; }
+  & .todo-check:not(:disabled):hover { color:var(--sage); }
+}
+.home-view.scroll-view .home-mood-periods article > div { min-width:0; }
+.home-view.scroll-view .home-mood-periods article > button::after { content:''; position:absolute; inset:0; }
+.home-view.scroll-view .home-mood-periods article:has(button:focus-visible) { outline:1px dashed var(--accent); }
+.home-view.scroll-view {
+  & .mood-choice-grid button:disabled { opacity:.72; }
+  & .mood-choice-grid button:disabled:has(b:not(:empty)) { opacity:1; }
+  & .mood-point-slots button { font-size:14px; }
+  & .home-mood-periods article small { white-space:normal; overflow-wrap:anywhere; }
+  & .home-mood-periods article { grid-template-rows:1fr 6px; }
+  @media (max-width:1000px) {
+    & .home-mood-periods article { grid-template-rows:1fr 6px auto; }
+  }
+}

@@ -1,0 +1,27 @@
+.day-shore {
+  --sun-x: 17%;
+  --sky: #edb474;
+  position: relative;
+  isolation: isolate;
+  height: clamp(95px, 10vw, 156px);
+  background: radial-gradient(ellipse 38% 95% at var(--sun-x) 45%, color-mix(in srgb, var(--sky) 35%,transparent), transparent),
+    linear-gradient(transparent, #82a5a719 55%, transparent);
+  pointer-events: none;
+  mask-image: linear-gradient(transparent, black 16%, black 77%, transparent);
+}
+.day-shore[data-period=afternoon] { --sun-x: 50%; --sky: #e9bb65; }
+.day-shore[data-period=evening] { --sun-x: 80%; --sky: #d68966; }
+.day-shore::after { content: ''; position: absolute; inset: 0; background: url('./dayShore.svg') center / 100% 100% no-repeat; }
+.day-shore[data-period]::before {
+  content: ''; position: absolute; top: 29%; left: var(--sun-x); transform: translate(-50%,-50%);
+  height: 24%; aspect-ratio: 1; border-radius: 50%; background: var(--sky);
+  box-shadow: 0 0 0 6px #fff9de38, 0 0 32px var(--sky);
+}
+.day-shore[data-period=afternoon]::before { top: 25%; }
+.day-shore { display:grid; grid-template-columns:repeat(3,1fr); }
+.day-shore > span {
+  opacity:.38; filter:blur(10px);
+  mask-image:radial-gradient(ellipse 63% 62% at 50% 43%, black, transparent);
+}
+.day-shore::before { z-index:1; }
+.day-shore::after { z-index:2; }

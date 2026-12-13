@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatLocalDate } from '../../domain/localDate'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import type { MoodEntry, MoodKind, MoodPeriod } from '../../domain/models'
+import { DayShore } from './DayShore'
 import { MoodBlendBar } from './MoodBlendBar'
 import { MoodStats } from './MoodStats'
 import { currentMoodPeriod, moodByKind, moodOptions, moodPeriodById, moodPeriods } from './moodConfig'
-import { collapseMoodPoints, expandMoodPoints, moodGradientStyle, moodSummary } from './moodUtils'
+import { collapseMoodPoints, expandMoodPoints, moodSummary } from './moodUtils'
 
 export function HomeMoodCard({ date, entries, onSave, onDelete }: {
   date: string
@@ -37,11 +38,6 @@ export function HomeMoodCard({ date, entries, onSave, onDelete }: {
   }, [navigation, date])
 
   const dayEntries = entries.filter((entry) => entry.date === targetDate)
-  const dayPoints = useMemo(() => dayEntries.reduce((points, entry) => {
-    Object.entries(entry.points).forEach(([kind, count]) => { points[kind as MoodKind] = (points[kind as MoodKind] ?? 0) + (count ?? 0) })
-    return points
-  }, {} as MoodEntry['points']), [dayEntries])
-
   const begin = (period: MoodPeriod) => {
     const entry = dayEntries.find((item) => item.period === period)
     setDraft({ date: targetDate, period, allocation: entry ? expandMoodPoints(entry.points) : [] })
@@ -73,12 +69,22 @@ export function HomeMoodCard({ date, entries, onSave, onDelete }: {
           </div>
           <input ref={dateInput} type="date" aria-label="选择心情记录日期" value={targetDate} max={date} onChange={(event) => chooseDate(event.target.value)} />
         </div>
-        {dayEntries.length > 0 && <div className="mood-aura" style={moodGradientStyle(dayPoints)} aria-hidden="true" />}
       </header>
+      <DayShore entries={dayEntries} current={isToday ? suggested : undefined} />
       <div className="home-mood-periods">
         {moodPeriods.map((period) => {
           const entry = dayEntries.find((item) => item.period === period.id)
-          return <article className={isToday && period.id === suggested ? 'suggested' : ''} key={period.id}><div><strong>{period.label}</strong><small>{entry ? moodSummary(entry.points) : period.range}</small></div>{entry ? <MoodBlendBar points={entry.points} /> : <span className="mood-empty-bar" />}<button type="button" onClick={() => begin(period.id)}>{entry ? <Pencil size={13} /> : <Plus size={13} />}{entry ? '修改' : '记录'}</button></article>
+          const current = isToday && period.id === suggested
+          return <article className={current ? 'suggested' : ''} key={period.id}>
+            <div>
+              <strong>{period.label}{current && <em>此刻</em>}</strong>
+              <small>{entry ? moodSummary(entry.points) : period.range}</small>
+            </div>
+            {entry && <MoodBlendBar points={entry.points} />}
+            <button type="button" onClick={() => begin(period.id)}>
+              {entry ? <Pencil size={13} /> : <Plus size={13} />}{entry ? '修改' : '记录'}
+            </button>
+          </article>
         })}
       </div>
 

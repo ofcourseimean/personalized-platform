@@ -222,7 +222,9 @@ try {
   await page.getByLabel('这一天').fill('窗外是远山。手机续写，不改变旧资料。')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByText('窗外是远山。手机续写，不改变旧资料。', { exact: true }).waitFor()
-  await open('心情与回望')
+  await open('回到日常画布')
+  await page.getByRole('button', { name: '下午，记录心情' }).click()
+  await page.locator('.mood-writing').getByRole('button', { name: '下午', pressed: true }).waitFor()
   for (let i = 0; i < 5; i++)
     await page.getByRole('button', { name: '开心 ' + i + '点', exact: true }).click()
   await page.getByRole('button', { name: '记下五点', exact: true }).click()
@@ -232,6 +234,11 @@ try {
     path: resolve(output, 'moods-light.png'),
     fullPage: true,
   })
+  await open('回到日常画布')
+  await page.getByRole('button', { name: '下午，修改心情' }).click()
+  await page.getByRole('button', { name: '开心 5点', exact: true }).waitFor()
+  await page.locator('.mood-writing').getByRole('button', { name: '早上' }).click()
+  await page.getByRole('button', { name: '开心 0点', exact: true }).waitFor()
   await open('想法工坊')
   await page.getByLabel('写下最初的念头').fill('想把时间留给重要的事')
   await page.getByRole('button', { name: /从这一念开始/ }).click()

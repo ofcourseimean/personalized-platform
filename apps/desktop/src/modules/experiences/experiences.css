@@ -43,7 +43,7 @@
 .art-place { aspect-ratio: 4 / 5; background-image: radial-gradient(circle at 95% 5%, hsl(var(--art-hue) 25% 85% / .4), transparent 70%); }
 .art-place svg { width: 90%; opacity: .5; flex-shrink: 0; }
 .experience-empty { text-align: center; padding: 38px 15px 44px; color: var(--ink-soft); }
-.experience-empty > div { display: inline-grid; place-items: center; width: 92px; height: 124px; border: 1px solid var(--line); background: var(--experience-paper); box-shadow: 6px 6px 0 var(--accent-soft); transform: rotate(-5deg); margin: 8px 0 28px; }
+.experience-empty > .keepsake-ticket { display: inline-grid; place-items: center; width: 118px; height: 152px; border: 1px solid var(--line); background: var(--experience-paper); box-shadow: 6px 6px 0 var(--accent-soft); transform: rotate(-5deg); margin: 8px 0 28px; }
 .experience-empty span { color: var(--accent); font-size: 25px; }
 .experience-empty i { font: 14px var(--serif); font-style: normal; }
 .experience-empty h2 { font: 500 20px var(--serif); }

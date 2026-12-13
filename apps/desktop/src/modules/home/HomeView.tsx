@@ -56,6 +56,8 @@ export function HomeView() {
 
       <TodayDesk now={now} writingEnabled={writingEnabled} />
 
+      <HomeMoodCard date={formatLocalDate(now)} entries={data.planner.moodEntries} onSave={saveMoodEntry} onDelete={deleteMoodEntry} />
+
       {writingEnabled && <section className="home-resume" aria-label="继续写作">
         <div>
           <h2>{latestChapter?.title || activeWork?.title || '新建作品'}</h2>
@@ -67,8 +69,6 @@ export function HomeView() {
         </div>
         {latestChapter && (latestChapter.summary || latestChapter.plainText) && <details className="home-resume-preview"><summary>章节预览</summary><p>{latestChapter.summary || latestChapter.plainText.slice(0, 70)}</p></details>}
       </section>}
-
-      <HomeMoodCard date={formatLocalDate(now)} entries={data.planner.moodEntries} onSave={saveMoodEntry} onDelete={deleteMoodEntry} />
 
       {writingEnabled && (
       <section className={`morning-question-card ${dailyQuestion?.tone === 'sharp' ? 'sharp' : ''}`}>

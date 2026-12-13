@@ -24,3 +24,6 @@
   .diary-date-strip { flex-direction: column; max-height: 60dvh; }
   .diary-date-strip button { flex: 0 0 auto; }
 }
+.folio-diary .diary-open-page > header::after {
+  content:''; flex:1; min-width:48px; height:42px; background:url('../../../desktop/src/styles/pressedLeaf.svg') right center/contain no-repeat;
+}
