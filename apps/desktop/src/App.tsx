@@ -18,6 +18,7 @@ import './styles/diary.css'
 import './styles/answerBook.css'
 import './styles/companion.css'
 import './styles/morningQuestion.css'
+import './styles/pages.css'
 
 const ListeningRuntime = lazy(() => import('./modules/music-companion/ListeningRuntime').then(module => ({ default: module.ListeningRuntime })))
 const LyricsWindow = lazy(() => import('./modules/music-companion/lyrics-window/LyricsWindow').then(module => ({ default: module.LyricsWindow })))

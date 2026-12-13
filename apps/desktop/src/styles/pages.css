@@ -1,0 +1,206 @@
+/* 普通内容页共享版心。独立工作区、沉浸页与浮窗保留自己的尺度。 */
+.scroll-view:is(.home-view,.todo-view,.planner-view,.diary-view,.settings-view,.help-view,
+  .records-view,.timeline-view,.experiences-view,.assets-view,.music-view) {
+  --page-rule: color-mix(in srgb, var(--ink) 17%, transparent);
+  --page-note: color-mix(in srgb, var(--ink) 24%, var(--ink-soft));
+  --page-inset: clamp(20px, 4vw, 64px);
+  --section-space: clamp(18px, 2vw, 28px);
+  --ink-faint: var(--page-note);
+  --page-radius: 8px;
+  --page-title: 500 clamp(26px, 2.4vw, 34px)/1.35 var(--serif);
+  padding: clamp(24px, 3vw, 44px) var(--page-inset) 64px;
+  margin-inline: auto;
+  max-width: 1260px;
+  color: var(--ink);
+
+  &.planner-view, &.assets-view { max-width: 1440px; }
+  &.diary-view, &.todo-view { max-width: 1080px; }
+  & > :is(.page-header,.home-greeting) {
+    max-width: none;
+    width: 100%;
+    margin: 0 0 var(--section-space);
+    padding: 0;
+    gap: 16px;
+    align-items: center;
+    & h1 { margin: 0; font: var(--page-title); letter-spacing: .035em; }
+    & .eyebrow {
+      margin: 0 0 7px;
+      color: var(--accent-strong);
+      font: 500 12px/1.6 var(--serif);
+      letter-spacing: .1em;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    & .eyebrow::before {
+      content: '';
+      flex: none;
+      width: 24px;
+      height: 1px;
+      background: var(--accent);
+    }
+    & > div > p:last-child:not(.eyebrow) { margin-top: 6px; color: var(--page-note); font: 13px/1.65 var(--serif); }
+  }
+  & :is(.primary-button,.ghost-button) { border-radius: var(--page-radius); box-shadow: none; font-size: 13px; }
+  & .primary-button { background: var(--accent-strong); color: var(--surface); }
+  & .primary-button:hover { background: color-mix(in srgb,var(--accent-strong) 82%,var(--ink)); }
+  & :is(button,a,summary,input,textarea,select):focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+  & :is(.month-card,.schedule-board,.journal-editor,.todo-compose,.record-card,.asset-card) {
+    border-radius: var(--page-radius);
+    box-shadow: none;
+    border-color: var(--page-rule);
+  }
+}
+
+/* 一条纸面阅读流，色点和线条区分时段。 */
+.home-view.scroll-view {
+  & > :is(.home-day,.home-resume,.home-mood-card,.morning-question-card) {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--page-rule);
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+    padding: var(--section-space) 0;
+  }
+  & .home-day-empty { margin-top: 0; font-size: 15px; }
+  & .home-day-link, & .home-resume :is(p,summary) { font-size: 13px; }
+  & .home-mood-periods { gap: 0; }
+  & .home-mood-periods article {
+    padding: 12px clamp(10px,1.3vw,21px);
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  & .home-mood-periods article.suggested::before { content: none; }
+  & .home-mood-periods article.suggested strong::before {
+    content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    margin: 0 6px 2px 0; background: var(--accent);
+  }
+  & .home-mood-periods strong { font-size: 14px; }
+  & .home-mood-periods small, & .mood-reflection-header > span { font-size: 11px; }
+  & .home-mood-periods article > button, & .mood-day-switch button { font-size: 12px; min-height: 32px; }
+  & .morning-question-card::before { content: none; }
+  & .morning-question-card > :is(header,div) { padding-inline: 0; }
+  & .morning-question-card > header { padding-top: 0; }
+  & .morning-question-pending { font-size: 13px; }
+  @media (min-width: 1181px) {
+    & .home-mood-periods article + article { border-left: 1px solid var(--page-rule); }
+    & .home-mood-periods article:first-child { padding-left: 0; }
+  }
+  @media (max-width: 1180px) {
+    & .home-mood-periods { grid-template-columns: 1fr; }
+    & .home-mood-periods article + article { border-top: 1px solid var(--line); }
+  }
+}
+
+/* 表格和编辑纸保留实体边缘，旁注与清单用分隔线。 */
+.planner-view.scroll-view {
+  & :is(.calendar-agenda,.course-editor,.today-courses,.agenda-journal) {
+    border: 0; box-shadow: none; background: transparent; padding-inline: 0; border-radius: 0;
+  }
+  & :is(.calendar-layout,.schedule-layout) { gap: var(--section-space); }
+  & .calendar-agenda { padding-top: 4px; }
+
+  & .schedule-grid { min-width: 900px; grid-template-columns: 112px repeat(7,minmax(110px,1fr)); }
+  & .schedule-period, & .schedule-corner { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+  & .term-badge, & .schedule-period strong, & .schedule-day { font-size: 12px; }
+  @media (max-width: 1250px) {
+    & :is(.calendar-layout,.schedule-layout) { grid-template-columns: minmax(0,1fr); }
+  }
+}
+.todo-view.scroll-view {
+  & .todo-list { gap: 0; }
+  & .todo-card { background: transparent; border: 0; border-bottom: 1px solid var(--page-rule); border-radius: 0; box-shadow: none; }
+  & .todo-card:hover { background: var(--panel); }
+  & .todo-empty { min-height: 140px; font-size: 14px; color: var(--page-note); }
+  & .todo-filters { background: transparent; padding: 0; border: none; gap: 8px; }
+  & .todo-filters button { font-size: 13px; }
+}
+
+/* 目录负责切换，正文只呈现这一页的分节。 */
+.settings-view.scroll-view {
+  & .settings-workspace { width: 100%; }
+  & .settings-pane-title {
+    position: absolute; width: 1px; height: 1px; margin: -1px;
+    padding: 0; overflow: hidden; clip-path: inset(50%);
+  }
+  & .settings-page-nav { padding: 0; margin-bottom: 0; border-color: var(--page-rule); }
+  & .settings-page-nav button {
+    padding: 10px 5px; border: 0; border-radius: 0; border-bottom: 2px solid transparent;
+  }
+  & .settings-page-nav button[aria-current="page"] {
+    border-color: var(--accent); color: var(--accent-strong); background: transparent;
+  }
+  & .settings-pane-content { gap: 0; }
+  & .settings-pane-content > .settings-section {
+    background: transparent; padding: var(--section-space) 0;
+    border: 0; border-radius: 0; box-shadow: none;
+  }
+  & .settings-pane-content > .settings-section + .settings-section { border-top: 1px solid var(--page-rule); }
+  & .settings-title h2 { font: 500 18px/1.5 var(--serif); }
+  & .settings-title p, & .settings-detail > summary small { font-size: 13px; color: var(--page-note); }
+  & .settings-detail > summary { min-height: 44px; }
+  & .settings-detail[open] > summary strong { color: var(--accent-strong); }
+}
+
+.help-view.scroll-view {
+  & > :is(.help-search,.help-topics,.help-directory,.help-support) { max-width: none; }
+  & .help-search { border-radius: var(--page-radius); box-shadow: none; }
+  & .help-search input { font-size: 14px; }
+  & .help-topics { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-bottom: var(--section-space); }
+  & .help-topics a {
+    background: transparent; border: none; padding: 6px 0; box-shadow: none;
+    min-height: 36px; color: var(--accent-strong);
+  }
+  & .help-topics strong { font-size: 13px; }
+  & .help-topics a:hover strong { text-decoration: underline; text-underline-offset: 4px; }
+  & .help-directory { gap: 26px clamp(26px,4vw,56px); }
+  & .help-card {
+    padding: 18px 0; background: transparent; border: 0; border-top: 1px solid var(--page-rule);
+    border-radius: 0; box-shadow: none; scroll-margin-top: 20px;
+  }
+  & .help-card > header h2 { font: 500 18px/1.5 var(--serif); }
+  & .help-card > header p { font-size: 12px; color: var(--page-note); }
+  & .guide-list { gap: 0; }
+  & .guide-list details {
+    border: 0; border-bottom: 1px solid var(--line); padding: 0;
+    background: transparent; border-radius: 0;
+  }
+  & .guide-list summary { font: 500 14px/1.6 var(--serif); padding: 11px 0; }
+  & .guide-list summary::marker { color: var(--accent); font-size: 10px; }
+  & .guide-list details[open] summary, & .guide-list summary:hover { color: var(--accent-strong); }
+  & .guide-list p { font-size: 14px; line-height: 1.9; color: var(--page-note); margin: 0 0 16px 16px; }
+}
+
+.planner-view.scroll-view {
+  & .calendar-agenda :is(h3,header small,header span,article strong,form input,form button),
+  & .month-weekday, & .month-grid > button > span { font-size: 13px; }
+  & .calendar-agenda > p, & .mood-day-summary > div > :is(small,span,p),
+  & .mood-edit-date { font-size: 12px; }
+  & .calendar-event-form button { background: var(--accent-strong); color: var(--surface); }
+  & .mood-day-summary { border: none; background: transparent; padding: 6px 0; gap: 9px; }
+  & .month-card { min-width: 0; overflow: auto; }
+  & .schedule-board { max-height: max(380px, 70vh); }
+  & .schedule-day, & .schedule-corner { position: sticky; top: 0; background: var(--surface); z-index: 2; }
+  & .schedule-corner { z-index: 3; }
+}
+:is(.planner-view,.home-view).scroll-view .mood-stats {
+  & > summary { min-height: 36px; font-size: 14px; }
+  & > summary strong { font-size: 12px; margin-left: auto; }
+  & > summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); margin-right: 4px; }
+  &[open] > summary::after { transform: rotate(225deg); }
+}
+.todo-view.scroll-view :is(.todo-compose-date,.todo-compose-hint,.todo-stats,.todo-options,.daily-label) { font-size: 12px; }
+.diary-view.scroll-view .journal-layout { max-width: none; }
+.music-view.scroll-view .music-context-card,
+.music-view.scroll-view .track-list > article,
+.timeline-view.scroll-view .timeline-card:not(.selected),
+.records-view.scroll-view .record-card:not(.selected) {
+  box-shadow: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--page-rule);
+  border-radius: 0;
+}

@@ -43,7 +43,7 @@ export function SettingsView() {
     const headings = Array.from(root.querySelectorAll<HTMLElement>('.settings-pane-content :is(h2,h3,summary strong)'))
     const target = Array.from(root.querySelectorAll<HTMLElement>('[data-settings-anchor]')).find(node => normalize(node.dataset.settingsAnchor ?? '').includes(term))
       ?? headings.find(node => normalize(node.textContent ?? '').includes(term))
-      ?? root.querySelector<HTMLElement>('#settings-pane-title')
+      ?? root.querySelector<HTMLElement>('.settings-page-nav [aria-current="page"]')
     if (!target) return
     for (let parent = target.closest('details'); parent; parent = parent.parentElement?.closest('details') ?? null) {
       parent.open = true
@@ -62,7 +62,7 @@ export function SettingsView() {
 
   return <main ref={viewport} className="settings-view scroll-view">
     <header className="page-header settings-page-header">
-      <h1>设置</h1>
+      <div><p className="eyebrow">{group.title}</p><h1>设置</h1></div>
       <div className="settings-finder">
         <form role="search" aria-label="设置内搜索" onSubmit={event => { event.preventDefault(); if (matches[0]) choose(matches[0].id, query) }}>
           <Search size={17} aria-hidden="true" />

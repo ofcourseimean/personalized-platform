@@ -50,7 +50,7 @@ export function HomeView() {
   return (
     <main className="home-view scroll-view">
       <header className="home-greeting">
-        <p>{today.month}{today.day}日 · {today.weekday}</p>
+        <p className="eyebrow">{today.month}{today.day}日 · {today.weekday}</p>
         <h1>{today.greeting}，欢迎回到一隅</h1>
       </header>
 
