@@ -13,37 +13,3 @@
 .mobile-today .canvas-keepsake h2 { overflow-wrap: anywhere; }
 .mobile-today .canvas-keepsake summary { min-height: 44px; line-height: 44px; cursor: pointer; }
 .mobile-today .canvas-keepsake summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.mobile-today .day-painting {
-  background:linear-gradient(114deg,var(--surface),color-mix(in srgb,var(--surface) 72%,var(--paper)));
-  border:1px solid var(--line);
-  border-radius:5px 13px 8px 5px;
-  box-shadow:0 8px 22px -12px #473b283b;
-  min-width:0;
-  padding:5px 0 12px;
-  & header { display:flex; align-items:center; justify-content:space-between; padding:0 16px; }
-  & h2 { margin:0; font-size:17px; }
-  & .day-shore { height:clamp(75px,19vw,128px); margin-bottom:6px; }
-  & .painted-hours { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
-  & .painted-hours button {
-    min-height:52px; border:0; padding:4px; background:none; border-radius:0;
-    display:grid; place-items:center; gap:6px; color:inherit; font-size:15px;
-    & + button { border-left:1px solid var(--line); }
-    & svg { color:var(--muted); }
-    & em { font:11px system-ui; color:var(--heading-ink); padding-left:5px; }
-    &[aria-current] svg { background:var(--heading-ink); color:var(--surface); border-radius:50%; width:19px; height:19px; padding:2px; }
-    & .mood-blend-bar { display:block; width:65%; height:6px; border-radius:4px; }
-    &:active { background:var(--wash); }
-  }
-}
-.mobile-today .canvas-plans:has(.mobile-day-empty) {
-  display:flex; flex-wrap:wrap; align-items:center; gap:0 14px;
-  & p { margin:0; }
-}
-.mobile-today .canvas-keepsake { border-top:0; }
-.mobile-today .canvas-keepsake h2 { margin:0; }
-.mobile-today .canvas-keepsake footer { margin-top:8px; }
-.mobile-today .canvas-flow { gap:20px; grid-template-columns:minmax(0,1fr); }
-@media (min-width:720px) {
-  .mobile-today .canvas-flow { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:28px; }
-  .mobile-today .canvas-plans { grid-row:span 2; align-self:start; }
-}

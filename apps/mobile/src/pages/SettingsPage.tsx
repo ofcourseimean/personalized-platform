@@ -94,7 +94,7 @@ export function SettingsPage({
                 spellCheck={false}
               />
             </label>
-            <label className="inherit-choice"><input type="checkbox" checked={inherit} onChange={event => setInherit(event.target.checked)}/>连接后申请沿用对话模型配置（需已有设备批准）</label>
+            <label><input type="checkbox" checked={inherit} onChange={event => setInherit(event.target.checked)}/>连接后申请沿用对话模型配置（需已有设备批准）</label>
             <button
               className="primary"
               disabled={joining || !invitation.trim() || !deviceName.trim()}

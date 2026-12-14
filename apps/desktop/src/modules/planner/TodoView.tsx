@@ -1,5 +1,5 @@
 import { CalendarClock, CalendarOff, Check, Circle, ListTodo, Plus, Repeat2, Settings2, Target } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { CourseDay, TodoItem } from '../../domain/models'
 import { formatLocalDate } from '../../domain/localDate'
 import { useLibraryStore } from '../../state/useLibraryStore'
@@ -16,7 +16,6 @@ const repeatLabel: Record<RepeatMode, string> = { none: '不重复', daily: '每
 export function TodoView() {
   const { data, addTodo, updateTodo, toggleTodoForDate, toggleTodoHoliday, recordTodoCompletion, removeTodoCompletion, deleteTodo } = useLibraryStore()
   const today = formatLocalDate()
-  const titleInput = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
   const [repeat, setRepeat] = useState<RepeatMode>('none')
   const [dueDate, setDueDate] = useState(today)
@@ -58,7 +57,7 @@ export function TodoView() {
       <form className="todo-compose" onSubmit={submit}>
         <div className="todo-compose-main">
           <ListTodo size={18} />
-          <input ref={titleInput} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="添加一件要做的事…" />
+          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="添加一件要做的事…" />
           <label><Repeat2 size={13} /><select aria-label="新待办重复方式" value={repeat} onChange={(event) => setRepeat(event.target.value as RepeatMode)}>{Object.entries(repeatLabel).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
           <button className="primary-button" type="submit" disabled={!title.trim()}><Plus size={15} />添加</button>
         </div>
@@ -96,7 +95,7 @@ export function TodoView() {
             </article>
           )
         })}
-        {todos.length === 0 && <div className="todo-empty">{todayIsHoliday && filter !== 'all' ? <CalendarOff size={32} /> : null}<p>{todayIsHoliday && filter !== 'all' ? '今天休假，不需要记录任何待办。' : filter === 'done' ? '今天还没有已完成的事项。' : '这一栏已经清空了。'}</p>{filter !== 'done' && (!todayIsHoliday || filter === 'all') && <button type="button" onClick={() => titleInput.current?.focus()}><Plus size={15} />记一件事</button>}</div>}
+        {todos.length === 0 && <div className="todo-empty">{todayIsHoliday && filter !== 'all' ? <CalendarOff size={32} /> : <Check size={32} />}<p>{todayIsHoliday && filter !== 'all' ? '今天休假，不需要记录任何待办。' : filter === 'done' ? '今天还没有已完成的事项。' : '这一栏已经清空了。'}</p></div>}
       </section>
       {settingsTodo && <TodoSettingsDialog
         todo={settingsTodo}

@@ -28,15 +28,13 @@ export default function MoodPage({
   const match = target?.match(/^moods\/(\d{4}-\d{2}-\d{2})-(morning|afternoon|evening)$/)
   const [date, setDate] = useState(match?.[1] ?? today()),
     [period, setPeriod] = useState<MoodPeriod>((match?.[2] as MoodPeriod) ?? currentMoodPeriod())
-  const entries = rows<MoodEntry>(records, 'moods')
-  const savedPoints = (day: string, slot: MoodPeriod) =>
-    entries.find(item => item.date === day && item.period === slot)?.points ?? {}
-  const [points, setPoints] = useState<MoodPoints>(() => savedPoints(date, period)),
+  const [points, setPoints] = useState<MoodPoints>({}),
     [range, setRange] = useState<'week' | 'month'>('week'),
     [reference, setReference] = useState(match?.[1] ?? today()),
     [reflectionDate, setReflectionDate] = useState(match?.[1] ?? today())
   const [saving, setSaving] = useState(false)
-  const total = Object.values(points).reduce((sum, value) => sum + (value ?? 0), 0)
+  const total = Object.values(points).reduce((sum, value) => sum + (value ?? 0), 0),
+    entries = rows<MoodEntry>(records, 'moods')
   const dates = datesFor(reference, range),
     activeDate = dates.includes(reflectionDate) ? reflectionDate : reference,
     dayEntries = entries.filter((item) => item.date === activeDate)
@@ -54,7 +52,7 @@ export default function MoodPage({
           max={today()}
           onChange={(event) => {
             setDate(event.target.value)
-            setPoints(savedPoints(event.target.value, period))
+            setPoints({})
           }}
         />
       </label>
@@ -65,7 +63,7 @@ export default function MoodPage({
             key={item.id}
             onClick={() => {
               setPeriod(item.id)
-              setPoints(savedPoints(date, item.id))
+              setPoints({})
             }}
           >
             {item.label}
@@ -80,7 +78,6 @@ export default function MoodPage({
         <div className="mood-grid">
           {moodOptions.map((mood) => (
             <button
-              data-chosen={points[mood.id] || undefined}
               aria-label={`${mood.label} ${points[mood.id] ?? 0}点`}
               key={mood.id}
               disabled={saving || (total >= 5 && !points[mood.id])}

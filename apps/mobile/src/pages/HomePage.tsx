@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Records } from '@yiyu/sync'
 import type { Assignment } from '../../../desktop/src/domain/assignments/types'
-import type { CalendarEvent, Course, MoodEntry, TodoItem } from '../../../desktop/src/domain/models'
+import type { CalendarEvent, Course, TodoItem } from '../../../desktop/src/domain/models'
 import { assignmentDeadlineLabel } from '../../../desktop/src/modules/planner/assignments/assignmentPresentation'
 import { orderArrangements, summarizeDay } from '../../../desktop/src/modules/planner/daySummary'
 import { schedulePeriods } from '../../../desktop/src/modules/planner/scheduleConstants'
@@ -12,9 +12,6 @@ import { rows, text } from '../data'
 import { TodoCheck } from '../TodoCheck'
 import { RecordForm } from '../components/RecordForm'
 import { useLocalClock } from '../useLocalClock'
-import { currentMoodPeriod, moodPeriods } from '../../../desktop/src/modules/mood/moodConfig'
-import { MoodBlendBar } from '../../../desktop/src/modules/mood/MoodBlendBar'
-import { DayShore } from '../../../desktop/src/modules/mood/DayShore'
 import './homeDay.css'
 
 export type Action = (job: () => Promise<unknown>) => Promise<void>
@@ -32,8 +29,6 @@ export function HomePage({ records, go }: {
     assignments: rows<Assignment>(records, 'assignments'),
     term, now: clock,
   })
-  const moods = rows<MoodEntry>(records, 'moods').filter(entry => entry.date === day.date)
-  const period = currentMoodPeriod()
   const diary = records['diary/' + day.date]?.deletedAt ? undefined : records['diary/' + day.date]
   const courses = day.courses.map(course => ({
     key: 'courses/' + course.id, title: course.title, label: '第 ' + course.period + ' 节',
@@ -105,23 +100,6 @@ export function HomePage({ records, go }: {
           {pastAssignments.length > 0 && <button className="text-button" onClick={() => go('assignments')}>逾期作业 {pastAssignments.length}</button>}
         </div>
       </section>
-      <section className="day-painting" aria-label="今日心情">
-        <header>
-          <h2>今日心情</h2>
-          <button className="text-button" onClick={() => go('moods')}>记录心情 <ArrowUpRight size={14}/></button>
-        </header>
-        <DayShore entries={moods} current={period} />
-        <div className="painted-hours">
-          {moodPeriods.map(item => {
-            const saved = moods.find(entry => entry.period === item.id)
-            return <button key={item.id} aria-label={item.label + (saved ? '，修改心情' : '，记录心情')} aria-current={period === item.id ? 'time' : undefined}
-              onClick={() => go('moods', 'moods/' + day.date + '-' + item.id)}>
-              <span>{item.label}{period === item.id && <em>此刻</em>}</span>
-              {saved ? <MoodBlendBar points={saved.points} /> : <Plus size={14}/>}
-            </button>
-          })}
-        </div>
-      </section>
       <section className="canvas-keepsake" aria-label="今天的日记">
         <header>
           <h2>{text(diary?.title) || '留一笔'}</h2>
@@ -130,6 +108,7 @@ export function HomePage({ records, go }: {
         {diary && text(diary.content) && <details><summary>日记预览</summary><p>{text(diary.content).slice(0, 100)}</p></details>}
         <footer>
           <button className="text-button" onClick={() => go('diary')}>翻开日记册 <ArrowUpRight size={15}/></button>
+          <button className="text-button" onClick={() => go('moods')}>记录心情</button>
         </footer>
       </section>
     </div>
