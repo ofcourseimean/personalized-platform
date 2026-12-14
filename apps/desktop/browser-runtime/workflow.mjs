@@ -8,7 +8,7 @@ export async function workflow(engine, request) {
   if (!engine.sites.includes(site) || !engine.interactions.includes(site)) throw Error('BROWSER_SITE_PERMISSION')
   if (request.kind==='seats') {
     await disposeSeat(engine)
-    await engine.launch('background')
+    await engine.launch('background',site)
     engine.taskSite=site
     return prepareSeats(engine,site,request)
   }

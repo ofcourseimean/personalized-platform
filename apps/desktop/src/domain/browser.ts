@@ -12,6 +12,7 @@ export interface BrowserSettings {
   sites:string[]
   backend?:'managed'
   pendingSites?:string[]
+  identitySites?:string[]
   cachedLoginSites?:string[]
   interactionSites?:string[]
   profiles?:BrowserSiteProfile[]
@@ -54,7 +55,9 @@ export function normalizeBrowser(value?: Partial<BrowserSettings>): BrowserSetti
     } catch { return [] }
   }).filter((profile,index,all)=>all.findIndex(item=>item.origin===profile.origin)===index) : []
   const preferredSites=Object.fromEntries((['mail','portal','general'] as const).flatMap(role=>{const site=value?.preferredSites?.[role];return typeof site==='string'&&known.includes(site)?[[role,site]]:[]}))
-  return { backend:'managed',...(pendingSites.length?{pendingSites}:{}),enabled: value?.enabled === true, sites: [...new Set(sites)], ...(cachedLoginSites.length ? { cachedLoginSites } : {}),...(interactionSites.length?{interactionSites}:{}),...(profiles.length?{profiles}:{}),...(Object.keys(preferredSites).length?{preferredSites}:{}),...(value?.foregroundQueries===true?{foregroundQueries:true}:{}),...(value?.confirmQueryEgress===true?{confirmQueryEgress:true}:{}),...(value?.semanticRouting===true?{semanticRouting:true}:{}) }
+  const identitySites = cachedLoginSites.filter(site => site === 'https://seat.lib.tsinghua.edu.cn' &&
+    interactionSites.includes(site) && Array.isArray(value?.identitySites) && value.identitySites.includes(site))
+  return { backend:'managed',...(identitySites.length?{identitySites}:{}),...(pendingSites.length?{pendingSites}:{}),enabled: value?.enabled === true, sites: [...new Set(sites)], ...(cachedLoginSites.length ? { cachedLoginSites } : {}),...(interactionSites.length?{interactionSites}:{}),...(profiles.length?{profiles}:{}),...(Object.keys(preferredSites).length?{preferredSites}:{}),...(value?.foregroundQueries===true?{foregroundQueries:true}:{}),...(value?.confirmQueryEgress===true?{confirmQueryEgress:true}:{}),...(value?.semanticRouting===true?{semanticRouting:true}:{}) }
 }
 export function browserPageUrl(raw: string, origin: string) {
   const url=new URL(raw)

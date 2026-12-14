@@ -8,7 +8,7 @@ export function configureManagedBrowser(invalidate=false):Promise<ManagedBrowser
   const next=queue.catch(()=>undefined).then(async()=>{
     if(invalidate)await browserNative('managed_browser_cancel')
     const settings=useLibraryStore.getState().data.companion.browser
-    return browserNative<ManagedBrowserStatus>('managed_browser_configure',{enabled:browserConnectionEnabled(),sites:settings?.sites??[],interactionSites:settings?.interactionSites??[],cachedLoginSites:settings?.cachedLoginSites??[]})
+    return browserNative<ManagedBrowserStatus>('managed_browser_configure',{enabled:browserConnectionEnabled(),sites:settings?.sites??[],interactionSites:settings?.interactionSites??[],cachedLoginSites:settings?.cachedLoginSites??[],...(settings?.identitySites?.length?{identitySites:settings.identitySites}:{})})
   })
   queue=next.then(()=>undefined,()=>undefined);return next
 }

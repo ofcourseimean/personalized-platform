@@ -1,0 +1,11 @@
+export function browserLoginReply(state?: string): string | undefined {
+  if(state==='managed_login')return '专用浏览器需要登录，尚未查到账号内容。可在网站选项开启“允许用已填凭据登录”，符合条件时只尝试一次；也可点“登录”直接用密码登录。完成后点“结束登录”，5分钟内自动续查当前问题。'
+  if(state==='managed_unfilled')return '专用浏览器尚未确认账号和密码均已填好，没有点击登录。保存过密码不代表后台页面一定会自动填入；请在设置中点该网站的“登录”完成一次，或处理网站要求的验证。完成后点“结束登录”，5分钟内自动续查当前问题。不读取密码。'
+  if(state==='managed_needs_user')return '这个登录页面需要你接手，可能涉及验证码、多账号、跨域认证或不支持的表单。小鱼没有继续自动提交；请在设置中点该网站的“登录”处理。完成后点“结束登录”，5分钟内会自动续查当前问题；不读取密码。'
+  if(state==='managed_pending')return '本次已尝试一次登录，但还未确认进入账号页面，没有重复提交。请在设置中点该网站的“登录”查看提示，完成后点“结束登录”，5分钟内会自动续查当前问题；当前不能判断查询结果。'
+  // Older observation receipts share the same manual handoff.
+  if (state === 'not_allowed') return browserLoginReply('managed_login')
+  if (state === 'unfilled') return browserLoginReply('managed_unfilled')
+  if (state === 'needs_user') return browserLoginReply('managed_needs_user')
+  if (state === 'pending' || state === 'submit_rejected') return browserLoginReply('managed_pending')
+}

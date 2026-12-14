@@ -179,7 +179,8 @@ export async function runAgent(input: RunAgentInput) {
     ? { id: `browser-creator-${crypto.randomUUID()}`, name: 'browser.creator_activity', arguments: {} }
     : undefined
   const librarySeats = !formTurn && !input.operation && browserTask?.origins[0] === librarySeatOrigin && browserTask.origins.length === 1
-    && !browserTask.explicitPage ? prepareLibrarySeatQuery(command) : undefined
+    && !browserTask.explicitPage && !(browserTask.interactionAllowed && /楼|层|[A-Z]区|时段|明天|几点|\d+点|\d+:\d+/iu.test(command))
+    ? prepareLibrarySeatQuery(command) : undefined
   if (librarySeats?.reply) return finishLocal(librarySeats.reply, true)
   if (browserTask && !publicSite) messages.push({ role: 'system', content: '授权页面的多步查询直接使用浏览器工具。控件名称被隐藏或有多个相似结果时，先用 browser.locate 逐字匹配用户给出的课程名、资料名等。候选只表示名称匹配，不代表目标已完成。需要更多信息时按当前控件切换区域、上翻下翻、返回列表或查看详情。只用最新观察引用。找不到时换路径，不能反复点击或用公开搜索代替。' })
   if (browserTask && !browserJourney) messages.push({ role: 'system', content: publicSite?.prompt ?? browserTaskPrompt(browserTask) })

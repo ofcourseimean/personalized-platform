@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { openEntry } from './login-redirects.mjs'
+import { requireAccount } from './authentication.mjs'
 import { settlePage } from './page-readiness.mjs'
 import { seatMap, rankSeats } from './seat-map.mjs'
 
@@ -99,17 +99,12 @@ function validMap(page,site,text,req) {
 export async function prepareSeats(engine,site,req) {
   const venue=venueNames.get(req.venue)
   if (!venue || !/^\d{4}-\d{2}-\d{2}$/.test(req.day)) throw Error('BROWSER_ARGUMENT')
-  const page=await engine.context.newPage()
+  const page=await (engine.newTaskPage?.() ?? engine.context.newPage())
   try {
-    try { await openEntry(page,site,site+'/home/web/seat/area/'+req.venue,11000) }
-    catch(error) {
-      if(error.message==='BROWSER_MANAGED_LOGIN')return {state:'login'}
-      throw error
-    }
-    await settlePage(page)
-    if (!onSite(page,site)) return {state:'login'}
+    const reason=await requireAccount(engine,page,site,site+'/home/web/seat/area/'+req.venue,
+      async()=>onSite(page,site) && loggedIn(await body(page)))
+    if(reason)return {state:'login',reason}
     let text=await body(page)
-    if (!loggedIn(text)) return {state:'login'}
     if (!text.includes(venue)) return {state:'venue'}
     if (/已有预约|已有有效预约/.test(text)) return {state:'existing'}
     if (!text.includes(req.day)) {

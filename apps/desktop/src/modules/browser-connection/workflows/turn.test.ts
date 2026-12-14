@@ -99,3 +99,68 @@ it('prefers explicitly requested places, respects dates, and excludes discussion
     .toMatchObject({day:'2026-12-14',start:'10:56',end:'22:00'})
   expect(seatRequest('不要预约图书馆')).toBeUndefined()
 })
+it('requires explicit scoped SSO permission and drops it when navigation is revoked',()=>{
+  const grants={backend:'managed' as const,enabled:true,sites:[mail,seat],interactionSites:[seat,mail],cachedLoginSites:[mail,seat]}
+  expect(restoreBrowser(grants).identitySites).toBeUndefined()
+  const allowed=restoreBrowser({...grants,identitySites:[mail,seat]})
+  expect(allowed.identitySites).toEqual([seat])
+  expect(restoreBrowser({...allowed,interactionSites:[]}).identitySites).toBeUndefined()
+  expect(restoreBrowser({...allowed,cachedLoginSites:[]}).identitySites).toBeUndefined()
+})
+it('resumes the original venue and floor after login, refreshes a stale preview and never replays a commit',async()=>{
+  const {receiveBrowserHandoff,resumeAfterLogin}=await import('../managed/handoff')
+  const kinds:string[]=[]
+  let goal=''
+  const stop=receiveBrowserHandoff('desktop',value=>{goal=value;return true})
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:5,enabled:true,mode:'background'}
+    kinds.push(request.kind)
+    if(request.kind==='reserve')throw 'BROWSER_STALE:'
+    expect(request).toMatchObject({floor:2,zone:'C',venue:89})
+    if(kinds.length===1)return {state:'login',reason:'managed_unfilled'}
+    if(kinds.length===2)throw 'BROWSER_STALE:'
+    return {state:'preview',code:'F2C076',ticket:'preview',zone:'C',time:'08:00–22:00'}
+  })
+  try {
+    expect(await sendCompanionTurn('帮我预约一个人文社科图书馆的座位',options)).toContain('几楼')
+    expect(await sendCompanionTurn('二楼C区',options)).toContain('没有点击登录')
+    expect(resumeAfterLogin(seat,5)).toBe(true)
+    expect(goal).toContain('二楼C区')
+    expect(await sendCompanionTurn(goal,{...options,resumeBrowserTask:true})).toContain('没有重复提交')
+    expect(kinds).toEqual(['seats','seats','seats','reserve'])
+  }finally{stop()}
+})
+it('reobserves after a stale row without reusing the old reference',async()=>{
+  recentMail()
+  let revision=0
+  const references:string[]=[]
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:1,enabled:true,mode:'background'}
+    if(cmd==='managed_browser_workflow'){
+      references.push(request.observationId)
+      if(references.length===1)throw 'BROWSER_STALE:'
+      return {rows:[{title:'新标题',sender:'办公室',unread:true}]}
+    }
+    return {verified:true,origin:mail,data:request.kind==='ensure'?[{tabId:42}]:{
+      text:'未读列表',url:mail,observationId:'read-'+(++revision),controls:[]}}
+  })
+  expect(await sendCompanionTurn('第一封未读是？',options)).toContain('新标题')
+  expect(references).toEqual(['read-1','read-2','read-3'])
+})
+it('delegates an unmatched list to the planner only for the bound general site, without passing its text',async()=>{
+  const {localBrowserTurn}=await import('./turn')
+  const {data}=useLibraryStore.getState()
+  data.companion.provider.providerId='deepseek'
+  const origin='https://workspace.example.com'
+  data.companion.browser={enabled:true,backend:'managed',sites:[origin],interactionSites:[origin],semanticRouting:true}
+  const task={objective:'page' as const,origins:[origin],candidates:[origin],interactionAllowed:true}
+  const goal='查看第一条公告'
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:1,enabled:true,mode:'background'}
+    if(cmd==='managed_browser_workflow')return {rows:[]}
+    return {verified:true,origin,data:request.kind==='ensure'?[{tabId:42}]:{
+      text:'仅本机可见',url:origin,observationId:'first',controls:[]}}
+  })
+  const run=localBrowserTurn(goal,'desktop:private',{message:goal,chosenTask:task,resolvedFromClarification:false},options)
+  expect(await run?.()).toEqual({continueWith:task})
+})

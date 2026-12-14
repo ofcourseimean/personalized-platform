@@ -1,3 +1,4 @@
+import type { BrowserTaskGoal } from '../browser-connection/taskGoal'
 import { localBrowserTurn } from '../browser-connection/workflows/turn'
 import { createFormTool } from '../browser-connection/forms/tool'
 import { classifyFormIntent } from '../browser-connection/forms/intent'
@@ -89,14 +90,18 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   if (operation || scheduled || folderFlow) forgetBrowserTurn(taskChannel)
   const localBrowser = !operation && !scheduled && !folderFlow
     ? localBrowserTurn(prepared?.booking ? prepared.message : directText,taskChannel,prepared,options) : undefined
+  let continuation:BrowserTaskGoal|undefined
   if (localBrowser) {
     clearLiveStatusTarget(taskChannel)
-    displayTransient('user',userText)
+    if(!options.resumeBrowserTask)displayTransient('user',userText)
     try {
       options.onStatus?.({phase:'thinking'})
       const reply = await localBrowser()
-      displayTransient('companion',reply)
-      return reply
+      if(typeof reply==='string'){
+        displayTransient('companion',reply)
+        return reply
+      }
+      continuation=reply.continueWith
     } catch(error) {
       options.signal?.throwIfAborted()
       const reply = error instanceof Error && /登录|授权|权限|专用浏览器|未开启/u.test(error.message)
@@ -122,14 +127,14 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   // choice handlers (files, folders) have already had first refusal.
   const ordinal = !scheduled && !operation && !resuming && !folderFlow && !prepared?.chosenTask &&
     ordinalIndex(directText) !== undefined && directText.includes('第')
-  const routeRequest = !ordinal && !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
+  const routeRequest = !continuation && !ordinal && !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
     ? decideTurn(taskText, data, fullContext.localTime, registry.definitions(), {
         signal: options.signal, channel: taskChannel, requestPrivacyReview: options.requestPrivacyReview,
         onStart: () => options.onStatus?.({ phase: 'thinking' }),
       })
     : undefined
   const routing = routeRequest ? await routeRequest.finally(()=>options.onStatus?.(undefined)) : undefined
-  const chosenSite = resuming ?? prepared?.chosenTask ?? routing?.site
+  const chosenSite = continuation ?? resuming ?? prepared?.chosenTask ?? routing?.site
   const intent = chosenSite ? undefined : ordinal ? { mode: 'chat' as const } : routing?.intent
   if (intent?.mode==='folder') folderFlow=prepareFolderFlow('打开「'+intent.subject+'」文件夹',data.companion.computer,taskChannel)
   if (intent?.mode==='schedule') {
@@ -151,7 +156,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     else services.browserTaskGoal = {...task,clarification:'请指定一个已允许页面操作的网站，使用小鱼专用浏览器并开启写入权限。下载和提交请分两次进行。'}
   }
   const privateBrowserQuery = Boolean(services.browserTaskGoal) || operation?.scope === 'browser'
-  if (!options.resumeBrowserTask&&(operation || folderFlow || privateBrowserQuery || !data.settings.trust.retainConversationHistory)) displayTransient('user', userText)
+  if (!continuation&&!options.resumeBrowserTask&&(operation || folderFlow || privateBrowserQuery || !data.settings.trust.retainConversationHistory)) displayTransient('user', userText)
   // Shared conversation never implicitly attaches local documents or memories.
   // Any actual tool use keeps the entire turn local, even in ordinary mode.
   const context = scheduled || operation || privateBrowserQuery || !privateSession ? { page: scheduled ? 'scheduled-task' : operation ? 'operation-memory' : privateBrowserQuery ? 'browser-query' : 'shared-chat', companion: fullContext.companion, localTime: fullContext.localTime } : fullContext

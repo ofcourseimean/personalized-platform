@@ -1,3 +1,6 @@
+import { browserLoginReply } from './loginReply'
+export { browserLoginReply } from './loginReply'
+import { BrowserRecovery } from './taskRecovery'
 import type { AgentToolCall, AgentToolResult } from '../companion/agent/types'
 import type { BrowserTaskGoal } from './taskGoal'
 import { browserObjective } from './taskGoal'
@@ -30,17 +33,14 @@ export class BrowserQueryFlow {
   private readonly message: string
   private prepared=false
   requiresVerification=false
-  private checkedUncertainAction=false
-  private staleRecoveries=0
-  private loadingRecoveries=0
-  private tabRecoveries=0
+  private readonly recovery=new BrowserRecovery()
   constructor(task: BrowserTaskGoal, message: string) { this.task = task; this.message = message }
   get initialCall(): AgentToolCall | undefined {
     if (this.task.clarification || this.task.creator || this.task.objective === 'followed_live' || this.task.origins.length !== 1) return
     this.prepared = Boolean(this.task.explicitPage)
     return this.call(this.prepared ? 'browser.ensure_page' : 'browser.tabs', { origin: this.task.origins[0] })
   }
-  get observationOnly() { return this.checkedUncertainAction }
+  get observationOnly() { return this.recovery.observationOnly }
   advance(call: AgentToolCall, result: AgentToolResult): BrowserFlowStep | undefined {
     if (call.name === 'browser.ensure_page') this.prepared = true
     const envelope = result.data as { data?: unknown; verified?: boolean; pageProgress?: string } | undefined
@@ -55,7 +55,7 @@ export class BrowserQueryFlow {
     }
     if (['browser.act', 'browser.extract', 'browser.locate', 'browser.verify'].includes(call.name) && ['BROWSER_STALE', 'BROWSER_ACTION_BLOCKED'].includes(code ?? '')) {
       const nextCall = this.observe(call)
-      if (nextCall && this.staleRecoveries++ < 2) return {
+      if (nextCall && this.recovery.refresh()) return {
         nextCall, instruction: '旧引用已失效。根据新页面重新判断目标是否已完成，再选择新控件，不可复用旧引用。',
       }
       return { reply: '网页控件反复变化，暂时无法确认本次结果。现有操作引用已失效。', interruption: 'page_changed' }
@@ -64,17 +64,17 @@ export class BrowserQueryFlow {
       return this.waitForPage(call)
     }
     if (code === 'BROWSER_PAGE_PENDING' && call.name === 'browser.ensure_page') {
-      if (this.tabRecoveries++ >= 1) return {reply:'网站入口仍在跳转，请稍后再试。',interruption:'page_pending'}
+      if (!this.recovery.reopen()) return {reply:'网站入口仍在跳转，请稍后再试。',interruption:'page_pending'}
       return { nextCall: this.call('browser.tabs', { origin: this.task.origins[0] }) }
     }
     if (code === 'BROWSER_TAB_CHANGED' && ['browser.read_page','browser.observe','browser.extract','browser.verify'].includes(call.name)) {
-      if (this.observationOnly || this.tabRecoveries++ >= 1) return { reply: '目标标签页已经变化，当前结果无法核对。', interruption: 'page_changed' }
+      if (this.observationOnly || !this.recovery.reopen()) return { reply: '目标标签页已经变化，当前结果无法核对。', interruption: 'page_changed' }
       return { nextCall: this.call('browser.tabs', { origin: this.task.origins[0] }), instruction: '原标签页已变化，将重新核对同站标签身份。已发出的动作不会重发。' }
     }
     if (call.name === 'browser.collect' || call.name === 'browser.read_content') {
       this.requiresVerification = true
       if (call.name === 'browser.collect' && result.success && (result.data as { actionOutcomeUnknown?: boolean } | undefined)?.actionOutcomeUnknown === true) {
-        this.checkedUncertainAction = true
+        this.recovery.markUncertain()
         return { instruction: observeOnlyInstruction }
       }
       return
@@ -82,12 +82,12 @@ export class BrowserQueryFlow {
     if (!['browser.tabs','browser.ensure_page','browser.read_page','browser.observe','browser.act'].includes(call.name)) return
     if (call.name === 'browser.act') {
       if (result.success && envelope?.verified === true && receipt?.actionStatus === 'dispatched') {
-        this.staleRecoveries = 0
+        this.recovery.changed()
         return { nextCall: this.observe(call, receipt.nextTabId) }
       }
       if (code === 'BROWSER_ACTION_UNKNOWN' || result.success || !code && result.error?.code === 'ExecutionFailed' && !/授权|权限|取消|停止|不在线|失效/u.test(result.error.message)) {
         if (this.observationOnly) return { reply: '先前网页操作仍待核对，当前没有证据确认结果。' }
-        this.checkedUncertainAction = true
+        this.recovery.markUncertain()
         this.requiresVerification = true
         return { nextCall: this.observe(call), instruction: observeOnlyInstruction }
       }
@@ -103,7 +103,7 @@ export class BrowserQueryFlow {
       const loginReply = browserLoginReply(page?.loginState)
       if (loginReply) return { reply: loginReply, interruption: 'login' }
       if (page?.loading) return this.waitForPage(call)
-      this.loadingRecoveries = 0
+      this.recovery.ready()
       this.requiresVerification ||= typeof page?.observationId === 'string'
       if (envelope.pageProgress === 'unchanged') return { instruction: noProgressInstruction }
       return
@@ -129,7 +129,7 @@ export class BrowserQueryFlow {
   }
   private waitForPage(call: AgentToolCall): BrowserFlowStep {
     const nextCall = this.observe(call)
-    if (nextCall && this.loadingRecoveries++ < 2) return { nextCall }
+    if (nextCall && this.recovery.wait()) return { nextCall }
     return { reply: '目标页面仍在加载，暂时无法核对本次结果。已发出的操作仍待页面确认。', interruption: 'page_pending' }
   }
   private observe(call: AgentToolCall, nextTabId?: number) {
@@ -138,15 +138,4 @@ export class BrowserQueryFlow {
     return this.call('browser.observe', { origin: this.task.origins[0], tabId: tabId! })
   }
   private call(name: string, args: Record<string, unknown>): AgentToolCall { return { id: `browser-goal-${crypto.randomUUID()}`, name, arguments: args } }
-}
-export function browserLoginReply(state?: string): string | undefined {
-  if(state==='managed_login')return '专用浏览器需要登录，尚未查到账号内容。可在网站选项开启“允许用已填凭据登录”，符合条件时只尝试一次；也可点“登录”直接用密码登录。完成后点“结束登录”，5分钟内自动续查当前问题。日常Edge账号不会自动继承。'
-  if(state==='managed_unfilled')return '专用浏览器尚未确认账号和密码均已填好，没有点击登录。保存过密码不代表后台页面一定会自动填入；请在设置中点该网站的“登录”完成一次，或处理网站要求的验证。完成后点“结束登录”，5分钟内自动续查当前问题。不读取密码。'
-  if(state==='managed_needs_user')return '这个登录页面需要你接手，可能涉及验证码、多账号、跨域认证或不支持的表单。小鱼没有继续自动提交；请在设置中点该网站的“登录”处理。完成后点“结束登录”，5分钟内会自动续查当前问题；不读取密码。'
-  if(state==='managed_pending')return '本次已尝试一次登录，但还未确认进入账号页面，没有重复提交。请在设置中点该网站的“登录”查看提示，完成后点“结束登录”，5分钟内会自动续查当前问题；当前不能判断查询结果。'
-  // Older observation receipts share the same manual handoff.
-  if (state === 'not_allowed') return browserLoginReply('managed_login')
-  if (state === 'unfilled') return browserLoginReply('managed_unfilled')
-  if (state === 'needs_user') return browserLoginReply('managed_needs_user')
-  if (state === 'pending' || state === 'submit_rejected') return browserLoginReply('managed_pending')
 }

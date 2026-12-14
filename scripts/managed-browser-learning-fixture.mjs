@@ -9,6 +9,8 @@ const require=createRequire(new URL('../apps/desktop/package.json',import.meta.u
 const root=await mkdtemp(join(tmpdir(),'yiyu-learning-fixture-')),site='https://www.example.com'
 const modes=[],engine=new BrowserEngine(join(root,'profile'),async options=>{
   modes.push(options.headless)
+  const executablePath=process.env.YIYU_FIXTURE_CHROMIUM
+  if (executablePath) options = { ...options, executablePath, channel: undefined }
   const context=await chromium.launchPersistentContext(join(root,'profile'),options),register=context.route.bind(context)
   context.route=(pattern,handler)=>register(pattern,route=>handler({request:()=>route.request(),abort:reason=>route.abort(reason),continue:()=>route.fulfill({contentType:'text/html; charset=utf-8',body:new URL(route.request().url()).pathname==='/frame'?'<button>未读</button>':'<h1>虚构收件箱</h1><input value="FICTIONAL-ACCOUNT"><input type="password" value="FICTIONAL-SECRET"><button onclick="document.querySelector(\'h1\').textContent=\'未读邮件2\'">未读</button><button>PRIVATE-UNKNOWN-LABEL</button><a href="/demo2">下一页</a><iframe src="/frame"></iframe>'})}))
   return context
@@ -42,7 +44,35 @@ try{
   assert.equal(await engine.record({action:'cancel',recordingId:id}),null)
   assert.equal(engine.context,null)
   await engine.login(site,site+'/demo')
-  assert.deepEqual(await engine.finishLogin(),{mode:'idle',origin:site});assert.equal(engine.context,null)
+  const context=engine.context, loginTabs=context.pages()
+  // A bare Xvfb has no window manager. Simulate just the minimize
+  // acknowledgement on non-Windows CI.
+  if(process.platform!=='win32') {
+    const attach=context.newCDPSession.bind(context)
+    context.newCDPSession=async page=>{
+      const cdp=await attach(page),send=cdp.send.bind(cdp)
+      cdp.send=(method,params)=>method==='Browser.getWindowBounds'
+        ?Promise.resolve({bounds:{windowState:'minimized'}}):send(method,params)
+      return cdp
+    }
+  }
+  assert.deepEqual(await engine.finishLogin(),{mode:'background',origin:site})
+  assert.ok(loginTabs.every(tab=>tab.isClosed()))
+  assert.equal(engine.context,context)
+  assert.deepEqual(await engine.request({kind:'tabs',origin:site}),[])
+  const [resumed]=await engine.request({kind:'ensure',origin:site,targetUrl:site+'/demo'})
+  assert.ok(engine.pages.has(resumed.tabId))
+  assert.equal(engine.context,context)
+  await assert.rejects(engine.pages.get(resumed.tabId).goto('https://example.net/'),/ERR_BLOCKED_BY_CLIENT/)
+  const closed=context.waitForEvent('close',{timeout:3500})
+  const unexpected=await context.newPage()
+  assert.ok(![...engine.pages.values()].includes(unexpected))
+  await closed
+  assert.equal(engine.context,null)
+  await engine.login(site,site+'/demo')
+  await engine.context.pages()[0].goto('https://example.net/')
+  assert.deepEqual(await engine.finishLogin(),{mode:'idle',origin:site})
+  assert.equal(engine.context,null)
   record=await engine.record({action:'begin',origin:site,url:site+'/demo'})
   engine.recorder.renewed=Date.now()-5000
   record=await engine.record({action:'status'});assert.equal(record.phase,'review')

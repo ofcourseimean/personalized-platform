@@ -1,5 +1,5 @@
 use crate::browser_protocol::{policy,state::Request};
-#[derive(Default,Clone,PartialEq,Eq)]pub struct Config{pub enabled:bool,pub sites:Vec<String>,pub interactions:Vec<String>,pub logins:Vec<String>}
+#[derive(Default,Clone,PartialEq,Eq)]pub struct Config{pub enabled:bool,pub sites:Vec<String>,pub interactions:Vec<String>,pub logins:Vec<String>,pub identities:Vec<String>}
 pub fn entry(raw:&str,site:&str)->Result<(),String>{
     let url=reqwest::Url::parse(raw).map_err(|_|"BROWSER_ARGUMENT:")?;
     if policy::origin(&url.origin().ascii_serialization())?!=site||url.query().is_some()||url.fragment().is_some()||!url.username().is_empty()||url.password().is_some()||raw.len()>2048{return Err("BROWSER_ARGUMENT:".into())}Ok(())
@@ -7,9 +7,17 @@ pub fn entry(raw:&str,site:&str)->Result<(),String>{
 impl Config{
     pub fn new(enabled:bool,sites:Vec<String>,interactions:Vec<String>)->Result<Self,String>{
         let sites=policy::sites(&sites)?;let interactions=policy::sites(&interactions)?;
-        if interactions.iter().any(|site|!sites.contains(site)){return Err("BROWSER_SITE_PERMISSION:".into())}Ok(Self{enabled,sites,interactions,logins:vec![]})
+        if interactions.iter().any(|site|!sites.contains(site)){return Err("BROWSER_SITE_PERMISSION:".into())}Ok(Self{enabled,sites,interactions,logins:vec![],identities:vec![]})
     }
     pub fn with_logins(mut self,sites:Vec<String>)->Result<Self,String>{self.logins=policy::sites(&sites)?;if self.logins.iter().any(|site|!self.sites.contains(site)){return Err("BROWSER_SITE_PERMISSION:".into())}Ok(self)}
+    pub fn with_identities(mut self, sites: Vec<String>) -> Result<Self,String> {
+        if sites.len()>1 || sites.iter().any(|site| site!="https://seat.lib.tsinghua.edu.cn"
+            || !self.interactions.contains(site) || !self.logins.contains(site)) {
+            return Err("BROWSER_SITE_PERMISSION:".into())
+        }
+        self.identities=sites;
+        Ok(self)
+    }
     pub fn check(&self,request:&Request)->Result<(),String>{
         if !self.enabled{return Err("BROWSER_DISABLED:".into())}
         if policy::origin(&request.origin)?!=request.origin||!self.sites.contains(&request.origin){return Err("BROWSER_SITE_PERMISSION:".into())}
@@ -36,6 +44,17 @@ impl Config{
     fn request()->Request{serde_json::from_value(serde_json::json!({"kind":"ensure","origin":"https://example.com"})).unwrap()}
     #[test]fn requests_are_scoped_and_no_cached_credentials(){let config=Config::new(true,vec!["https://example.com".into()],vec![]).unwrap();let mut req=request();assert!(config.check(&req).is_ok());req.cached_login=true;assert!(config.check(&req).is_err());req.cached_login=false;req.target_url=Some("https://example.com/?token=secret".into());assert!(config.check(&req).is_err());req.target_url=None;req.origin="https://other.com".into();assert!(config.check(&req).is_err());}
     #[test]fn interaction_permission_separate(){let config=Config::new(true,vec!["https://example.com".into()],vec![]).unwrap();let mut req=request();req.kind="act".into();req.tab_id=Some(1);assert!(config.check(&req).is_err());assert!(Config::new(true,vec![],vec!["https://example.com".into()]).is_err());}
+    #[test]
+    fn identity_requires_scoped_login_and_navigation() {
+        let sites=vec![String::from("https://seat.lib.tsinghua.edu.cn")];
+        let config=Config::new(true,sites.clone(),sites.clone()).unwrap();
+        assert!(config.clone().with_identities(sites.clone()).is_err());
+        let login=config.with_logins(sites.clone()).unwrap();
+        assert!(login.clone().with_identities(vec!["https://id.tsinghua.edu.cn".into()]).is_err());
+        assert!(login.with_identities(sites.clone()).is_ok());
+        let read=Config::new(true,sites.clone(),vec![]).unwrap().with_logins(sites.clone()).unwrap();
+        assert!(read.with_identities(sites).is_err());
+    }
     #[test]fn login_requires_configured_site_and_page_request(){
         let site="https://example.com".to_string();let config=Config::new(true,vec![site.clone()],vec![]).unwrap();
         let mut req=request();req.kind="observe".into();req.tab_id=Some(1);req.cached_login=true;assert!(config.check(&req).is_err());

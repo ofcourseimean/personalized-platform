@@ -1,3 +1,4 @@
+import { rememberBrowserTurn } from '../taskSession'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import type { CompanionTurnOptions } from '../../companion/companionConversation'
 import { moduleStatus } from '../../../domain/moduleAvailability'
@@ -65,9 +66,9 @@ const messages:Record<string,string> = {
   venue:'未能核实分馆。',floor:'未能核实目标楼层。',zone:'未找到可核实的目标区域。',noSeat:'没有识别出带明确编号和可用标记的座位。',
   stale:'刚才的座位或页面已变化，未提交。',rejected:'网站提示预约未成功，请重新查看余位。',
 }
-type Result={state:string;ticket?:string;zone?:string;code?:string;time?:string;day?:string;matches?:string[]}
+type Result={state:string;reason?:string;ticket?:string;zone?:string;code?:string;time?:string;day?:string;matches?:string[]}
 const uncertain='预约结果尚未核实，请先查看座位系统的「我的中心」。我没有重复提交。'
-export async function booking(text:string, kind:'book'|'preference', options:CompanionTurnOptions) {
+export async function booking(text:string, kind:'book'|'preference', options:CompanionTurnOptions, channel='main') {
   const initial = policy()
   const check=()=>{
     options.signal?.throwIfAborted()
@@ -93,10 +94,13 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
   const task={objective:'page' as const,origins:[origin],candidates:[origin],interactionAllowed:browser.interactionSites?.includes(origin)}
   if(!seatAuthorization(task) || !initial.canWrite) return '请先允许座位系统的页面导航与检索，并开启伙伴写入权限。'
   const plan=planBooking(text,initial.memory)
-  if(typeof plan==='string') return plan
+  if(typeof plan==='string') {
+    rememberBrowserTurn(task,useLibraryStore.getState().data.companion,channel,text,'booking')
+    return plan
+  }
   const session=localSession(text,task,options)
-  const preview=await session.request<Result>({kind:'seats',...plan})
-  if(preview.state==='login') return session.login()
+  const preview=await session.observe(()=>session.request<Result>({kind:'seats',...plan}))
+  if(preview.state==='login') return session.login(preview.reason)
   if(preview.state!=='preview' || !preview.ticket || !preview.code || !preview.zone || !preview.time ||
       !/^F\d[A-Z]\d{2,4}$/u.test(preview.code) || !preview.code.startsWith('F'+plan.floor+preview.zone) ||
       plan.zone && preview.zone!==plan.zone || !/^\d\d:\d\d–\d\d:\d\d$/u.test(preview.time))

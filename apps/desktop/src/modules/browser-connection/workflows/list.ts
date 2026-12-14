@@ -1,3 +1,4 @@
+import { observationLoop } from './observe'
 import type { LocalSession } from './local'
 import { position } from './requests'
 
@@ -22,37 +23,30 @@ export async function queryList(session:LocalSession, goal:string, mail:boolean)
   const count=limit ? Math.min(10,position('第'+limit[1]+'封')) : /列出/.test(goal) ? 5 : 1
   const index=position(goal)-1
   if(index<0 || index>35) return '请指定当前列表中第 1 到 36 项。'
-  const tabs = await read({kind:'ensure',origin}).catch(error=>{
-    if(error?.browserCode==='BROWSER_MANAGED_LOGIN') return undefined
-    throw error
-  })
-  if (!tabs) return session.login()
-  if(!tabs.verified || !Array.isArray(tabs.data) || tabs.data.length!==1) return '无法唯一确定要查看的页面，请检查网站查询入口。'
-  let tabId=Number(tabs.data[0].tabId)
+  const observe=observationLoop(session,session.task,goal)
   const attempted=new Set<string>()
+  let acted=false
   let filtered=false
-  const observe=async()=>{
-    const result=await read({kind:'observe',origin,tabId})
-    if(!result.verified || !result.data) throw Error('没有可核验的页面')
-    return result.data as Page
-  }
-  const rows=async(page:Page)=>{
-    if(page.loading || page.loginState && page.loginState!=='continued') return []
+  const rows=async(page:Page,tabId:number)=>{
     const current = (await session.request<{rows:Item[]}>({kind:'rows',origin,tabId,observationId:page.observationId})).rows
     const list=current.length ? current : plainRows(page)
     return list.filter(row=> (!mail || row.unread || Boolean(row.sender || row.stamp)) &&
       (!unread || row.unread || filtered && /^(?:未读列表|仅看未读[（(]已选[）)]|当前筛选[：:]未读)$/mu.test(page.text)
         && Boolean(row.title && row.sender)) && line(row))
   }
-  for(let step=0; step<7;step++){
-    const page=await observe()
-    if(page.loginState && page.loginState!=='continued') return session.login()
-    if(page.loading) { await new Promise(resolve=>setTimeout(resolve,350)); continue }
-    const items=await rows(page)
+  for(let step=0; step<7;step++)try {
+    const snapshot=await observe()
+    if(typeof snapshot==='string')return snapshot
+    const {tabId}=snapshot
+    const page=snapshot.data as Page
+    const items=await rows(page,tabId)
     if(items[index]){
       const chosen=items.slice(index,index+count).map(line)
       const fresh=await observe()
-      if(fresh.url!==page.url || fresh.loading || JSON.stringify((await rows(fresh)).slice(index,index+count).map(line))!==JSON.stringify(chosen)) continue
+      if(typeof fresh==='string')return fresh
+      const check=fresh.data as Page
+      if(fresh.tabId!==tabId || check.url!==page.url ||
+        JSON.stringify((await rows(check,tabId)).slice(index,index+count).map(line))!==JSON.stringify(chosen)) continue
       const label=mail ? '封'+(unread?'未读邮件':'邮件') : '项'
       return chosen.map((text,i)=>'第'+(i+index+1)+label+'是 '+text).join('\n\n')
     }
@@ -70,16 +64,22 @@ export async function queryList(session:LocalSession, goal:string, mail:boolean)
     }
     const pattern=patterns[key],control=controls.find(c=>pattern.test(c.name.replace(/[\s()（）]/gu,'')))!
     attempted.add(pattern.source)
+    acted=true
     try {
       const result=await read({kind:'act',origin,tabId,interaction:{operation:control.operation,observationId:page.observationId,elementId:control.id}})
       const data=result.data as { nextTabId?:number;actionStatus:string }
+      if(data.actionStatus==='stale' && session.recovery.refresh()){attempted.delete(pattern.source);continue}
       if(data.actionStatus!=='dispatched') break
-      tabId=data.nextTabId??tabId
+      snapshot.move(data.nextTabId??tabId)
       filtered=unread && key===0
     } catch(error) {
       if((error as {browserCode?:string}).browserCode!=='BROWSER_STALE') throw error
       attempted.delete(pattern.source)
+      throw error
     }
+  } catch(error) {
+    if(!await session.recovery.retryObservation((error as {browserCode?:string})?.browserCode))throw error
   }
-  return unread ? '没能从列表核实第'+(index+1)+'封未读邮件的标题或发件人。未读总数不足以判断是哪一封。' : '页面里暂时没找到能核实的对应条目。'
+  const reply=unread ? '没能从列表核实第'+(index+1)+'封未读邮件的标题或发件人。未读总数不足以判断是哪一封。' : '页面里暂时没找到能核实的对应条目。'
+  return acted ? reply : {reply}
 }

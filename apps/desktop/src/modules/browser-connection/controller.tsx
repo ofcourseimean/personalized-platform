@@ -6,9 +6,9 @@ import { configureManagedBrowser,stopManagedBrowser } from './managed/native'
 import { cancelBrowserHandoff } from './managed/handoff'
 export function BrowserConnectionController() {
   const ready = useLibraryStore(state => state.ready)
-  const authority = useLibraryStore(state => JSON.stringify([state.data.companion.provider, state.data.settings.trust, state.data.companion.permissions.fullAccess, state.data.companion.permissions.internet, state.data.settings.modules.find(item => item.id === 'companion'),state.data.companion.browser?.confirmQueryEgress===true]))
+  const authority = useLibraryStore(state => JSON.stringify([state.data.companion.provider, state.data.settings.trust, state.data.companion.permissions.fullAccess, state.data.companion.permissions.internet,state.data.companion.permissions.writeActions, state.data.settings.modules.find(item => item.id === 'companion'),state.data.companion.browser?.confirmQueryEgress===true]))
   const previousAuthority = useRef<string | undefined>(undefined)
-  const signature = useLibraryStore(state => JSON.stringify([state.data.companion.browser, state.data.companion.provider, state.data.settings.trust, state.data.companion.permissions.fullAccess, state.data.companion.permissions.internet, state.data.settings.modules.find(item => item.id === 'companion')]))
+  const signature = useLibraryStore(state => JSON.stringify([state.data.companion.browser, state.data.companion.provider, state.data.settings.trust, state.data.companion.permissions.fullAccess, state.data.companion.permissions.internet,state.data.companion.permissions.writeActions, state.data.settings.modules.find(item => item.id === 'companion')]))
   useEffect(() => {
     if (!ready || !('__TAURI_INTERNALS__' in window)) return
     const invalidate=previousAuthority.current!==undefined&&previousAuthority.current!==authority
