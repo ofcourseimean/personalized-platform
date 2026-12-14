@@ -1,0 +1,11 @@
+.vision-review { max-height: min(70vh, 640px); overflow: auto; overscroll-behavior: contain; }
+.vision-review p { font-size: .9em; white-space: pre-line; overflow-wrap: anywhere; margin: .5em 0; }
+.vision-review .vision-picture { position: relative; margin: 8px 0; width: 100%; }
+.vision-review .vision-picture img { display: block; width: 100%; height: auto; }
+.vision-review .vision-pointer { position: absolute; transform: translate(-50%,-50%); border: 2px solid #fff; border-radius: 50%; background: #953e23; color: white; font: 600 12px/16px system-ui; width: 20px; height: 20px; text-align: center; box-shadow: 0 0 0 1px #56210f; }
+.vision-review .destination { background: #275773; }
+.vision-settings label { display: grid; gap: 6px; min-width: 0; }
+.vision-settings :is(input:not([type=checkbox]),select) { min-width: 0; width: 100%; }
+.vision-settings .vision-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.vision-settings .vision-actions input { flex: 1 1 180px; }
+.vision-settings small { overflow-wrap: anywhere; }

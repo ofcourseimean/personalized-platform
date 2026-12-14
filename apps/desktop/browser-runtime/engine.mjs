@@ -1,3 +1,4 @@
+import { clearVisual } from './visual-workflow.mjs'
 import { parkLogin } from './login-handoff.mjs'
 import { disposeSeat } from './seat-workflow.mjs'
 import { chromium } from 'playwright-core'
@@ -27,6 +28,7 @@ export class BrowserEngine {
     this.forms = new BrowserForms()
   }
   async close() {
+    await clearVisual(this)
     await disposeSeat(this)
     await this.forms.clear()
     await this.recorder?.stop();this.recorder=undefined

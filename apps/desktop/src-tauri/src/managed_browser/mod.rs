@@ -4,6 +4,7 @@ mod creator_activity;
 pub(crate) mod forms;
 mod job;
 mod worker;
+pub(crate) mod visual;
 pub(crate) mod workflow;
 mod policy;
 pub(crate) mod recording;
@@ -15,10 +16,11 @@ use crate::browser_protocol::{state::Request,result};
 use worker::Worker;
 
 #[derive(Default)]pub struct ManagedBrowserRuntime {inner:Arc<Runtime>}
-#[derive(Default)]struct Runtime{config:Mutex<policy::Config>,worker:Mutex<Option<Worker>>,epoch:AtomicU64,attachments:Mutex<Vec<attachment::Receipt>>}
+#[derive(Default)]struct Runtime{config:Mutex<policy::Config>,worker:Mutex<Option<Worker>>,epoch:AtomicU64,attachments:Mutex<Vec<attachment::Receipt>>,visual:visual::Frames}
 fn main_only(window:&WebviewWindow)->Result<(),String>{if window.label()=="main"{Ok(())}else{Err("BROWSER_WINDOW:".into())}}
 pub fn cancel_all(runtime:&ManagedBrowserRuntime){
     runtime.inner.epoch.fetch_add(1,Ordering::SeqCst);
+    runtime.inner.visual.clear();
     if let Ok(mut receipts) = runtime.inner.attachments.try_lock() { receipts.clear(); }
     if let Ok(mut worker)=runtime.inner.worker.try_lock(){*worker=None;}
 }
@@ -66,10 +68,16 @@ fn execute(app:&AppHandle,runtime:&Runtime,expected:u64,command:Value)->Result<V
             *slot=Some(worker);
         }
         let worker=slot.as_mut().ok_or("BROWSER_STATE:")?;
+        // Any new browser command supersedes the previous screenshot.
+        runtime.visual.before(&command, expected)?;
         let output=worker.call(command.clone(),&runtime.epoch,expected)?;
+        if command["kind"]=="workflow" && command["request"]["kind"]=="visual_capture" {
+            runtime.visual.remember(&command["request"],&output,expected)?;
+        }
         if command["kind"]=="login"{worker.login=true;}else if command["kind"]=="finish"||command["kind"]=="request"{worker.login=false;}
         if command["kind"]=="record"{worker.recording=!output.is_null();}
         if runtime.epoch.load(Ordering::SeqCst)!=expected{
+            runtime.visual.clear();
             return Err(if command["kind"]=="form"&&command["request"]["kind"]=="commit"{"BROWSER_FORM_UNKNOWN:"}else{"BROWSER_CANCELLED:"}.into())
         }Ok(output)
     })();

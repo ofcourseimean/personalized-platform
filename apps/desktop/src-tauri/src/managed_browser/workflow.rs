@@ -1,8 +1,8 @@
 // No arbitrary selectors, scripts, credentials, page text or caller-provided
 // submission URL cross this boundary. Commits consume a short-lived worker ticket.
-use super::{execute, main_only, policy::Config, ManagedBrowserRuntime};
+use super::{ManagedBrowserRuntime, execute, main_only, policy::Config, visual};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, State, WebviewWindow};
 
 const SEATS: &str = "https://seat.lib.tsinghua.edu.cn";
@@ -15,6 +15,10 @@ const SEATS: &str = "https://seat.lib.tsinghua.edu.cn";
     deny_unknown_fields
 )]
 pub enum Workflow {
+    #[serde(rename = "visual_capture")]
+    VisualCapture(visual::Capture),
+    #[serde(rename = "visual_act")]
+    VisualAct(visual::Action),
     Rows {
         origin: String,
         tab_id: u64,
@@ -39,7 +43,7 @@ pub enum Workflow {
     },
 }
 
-fn uuid(value: &str) -> bool {
+pub(super) fn uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -53,6 +57,8 @@ fn uuid(value: &str) -> bool {
 impl Workflow {
     fn check(&self, config: &Config) -> Result<(), String> {
         let site = match self {
+            Self::VisualCapture(request) => &request.origin,
+            Self::VisualAct(request) => &request.origin,
             Self::Rows { origin, .. } => origin.as_str(),
             _ => SEATS,
         };
@@ -64,6 +70,8 @@ impl Workflow {
             return Err("BROWSER_SITE_PERMISSION:".into());
         }
         let valid = match self {
+            Self::VisualCapture(request) => request.valid(),
+            Self::VisualAct(request) => request.valid(),
             Self::Rows {
                 tab_id,
                 observation_id,
@@ -142,7 +150,12 @@ pub async fn managed_browser_workflow(
             expected_epoch,
             json!({"kind":"workflow","request":request}),
         )?;
-        if !data.is_object() || data.to_string().len() > 100_000 {
+        if matches!(request, Workflow::VisualAct(_)) && !visual::valid_action_result(&data) {
+            return Err("BROWSER_ACTION_UNKNOWN:".into());
+        }
+        if !data.is_object()
+            || (!matches!(request, Workflow::VisualCapture(_)) && data.to_string().len() > 100_000)
+        {
             return Err("BROWSER_RESULT:".into());
         }
         Ok(data)
@@ -154,6 +167,46 @@ pub async fn managed_browser_workflow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visual_actions_require_site_interaction_bounds_and_a_single_target() {
+        let origin = "https://example.org".to_owned();
+        let mut config = Config::new(true, vec![origin.clone()], vec![]).unwrap();
+        let allowed = |value: &Value, config: &Config| {
+            serde_json::from_value::<Workflow>(value.clone()).is_ok_and(|v| {
+                v.check(config).is_ok() && serde_json::to_value(v).unwrap() == *value
+            })
+        };
+        let mut req = json!({"kind":"visual_capture","origin":origin,"tabId":4,
+            "observationId":"abcdef00-1111-2222-3333-abcdef123456"});
+        assert!(!allowed(&req, &config));
+        config.interactions.push(origin);
+        assert!(allowed(&req, &config));
+        req["clip"] = json!({"x":0.2,"y":0.35,"width":0.4,"height":0.3});
+        assert!(allowed(&req, &config));
+        req["clip"]["width"] = json!(0.9);
+        assert!(!allowed(&req, &config));
+        req.as_object_mut().unwrap().remove("clip");
+        req["kind"] = json!("visual_act");
+        req["ticket"] = json!("11111111-1111-1111-1111-111111111111");
+        req["action"] = json!("drag");
+        req["confirmed"] = json!(true);
+        req["targetId"] = json!(1);
+        assert!(!allowed(&req, &config));
+        req["toX"] = json!(0.5);
+        req["toY"] = json!(0.2);
+        assert!(allowed(&req, &config));
+        req["x"] = json!(0.2);
+        req["y"] = json!(0.3);
+        assert!(!allowed(&req, &config));
+        let mut key = json!({"kind":"visual_act","origin":req["origin"],"tabId":4,
+            "observationId":req["observationId"],"ticket":req["ticket"],
+            "action":"key","key":"Enter","confirmed":true});
+        assert!(!allowed(&key, &config));
+        key["key"] = json!("PageDown");
+        assert!(allowed(&key, &config));
+        key["confirmed"] = json!(false);
+        assert!(!allowed(&key, &config));
+    }
     #[test]
     fn scoped_single_purpose_requests() {
         let mut config = Config::new(true, vec![SEATS.into()], vec![]).unwrap();

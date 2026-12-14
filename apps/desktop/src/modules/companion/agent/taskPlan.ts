@@ -90,7 +90,7 @@ export function createAgentTaskFromDraft(input: AgentTaskDraft, now = new Date()
       const tool = definitions?.get(condition.toolName)
       if (!tool || !taskReadCanPlan(tool) || !validateTaskArgumentTemplate(tool, condition.arguments)) throw new Error('条件等待需要可用且参数有效的本机只读工具。')
       step.condition = condition
-      step.failurePolicy = 'stop'
+      step.failurePolicy = draft.failurePolicy === 'replan' ? 'replan' : 'stop'
     }
     if (step.action === 'tool.call') {
       if (!step.toolName || !names.has(step.toolName)) throw new Error(`第 ${index + 1} 步使用了不可加入任务的 Tool`)

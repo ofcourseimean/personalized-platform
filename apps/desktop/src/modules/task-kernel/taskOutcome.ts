@@ -44,6 +44,9 @@ export function verifyTaskToolOutcome(tool: string, value: unknown, mayChangeSta
   if (tool === 'screen.capture' && (receipt?.outputVerified !== true || typeof receipt.path !== 'string' || !receipt.path.trim())) {
     throw new TaskStepBlocked('uncertain', '没有取得已核验的截图文件回执。')
   }
+  if (tool === 'file.copy' && (!Number.isSafeInteger(receipt?.bytes) || Number(receipt?.bytes) < 0)) {
+    throw new TaskStepBlocked('uncertain', '没有取得文件复制完成的字节数，请先核对目标文件。')
+  }
   if (tool === 'file.search' && (receipt?.complete !== true || !Array.isArray(receipt.entries))
     || tool === 'file.count' && (receipt?.complete !== true || !Number.isSafeInteger(receipt.count) || Number(receipt.count) < 0)
     || tool === 'file.list' && (!Array.isArray(value) || value.length >= 200)) {
@@ -80,8 +83,9 @@ function verifyDeviceOutcome(result?: DeviceTaskReceipt) {
     case 'cancelled':
       throw new TaskBusinessFailure('目标设备已取消此操作。')
     case 'failed':
-    case 'expired':
       throw new TaskBusinessFailure('目标设备未完成此操作，请在「设备联动」查看原因。')
+    case 'expired':
+      throw new TaskStepBlocked('uncertain', '跨端任务回执已过期，无法判断是否执行。请先核对目标设备。')
     default:
       throw new TaskStepBlocked('uncertain', '目标设备操作的结果尚未确认。请在「设备联动」核对。')
   }

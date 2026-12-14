@@ -5,6 +5,8 @@ import type { AgentPermissionEngine } from './permission'
 import { resolveAuthorizedTaskArguments, taskReadCanPlan } from './taskActionRegistry'
 import { taskReadFingerprint, validateTaskArgumentTemplate } from './taskArguments'
 import { validateArguments } from './toolRegistry'
+import { maxEditedSteps, revisedSteps, revisionTool, revisionWindow } from './taskRevision'
+import { revisionWrite } from './taskRevisionConsent'
 import type { AgentContextSnapshot, AgentModelProvider, AgentToolDefinition } from './types'
 
 // More room only after real progress. A failing loop cannot earn extra proposals.
@@ -14,7 +16,6 @@ export function taskReplanLimit(task: AgentTask, index: number, tools: AgentTool
     && step.status === 'completed' && !step.blocked && !step.dispatchPending && step.result !== undefined)
   return Math.min(5, 2 + Math.floor(reads.length / 3))
 }
-const maxEditedSteps = 6
 const proposalTool: AgentToolDefinition = {
   name: 'task.replace_read_steps',
   description: '在失败位置替换有限个未完成只读步骤。已经完成的步骤和其他原始步骤保持不变。',
@@ -41,6 +42,7 @@ export function replanWindow(task: AgentTask, index: number, tools: AgentToolDef
   for (const step of task.steps.slice(index, index + maxEditedSteps)) {
     const definition = step.toolName && definitions.get(step.toolName)
     if (!definition || !taskReadCanPlan(definition) || step.action !== 'tool.call' || step.dispatchPending || step.blocked
+      || step.confirmed || step.confirmationRequired || step.waitUntil || step.status === 'running' && count > 0
       || (step.status !== 'running' && step.status !== 'pending')) break
     scopes.add(definition.scope)
     count++
@@ -56,15 +58,23 @@ interface ReplanInput {
   provider: AgentModelProvider
   context: AgentContextSnapshot
   signal: AbortSignal
-  failure: 'invalid_arguments' | 'missing_reference' | 'duplicate_read' | 'read_failed'
+  failure: 'invalid_arguments' | 'missing_reference' | 'duplicate_read' | 'read_failed' | 'receipt'
 }
 
 function availableResultPaths(result: unknown) {
-  const permittedFields = ['id', 'key', 'periodKey', 'status', 'date', 'count', 'found', 'verified']
+  const permittedFields = ['id', 'key', 'periodKey', 'title', 'status', 'date', 'dueDate', 'time', 'count', 'found', 'verified']
   const first = Array.isArray(result) ? result[0] : result
   if (!first || typeof first !== 'object') return []
   const pathPrefix = Array.isArray(result) ? '0.' : ''
   return permittedFields.filter(field => Object.hasOwn(first, field)).map(field => pathPrefix + field)
+}
+
+function receiptFacts(result: unknown) {
+  if (Array.isArray(result)) return { observedItems: result.length, empty: result.length === 0 }
+  if (!result || typeof result !== 'object') return {}
+  return Object.fromEntries(Object.entries(result).filter(([key, value]) =>
+    (key === 'count' && Number.isSafeInteger(value)) ||
+    (['found', 'verified', 'complete'].includes(key) && typeof value === 'boolean')))
 }
 
 function shiftTaskStep(step: AgentTaskStep, first: number, last: number, delta: number) {
@@ -87,27 +97,47 @@ export async function proposeReadSuffix(input: ReplanInput): Promise<AgentTaskSt
   const { task, index, tools, permissions, provider, context, signal } = input
   const window = replanWindow(task, index, tools)
   const candidates = window.candidates.filter(tool => permissions.check(tool, {}).allowed)
-  if (!window.count || !candidates.length || task.schedule) throw new Error('当前任务没有可调整的只读后缀。')
+  const revision = revisionWindow(task, index, tools, permissions)
+  if (!revision.editable.length || !revision.candidates.length || (input.failure !== 'receipt' && !candidates.length)) {
+    throw new Error('当前任务没有可调整的后续步骤。')
+  }
   const lookup = (name: string) => window.definitions.get(name)
   const original = task.steps[index]
+  const completed = task.steps.slice(0, index).flatMap((step, i) => {
+    if (step.status !== 'completed' || step.blocked || step.dispatchPending
+      || !['tool.call', 'wait_until', 'screen.record_stop'].includes(step.action)) return []
+    const artifact = task.artifacts.filter(item => item.stepId === step.id).length === 1
+    if (step.result === undefined && !artifact) return []
+    // Recheck the producer and its dependencies before sharing even counts
+    // or field names. A resumed task may have lost access since completion.
+    const reference = step.result === undefined ? 'artifact.path' : undefined
+    resolveAuthorizedTaskArguments(referenceText({ index: i, path: reference }), task, index, lookup, permissions)
+    return [{ index: i, tool: step.toolName ?? step.condition?.toolName ?? step.action,
+      fields: availableResultPaths(step.result), ...receiptFacts(step.result), ...(artifact ? { artifact: 'artifact.path' } : {}) }]
+  })
   const response = await provider.generate({
     context,
-    tools: [proposalTool],
+    tools: [...(candidates.length ? [proposalTool] : []), revisionTool],
     messages: [
-      { role: 'system', content: '为一隅当前任务提出有限只读后缀。只调用 task.replace_read_steps，保持原始目标。replaceCount 从失败位置起删除指定数量的未完成只读步骤，steps 为替代步骤。只能使用 candidates。步骤编号从零开始，依赖只能指向更早步骤，优先使用 {{steps.0.id}}。已完成步骤和不可修改的后续步骤由程序保留。上下文只提供引用字段和工具 schema。无法继续则交还。' },
+      { role: 'system', content: '按当前任务目标和回执调整尚未执行的步骤。reason=receipt 表示前序步骤成功，原计划可用时只回复 keep。空列表不能当作已找到对象。仅改连续只读查询可调用 task.replace_read_steps 使用 candidates。跨步骤或等待用 task.revise_steps 使用 revision.candidates，replaceCount 从 index 开始，保留原查询范围及原写入工具和顺序。查询步骤可附 condition 等待结果（例如 operator=nonempty），不要重复查询。写入参数仅可来自原目标原文或已有核验引用，每步由用户独立审阅。file.copy 只填 source 为 {{steps.0.artifact.path}}，destination 由本机沿用原目标。编号从零开始，只引用更早步骤，如 {{steps.0.0.id}}。不可改变后续保留步骤的引用，不能自行授权。' },
       { role: 'user', content: JSON.stringify({
         goal: task.goal,
         failed: { index, tool: original.toolName, reason: input.failure },
         remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32, replans: Math.max(0, taskReplanLimit(task, index, tools) - (task.replanCount ?? 0)) },
-        completed: task.steps.slice(0, index).flatMap((step, i) => step.status === 'completed' && !step.blocked && !step.dispatchPending
-          ? [{ index: i, tool: step.toolName ?? step.action, fields: availableResultPaths(step.result),
-            ...(task.artifacts.filter(artifact => artifact.stepId === step.id).length === 1 ? { artifact: 'artifact.path' } : {}) }] : []),
+        revision: { replace: revision.editable.length, candidates: revision.candidates.map(tool => ({
+          name: tool.name, description: tool.description, schema: tool.inputSchema, requiresReview: revisionWrite(tool),
+        })) },
+        completed,
         pending: task.steps.slice(index).map(step => step.toolName ?? step.action),
         candidates: candidates.map(tool => ({ name: tool.name, description: tool.description, schema: tool.inputSchema })),
       }) },
     ],
   }, { signal })
   signal.throwIfAborted()
+  if (input.failure === 'receipt' && response.type === 'text' && response.text.trim() === 'keep') return task.steps
+  if (response.type === 'tool_call' && response.call.name === revisionTool.name) {
+    return revisedSteps(task, index, tools, permissions, response.call.arguments, shiftTaskStep)
+  }
   const args = response.type === 'tool_call' && response.call.name === proposalTool.name
     ? validateArguments(proposalTool, response.call.arguments) : undefined
   const count = Number(args?.replaceCount)

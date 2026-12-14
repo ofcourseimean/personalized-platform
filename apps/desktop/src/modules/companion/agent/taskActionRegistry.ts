@@ -8,6 +8,7 @@ import { publicReadTools } from './publicReadTools'
 import { projectVerifiedDeviceReceipt, TaskAccessDenied, TaskArgumentError, TaskBusinessFailure, TaskDuplicateRead, TaskStepBlocked, verifyTaskToolOutcome, type DeviceTaskReceipt } from '../../task-kernel/taskOutcome'
 import { resolveTaskArguments } from '../../task-kernel/taskReferences'
 import { taskReadFingerprint } from './taskArguments'
+import { consumeTaskRevision, revisionWrite } from './taskRevisionConsent'
 
 export { resolveTaskArguments } from '../../task-kernel/taskReferences'
 
@@ -105,7 +106,8 @@ export class TaskActionRegistry {
     const toolName = step.toolName?.trim()
     const tool = toolName ? this.tools.lookup(toolName) : undefined
     if (!tool || !isTaskToolEligible(tool.definition)) throw new Error(`任务动作不可用：${toolName || '未指定 Tool'}`)
-    if ((options.requirePlannableRead || step.replanned) && !taskReadCanPlan(tool.definition)) throw new TaskAccessDenied('该工具不能用于条件等待或只读重规划。')
+    const proposedWrite = step.replanned && revisionWrite(tool.definition)
+    if ((options.requirePlannableRead || step.replanned && !proposedWrite) && !taskReadCanPlan(tool.definition)) throw new TaskAccessDenied('该工具不能用于条件等待或只读重规划。')
     const lookup = (name: string) => this.tools.lookup(name)?.definition
     const resolveArguments = (selected = step, index = stepIndex) =>
       resolveAuthorizedTaskArguments(selected.arguments ?? {}, task, index, lookup, this.permissions)
@@ -148,8 +150,11 @@ export class TaskActionRegistry {
       audit('error', 'InvalidArguments', reason)
       throw new TaskArgumentError(reason)
     }
+    if (proposedWrite && (decision.allowed || decision.requiresConfirmation) && !consumeTaskRevision(task, step, args)) {
+      throw new TaskActionConfirmationRequired('调整后的写入需要在任务工作区逐步核对目标与实际内容。')
+    }
     assertPermission()
-    if (step.replanned) {
+    if (step.replanned && !options.requirePlannableRead) {
       const fingerprint = taskReadFingerprint(resolvedToolName, args)
       const alreadyRead = task.steps.slice(0, stepIndex).some((previous, index) => {
         if (previous.status !== 'completed' || previous.toolName !== resolvedToolName) return false
@@ -157,7 +162,7 @@ export class TaskActionRegistry {
         catch { return false }
       })
       if (alreadyRead || task.replanSeen?.includes(fingerprint)) {
-        const reason = '替代步骤的实际参数重复了本任务已尝试的查询。'
+        const reason = '替代步骤的实际参数重复了本任务已尝试的操作。'
         audit('error', 'InvalidArguments', reason)
         throw new TaskDuplicateRead(reason)
       }

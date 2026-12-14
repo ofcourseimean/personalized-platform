@@ -52,7 +52,8 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
     </div>)}
     {(active || resumable || needsConfirmation || blocked) && <footer>
       {active && onPause && <button onClick={onPause}><CirclePause size={13} />暂停</button>}
-      {needsConfirmation && current.action !== 'result.deliver' && onConfirm && <button className="primary-button" onClick={onConfirm}><CirclePlay size={13} />允许此步并继续</button>}
+      {needsConfirmation && current.action !== 'result.deliver' && !current.replanned && onConfirm && <button className="primary-button" onClick={onConfirm}><CirclePlay size={13} />允许此步并继续</button>}
+      {needsConfirmation && current.replanned && onReviewDelivery && <button onClick={onReviewDelivery}>核对调整后的写入</button>}
       {needsConfirmation && current.action === 'result.deliver' && onReviewDelivery && <button className="primary-button" onClick={onReviewDelivery}>核对交接</button>}
       {resumable && onResume && <button className="primary-button" onClick={onResume}><CirclePlay size={13} />继续</button>}
       {onCancel && <button onClick={onCancel}><CircleStop size={13} />停止</button>}

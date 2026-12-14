@@ -156,7 +156,7 @@ export function describeElement(element, options) {
       return {name,operation:'invoke',checked:tag==='input'?element.checked:element.getAttribute('aria-checked')==='true'}
     }
     if ((tag==='input' && ['','text','search','date','month'].includes(type)) || tag==='select') {
-      const searchable=type==='search'||role==='searchbox'||/搜索|查找|查询|search/i.test(hint)
+      const searchable=!['date','month'].includes(type) && (type==='search'||role==='searchbox'||/搜索|查找|查询|search/i.test(hint))
       if(!inReadForm||!(searchable||filter.test(`${hint} ${widgetLabel}`)||['date','month'].includes(type)))return null
       if(tag==='select') {
         const choices = Array.from(element.options).filter(option => !option.matches(':disabled') && !option.hidden && option.value).slice(0,20).map(option=>clean(option.textContent))

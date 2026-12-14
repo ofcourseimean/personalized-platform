@@ -261,6 +261,7 @@ export interface AgentTaskStep {
   confirmed?: boolean
   confirmationRequired?: boolean
   replanned?: boolean
+  receiptReviewed?: boolean
   retryCount?: number
   startedAt?: string
   completedAt?: string

@@ -1,3 +1,4 @@
+import { VisionSettings } from '../vision/VisionSettings'
 import { cancelBrowserHandoff } from './handoff'
 import { clearBrowserSessions } from '../taskSession'
 import { useEffect,useState } from 'react'
@@ -49,6 +50,7 @@ export function ManagedBrowserSection(){
         </div>)}
       </div>}
       <ManagedBrowserSites settings={settings} busy={busy} run={run} login={login} notify={setNotice} />
+      <VisionSettings />
       <BrowserRecordingCard />
       <details className="browser-install-options browser-advanced">
         <summary>选站与隐私</summary>

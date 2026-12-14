@@ -6,7 +6,7 @@ import { useLibraryStore } from '../../../state/useLibraryStore'
 import { viewForAgentDestination } from '../agent/featureContract'
 import { AgentPermissionEngine } from '../agent/permission'
 import { buildAgentAccess } from '../agent/context'
-import { TaskActionConfirmationRequired, TaskActionRegistry, taskReadIsRetryable } from '../agent/taskActionRegistry'
+import { TaskActionConfirmationRequired, TaskActionRegistry, taskReadCanPlan, taskReadIsRetryable } from '../agent/taskActionRegistry'
 import { uncertainTaskStep } from '../../../domain/agentTaskState'
 import { TaskBusinessFailure, TaskDeliveryReviewRequired, TaskStepBlocked } from '../../task-kernel/taskOutcome'
 import { browserResultIndex } from '../../task-kernel/taskDelivery'
@@ -26,7 +26,7 @@ const isTauri = () => '__TAURI_INTERNALS__' in window
 
 const abortError = taskAbortError
 
-function currentPermissionEnvironment() {
+export function currentPermissionEnvironment() {
   const state = useLibraryStore.getState()
   return {
     modules: state.data.settings.modules,
@@ -169,6 +169,23 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       if (step.blocked) throw new TaskStepBlocked(step.blocked, step.error ?? uncertainTaskStep)
       if (step.dispatchPending) throw new TaskStepBlocked('uncertain', uncertainTaskStep)
       if (step.status === 'completed' || step.status === 'skipped') continue
+      const prior = latest.steps[index - 1]
+      if (!recording && !latest.schedule && prior?.status === 'completed' && prior.failurePolicy === 'replan'
+        && !prior.receiptReviewed && !prior.replanned && prior.result !== undefined && step.action === 'tool.call') {
+        const available = createTaskActions().definitions()
+        const producer = available.find(tool => tool.name === prior.toolName)
+        if (prior.action === 'wait_until' || producer && (taskReadCanPlan(producer) || ['device.run', 'device.task_status'].includes(producer.name))) {
+          // Persist the review boundary before asking. A restored task cannot
+          // reissue the completed call while awaiting a proposal.
+          await run.commit({
+            currentStep: index, steps: latest.steps.map(item => item === prior ? { ...item, receiptReviewed: true } : item),
+          })
+          if (await tryReplanningTask(run, index, available, currentPermissionEnvironment, { receipt: true })) {
+            index--
+            continue
+          }
+        }
+      }
       await run.step(index, { status: 'running', startedAt: new Date().toISOString(), error: undefined })
       run.current()
       const tools = step.toolName ? createTaskActions().definitions() : []
@@ -177,7 +194,8 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       try {
         result = await runStep(step, index)
       } catch (error) {
-        if (step.failurePolicy === 'replan' && !recording && await tryReplanningTask(run, index, tools, currentPermissionEnvironment, error)) {
+        if (step.failurePolicy === 'replan' && definition && taskReadCanPlan(definition) && !recording &&
+          await tryReplanningTask(run, index, tools, currentPermissionEnvironment, { error })) {
           index -= 1
           continue
         }

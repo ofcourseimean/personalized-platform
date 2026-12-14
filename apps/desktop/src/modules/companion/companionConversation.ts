@@ -234,6 +234,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
         useLibraryStore.getState().addCompanionAudit([entry])
         if (operation && entry.toolName !== 'app.capabilities') { operationToolCount += 1; options.onOperationReceipt?.(entry.resultStatus === 'error' ? 'error' : 'awaiting_review', operationToolCount) }
       },
+      localBrowserReview: !scheduled && !operation && !folderFlow,
       requestPermission: options.requestPermission,
       responseMode: options.inputMode ?? 'text',
       voiceReplyLength: options.voiceReplyLength,

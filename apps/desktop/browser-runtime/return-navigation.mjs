@@ -7,7 +7,7 @@ const secretParameter = /token|password|passwd|session|secret|credential|saml|ti
 const documentUrl = raw => { const url = new URL(raw); url.hash = ''; return url.href }
 const revisionMatches = (page, state, snapshot) => !page.isClosed() && state.revision === snapshot.revision && page.url() === snapshot.url
 
-function safeAddress(raw, site) {
+export function safeAddress(raw, site) {
   try {
     const url = new URL(raw)
     const fragment = decodeURIComponent(url.hash.slice(1)).replace(/^!/, '')

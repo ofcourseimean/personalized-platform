@@ -1,6 +1,8 @@
+import { browserAdvisor } from '../../browser-connection/vision/session'
+import { controlDecision } from './decisionControl'
 import { requireEvidence } from '../../browser-connection/requiredEvidence'
 import { type MailPlanner, mailTools } from '../../browser-connection/workflows/mailPlanner'
-import { AdaptiveTurn, requestName, requestPrompt } from './adaptiveTurn'
+import { AdaptiveTurn, requestPrompt } from './adaptiveTurn'
 import { dispatch } from './dispatch'
 import { AgentRuntimeError, modelLoop, throwIfCancelled, withCancellation } from './runtimeControl'
 export { AgentRuntimeError } from './runtimeControl'
@@ -67,6 +69,7 @@ export interface RunAgentInput {
   operation?: { scope: OperationScope; assertAllowed(): void }
   folderFlow?: FolderFlow
   browserDelivery?: AgentToolCall
+  localBrowserReview?: boolean
   mail?: MailPlanner
 }
 
@@ -91,8 +94,10 @@ export async function runAgent(input: RunAgentInput) {
   let incompleteEvidence = false
   let actionUncertain = false
   let browserInterruption: BrowserInterruption | undefined
+  let advisor:Awaited<ReturnType<typeof browserAdvisor>>
   const browserState = (): { browserOutcome?: BrowserOutcome; browserActionUncertain?: boolean; browserInterruption?: BrowserInterruption } => {
     if (!browserFlow) return {}
+    advisor?.hints?.finish(execution.phase==='verified' && !incompleteEvidence && !actionUncertain)
     const browserActionUncertain = actionUncertain || browserFlow.observationOnly
     const browserOutcome: BrowserOutcome = execution.phase === 'verified' && !incompleteEvidence && !browserJourney?.partial
       ? 'verified' : incompleteEvidence || browserJourney?.anyVerified ? 'partial' : browserActionUncertain ? 'uncertain' : 'needs_user'
@@ -181,7 +186,7 @@ export async function runAgent(input: RunAgentInput) {
   messages.push({ role: 'system', content: `本轮权限状态：${JSON.stringify(input.permissions.summary())}。完整程序权限仅授权已登记的程序内 Tool，不是全部 UI 或电脑的万能权限。必须区分“未接入动作”“用户关闭授权”“需要执行确认”“模块已关闭”和“执行失败”；没有 PermissionDenied 结果不得声称无权限。app.capabilities 可核对各模块的查询与写入。fortune.draw、truth.draw、answer_book.draw 是本地真实抽取，用户要求时调用对应 Tool；不自行生成签文，也不把 app.open 当作抽取完成。` })
   const scheduling = input.context.page === 'scheduled-task'
   if (formTurn) messages.push({role:'system',content:'本次为本地核对表单。先导航到用户目标页，再用最新观察的 origin、tabId 和 observationId 调用 browser.review_form。它只打开核对面板，由用户自行确认。不要通过 act 提交，不用 verify 代替提交，不索取字段或附件。'})
-  if (!browserTask && !scheduling && input.registry.lookup('task.create')) messages.push({role:'system',content:'需要等待本地条件时用 task.create 步骤 action=wait_until，condition 包含 toolName、arguments、可选 path、operator(empty、nonempty 或 equals)，equals 是 JSON 序列化字符串，intervalMs 至少5000，timeoutMs 最多86400000。仅限已授权本地只读条件。后续参数可用 {{last.id}}、{{steps.0.id}} 或已验证的 {{steps.0.artifact.path}}。找资料时可对只读 tool.call 设置 failurePolicy=replan，在原计划的授权范围内更换查找方式。仅用户明确要求把已核验网页查询结果交给已配对设备时，可在 browser.query 后加 action=result.deliver，source 设为 {{steps.0.browserResult}}（按实际序号），destination 可填用户指定设备名。结果由用户本机审阅确认。'})
+  if (!browserTask && !scheduling && input.registry.lookup('task.create')) messages.push({role:'system',content:'只提议由本轮明确目标支持的步骤。需要按查询结果调整的 tool.call 设 failurePolicy=replan，失败或空结果时可提议在原任务范围调整后续步骤，新写入需逐步用户确认。需要等待本地条件时用 task.create 步骤 action=wait_until，condition 包含 toolName、arguments、可选 path、operator(empty、nonempty 或 equals)，equals 是 JSON 序列化字符串，intervalMs 至少5000，timeoutMs 最多86400000。仅限已授权本地只读条件。后续参数可用 {{last.id}}、{{steps.0.id}} 或已验证的 {{steps.0.artifact.path}}。找资料时可对只读 tool.call 设置 failurePolicy=replan，在原计划的授权范围内更换查找方式。仅用户明确要求把已核验网页查询结果交给已配对设备时，可在 browser.query 后加 action=result.deliver，source 设为 {{steps.0.browserResult}}（按实际序号），destination 可填用户指定设备名。结果由用户本机审阅确认。'})
   if (scheduling) messages.push({ role: 'system', content: '本轮只制定未来执行的计划，必须明确首次北京时间及周期。按用户意图用 task.create 的 schedule 与 browser.query、speech.say 或只读列表 todo.list、assignment.list、course.list、calendar.list_events。不要自行执行查询或声称已取得结果。时间缺失或任务不支持时说明限制。' })
   const actionIntent = input.operation || scheduling ? { expectsTool: false } : applyIntent(plan,detectActionIntent(input.message, toolDefinitions, input.context.companion.name))
   const followedQuery = !plan && !input.operation && Boolean(input.registry.lookup('browser.followed_live')) &&
@@ -205,6 +210,7 @@ export async function runAgent(input: RunAgentInput) {
   const modelToolDefinitions = plannedTools(plan,(taskPlanRequired
     ? toolDefinitions.filter((tool) => tool.name === 'task.create') : toolDefinitions).filter(tool => (!input.operation || operationAllows(input.operation.scope, tool)) && (!experience || operationAllows(experience.scope, tool)) && (!input.mail || mailTools.has(tool.name)) && !browserBlock(tool.name) && !browserPurposeBlock(input.message, {id:'definition',name:tool.name,arguments:{}}, browserTask)))
   const adaptive = new AdaptiveTurn(experience ? undefined : plan,toolDefinitions,Boolean(browserFlow && !input.operation && !formTurn))
+  if(browserFlow&&!formTurn&&input.localBrowserReview)advisor=await browserAdvisor(input,messages,guard,session.id,audit)
   const assistance = () => browserFlow?.observationOnly || publicReads.active && !browserFlow ? undefined : adaptive.definition(modelToolDefinitions)
   if (browserFlow || plan?.mode==='read' || plan?.mode==='act') messages.push({role:'system',content:requestPrompt})
   if (input.mail) messages.push({role:'system',content:'请根据当前布局定位邮件列表。只使用最新观察的控件，支持收件箱、未读、邮件列表、筛选、滚动和刷新。导航后程序将在本机核验顺序、未读状态与邮件字段，核验成功即结束。不要点击具体邮件或猜测标题，计数和文件夹都不是邮件。找不到列表时请求补充入口。'})
@@ -221,7 +227,7 @@ export async function runAgent(input: RunAgentInput) {
   if (browserJourney) messages.push({ role: 'system', content: browserJourney.instruction })
   const continueJourney = (text: string, partial: boolean) => {
     if (!browserJourney || browserFlow?.observationOnly) return false
-    adaptive.resetPage()
+    adaptive.resetPage(true)
     browserJourney.advance(text, partial)
     if (browserJourney.complete) return false
     const { origin } = browserJourney.current
@@ -247,6 +253,8 @@ export async function runAgent(input: RunAgentInput) {
       const available = modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : !verificationOnly(tool.name) && publicReads.allows(tool) && browserReads.allows(tool))
       const support = assistance()
       if (support) available.push(support)
+      const visual=!browserFlow?.observationOnly?advisor?.vision?.tool(adaptive.view):undefined
+      if(visual)available.push(visual)
       const buffer = intentExecution.pending || formTurn || !!input.mail || !!browserFlow?.requiresVerification ||
         actionIntent.expectsTool && !toolAttempted || reply.hasTools
       const next = await generate(answerRepairUsed?[]:available,buffer,reply.hasTools || !!browserJourney,reply.answerInstruction)
@@ -312,24 +320,15 @@ export async function runAgent(input: RunAgentInput) {
     toolSteps += 1
     toolAttempted = true
     const call = response.call
-    if (call.name === requestName) {
-      if (!assistance()) return finishStopped('本轮无法再请求其他能力。')
-      const step = adaptive.respond(call, modelToolDefinitions, messages)
-      if (step.reply) {
-        execution.transition('clarifying')
-        return finishLocal(step.reply,true)
-      }
-      if (step.add) {
-        if (step.replace) {
-          const index=modelToolDefinitions.findIndex(t=>t.name===step.replace)
-          if (index>=0) modelToolDefinitions.splice(index,1)
-        }
-        intentExecution.requireRead(step.add.name,step.replace)
-        modelToolDefinitions.push(step.add)
-        messages.push({role:'system',content:intentExecution.instruction})
-      }
-      if (step.wait) await withCancellation(new Promise(resolve=>setTimeout(resolve,600)),input.signal)
-      directAction=step.next
+    const control=await controlDecision(call,{adaptive,intent:intentExecution,advisor,allowRequest:!!assistance(),
+      observeOnly:!!browserFlow?.observationOnly,tools:modelToolDefinitions,messages,signal:input.signal})
+    guard()
+    if(control){
+      if(control.uncertain)actionUncertain=true
+      if(control.stop)return finishLocal(control.stop,true)
+      if(control.ask){execution.transition('clarifying');return finishLocal(control.ask,true)}
+      if(control.verified){execution.transition('verified');return finishLocal(control.verified,true)}
+      directAction=control.next
       continue
     }
     if (adaptive.repeated(call)) return finishStopped('相同查询刚刚失败，没有重复读取。')
@@ -365,6 +364,9 @@ export async function runAgent(input: RunAgentInput) {
       project: publicSite?.project.bind(publicSite),
     })
     audit.push(auditRecord)
+    advisor?.vision?.reset()
+    advisor?.navigation?.observe(call,result)
+    advisor?.hints?.observe(call.name.replace(/^browser\./,''),result.success)
     const recover = adaptive.observe(call,result,tool?.definition)
     if (result.success) intentExecution.accept(call.name)
     if (!result.success && result.error?.code==='ExecutionFailed' && auditRecord.permissionDecision==='allowed') {
@@ -473,6 +475,17 @@ export async function runAgent(input: RunAgentInput) {
           execution.transition('verified')
           return finishLocal(verified,true)
         }
+      }
+    }
+    const waiting=adaptive.checkWait()
+    if(waiting){
+      const outcome=waiting.met?'已观察到目标变化，仍需核验业务结果。':'等待条件尚未满足，不能据此声称成功。'
+      messages.push({role:'system',content:outcome})
+      if(waiting.next){
+        messages.push({role:'assistant',content:'',toolCallId:call.id,toolName:call.name,toolCall:call},toolResultMessage(call,result))
+        await withCancellation(new Promise(resolve=>setTimeout(resolve,900)),input.signal)
+        directAction=waiting.next
+        continue
       }
     }
     // Format this structured private result locally regardless of whether the

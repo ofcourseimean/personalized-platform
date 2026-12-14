@@ -1,3 +1,6 @@
+import { transport } from './vision/transport'
+import type { VisionInvoke } from './vision/types'
+import { loadVision } from './vision/config'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { browserOrigin, bilibiliBrowserSites,bilibiliCreatorSites,browserPageUrl } from '../../domain/browser'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
@@ -16,6 +19,7 @@ import type { Attachment } from './attachmentFlow'
 import type { LocateRequest } from './locate'
 import { explicitBrowserTargets } from './targets'
 export interface BrowserServices {
+  browserVisual?:VisionInvoke
   browserFormTarget?(ref: import('./forms/model').FormRef): void
   browserLocate?(request: LocateRequest): ReturnType<BrowserExecution['locate']>
   browserTaskGoal?: BrowserTaskGoal
@@ -61,7 +65,33 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     if (JSON.stringify([live.companion.browser, live.companion.provider, live.settings.trust, live.companion.permissions.fullAccess, live.companion.permissions.internet]) !== identity) throw new Error('浏览器范围、模型或隐私设置已改变，本次读取已停止')
     assertExternalAiAllowed(live.companion.provider.providerId, live.settings.trust, 'companion')
   }
+  const config=loadVision()
+  const visual=transport(view=>{
+    guard()
+    if(!task?.interactionAllowed||task.clarification||!acceptsOrigin(view.origin)||!execution.owns(view)
+      ||!initial.companion.browser?.interactionSites?.includes(view.origin)||config.mode==='off'
+      ||config.reuseCompanionKey&&initial.companion.provider.providerId!=='deepseek'&&config.mode==='model'
+      ||JSON.stringify(config)!==JSON.stringify(loadVision())||uncertainAction||collecting||Date.now()>=deadline)
+      throw browserNativeError('BROWSER_SITE_PERMISSION:')
+  },signal)
   const services:BrowserServices={
+    browserVisual:config.mode==='off'?undefined:async(view,request)=>{
+      guard()
+      const acting=request.kind==='visual_act'
+      if(actionInFlight||uncertainAction)throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
+      if(reads+1+(acting?2:0)>execution.limits.requests||acting&&actions>=execution.limits.actions)
+        throw browserNativeError('BROWSER_BUDGET:')
+      reads++
+      if(acting){actions++;actionInFlight=true;collection.clear()}
+      try {
+        return await visual(view,request)
+      }catch(error){
+        if(acting&&!['BROWSER_STALE','BROWSER_ACTION_BLOCKED'].includes((error as {browserCode?:string}).browserCode??''))uncertainAction=true
+        throw error
+      }finally{
+        if(acting){actionInFlight=false;execution.clearObservations()}
+      }
+    },
     attachmentDestination,
     async browserDeliverAttachment(receiptId) {
       guard()

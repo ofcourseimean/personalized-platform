@@ -13,6 +13,9 @@ function DeliveryReviewUnavailable() {
 const TaskDeliveryReview = lazy(() => import('./TaskDeliveryReview')
   .then(module => ({ default: module.TaskDeliveryReview }))
   .catch(() => ({ default: DeliveryReviewUnavailable })))
+const TaskRevisionReview = lazy(() => import('./TaskRevisionReview')
+  .then(module => ({ default: module.TaskRevisionReview }))
+  .catch(() => ({ default: () => <p role="alert">无法载入写入详情。任务已暂停，请重新打开一隅。</p> })))
 
 export function AgentTaskWorkspace() {
   const [selected, setSelected] = useState<string>()
@@ -49,6 +52,8 @@ export function AgentTaskWorkspace() {
         {task && <AgentTaskCard task={task} expanded onPause={() => store.pauseAgentTask(task.id)} onResume={() => store.resumeAgentTask(task.id)}
           onConfirm={() => store.confirmAgentTaskStep(task.id)} onCancel={() => store.cancelAgentTask(task.id)} />}
         {review && <Suspense fallback={<p role="status">正在打开交接详情…</p>}><TaskDeliveryReview key={step.id} task={task!} /></Suspense>}
+        {task?.status === 'paused' && step?.replanned && step.confirmationRequired && !step.blocked &&
+          <Suspense fallback={<p role="status">正在核对写入参数…</p>}><TaskRevisionReview key={step.id} task={task} /></Suspense>}
         {transferring && <button onClick={() => { setSelected(undefined); openDeviceLinkDesk() }}>在设备联动查看传输</button>}
       </div>
       <footer><button ref={close} onClick={() => setSelected(undefined)}>关闭</button></footer>

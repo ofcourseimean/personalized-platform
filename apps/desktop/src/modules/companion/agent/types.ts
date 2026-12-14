@@ -73,6 +73,7 @@ export interface AgentToolCall {
 }
 
 export interface AgentPermissionRequest {
+  visualPreview?: import('../../browser-connection/vision/types').Preview
   call: AgentToolCall
   tool: AgentToolDefinition
 }

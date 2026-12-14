@@ -1,6 +1,10 @@
 // Only code-owned diagnostics may cross the native error boundary. Never echo
 // an arbitrary rejection body, which could contain account or secret data.
 const messages: Record<string, string> = {
+  BROWSER_VISION_ENDPOINT:'请核对视觉模型的服务地址。',
+  BROWSER_VISION_KEY:'请在视觉辅助设置里为当前地址配置独立密钥。',
+  BROWSER_VISION_MODEL:'视觉服务未返回可核对的目标，请检查模型是否支持图片输入。',
+  BROWSER_VISION_OCR:'本机暂时无法识别图中文字，请检查系统识别语言或换用其他观察方式。',
   BROWSER_MANAGED_INSTALL:'专用浏览器运行组件未就绪或找不到已安装的Edge，请检查Edge安装并更新一隅。无需另装Node.js。',
   BROWSER_MANAGED_FAILED:'专用浏览器未完成这一步，可能是网页限制、会话过期或控件变化；没有确认查询结果。需要登录时请在设置中打开专用登录窗口。',
   BROWSER_MANAGED_LOGIN:'小鱼专用浏览器的账号尚未登录或已失效。请在浏览器设置中点对应网站“登录”，完成后点“结束登录”。日常Edge账号不会自动继承。',
