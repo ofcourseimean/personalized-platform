@@ -511,3 +511,42 @@ describe('paired device links (DEC123)', () => {
     expect(new Uint8Array(await (await ctx.A.files.file(fileId))!.arrayBuffer())).toEqual(new Uint8Array([9, 8, 7, 6]))
   })
 })
+
+it('delivers a chat file selection through the encrypted hub when the phone polls later', async () => {
+  const { A, B, C } = await setup()
+  const { createSeedLibrary } = await import('../../domain/seed')
+  const data = createSeedLibrary()
+  const grant = { capability: 'file_read', mode: 'allow', targetKind: 'directory', target: 'D:/家教' }
+  const computer = { ...data.companion.computer, enabled: true, grants: [grant] }
+  const files = ['数学-3.docx', '数学-3-原卷逐题解答.pdf'].map(name => ({
+    name, path: 'D:/家教/' + name, size: 3, isDirectory: false,
+  }))
+  const invoke = vi.fn(async (command: string, args: { path: string }) => {
+    if (command === 'computer_execute') return { entries: files, complete: true }
+    if (command === 'device_link_read_file_chunk' && args.path === files[0].path)
+      return { size: 3, dataB64: btoa('abc') }
+    throw Error('unexpected file access')
+  })
+  vi.doMock('./runtime', () => ({ getActiveDeviceLink: () => A }))
+  vi.doMock('../../state/useLibraryStore', () => ({
+    useLibraryStore: { getState: () => ({ data: { ...data, companion: { ...data.companion, computer } } }) },
+  }))
+  vi.doMock('@tauri-apps/api/core', () => ({ invoke }))
+  try {
+    const { prepareTransferTurn } = await import('../companion/agent/transferTurn')
+    const turn = (text: string) => prepareTransferTurn(text, 'test', { requestPermission: async () => true })?.()
+    expect(await turn('把家教文件夹里的数学-3发到我手机上')).toContain('1. 数学-3.docx')
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(await turn('第一个')).toContain('加密上传')
+    const id = A.getSnapshot().rows.find(row => row.payload.type === 'file')!.route.id
+    expect(await C.row(id)).toBeUndefined()
+    await B.tick()
+    await B.files.transfer(id)
+    expect(await (await B.files.file(id))?.text()).toBe('abc')
+    expect((await B.row(id))?.transfer).toBe('verified')
+  } finally {
+    vi.doUnmock('./runtime')
+    vi.doUnmock('../../state/useLibraryStore')
+    vi.doUnmock('@tauri-apps/api/core')
+  }
+})

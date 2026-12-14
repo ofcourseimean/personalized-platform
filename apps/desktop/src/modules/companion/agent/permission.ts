@@ -69,6 +69,7 @@ export class AgentPermissionEngine {
     if (publicReadTools.has(tool.name) && (!companionStatus.enabled || !companionStatus.available)) return { allowed: false, reason: 'AI伙伴功能已关闭，不能读取公开来源' }
     if (tool.name.startsWith('device.')) {
       if (!companionStatus.enabled || !companionStatus.available) return { allowed: false, reason: 'AI伙伴功能已关闭，不能调用跨设备联动' }
+      if (tool.name === 'device.send_file') return { allowed: false, requiresConfirmation: true, reason: '发送前确认本机文件和目标设备' }
       if (tool.name === 'device.choose_file') {
         return { allowed: false, requiresConfirmation: true, reason: '请确认要接收的同名文件' }
       }

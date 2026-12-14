@@ -7,6 +7,7 @@ import { createCompanionToolRegistry } from './tools'
 
 const mockState = vi.hoisted(() => ({
   client: null as null | {
+    tick: ReturnType<typeof vi.fn>
     getSnapshot: () => {
       online: boolean
       peers: { id: string; name: string; seen: number; identity?: { platform: string; actions: string[] } }[]
@@ -27,6 +28,7 @@ vi.mock('../../device-link/runtime', () => ({
 describe('deviceLinkTools and permission rules', () => {
   beforeEach(() => {
     mockState.client = {
+      tick: vi.fn(async () => {}),
       getSnapshot: () => ({
         online: true,
         peers: [
@@ -79,6 +81,21 @@ describe('deviceLinkTools and permission rules', () => {
     })
     expect(disabledEngine.check(registry.lookup('device.list_peers')!.definition, {}).allowed).toBe(false)
     expect(disabledEngine.check(registry.lookup('device.run')!.definition, { action: 'assist', goal: 'x' }).requiresConfirmation).toBeUndefined()
+  })
+
+  it('refreshes peer presence and treats a stale heartbeat as unknown', async () => {
+    const data = createSeedLibrary()
+    const registry = createCompanionToolRegistry()
+    const services = createAgentApplicationServices(data, buildAgentAccess(data, []))
+    const client = mockState.client!
+    const view = client.getSnapshot()
+    view.peers[0].seen = 0
+    client.getSnapshot = () => view
+    client.tick.mockImplementationOnce(async () => { view.peers[0].seen = Date.now() })
+    const list = () => registry.execute({ id: 'peers', name: 'device.list_peers', arguments: {} }, services)
+    expect((await list()).data).toMatchObject({ peers: [{ online: true }] })
+    view.peers[0].seen = 0
+    expect((await list()).data).toMatchObject({ peers: [{ online: null }] })
   })
 
   it('executes device.list_peers, device.notifications, and device.run with confirmation enforcement on assist', async () => {

@@ -16,6 +16,8 @@ import { localRitualTools } from './agent/ritualTools'
 import { prepareOperationTurn, finishOperationTurn, offerOperationTraining } from '../operation-memory/turn'
 import type { OperationSelection } from '../../domain/operations/types'
 import { prepareBrowserTurn, rememberBrowserTurn, forgetBrowserTurn } from '../browser-connection/taskSession'
+import { clearTransferTurn } from './agent/transferChoices'
+import { prepareTransferTurn, ordinalIndex } from './agent/transferTurn'
 import { decideTurn, rememberTurn } from './agent/turnRouting'
 import { parseBrowserDelivery, prepareBrowserDelivery } from '../browser-connection/deliveryPlan'
 import { createLiveCompanionApplicationServices } from './liveApplicationServices'
@@ -56,6 +58,30 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
   if (operation) clearLiveStatusTarget(taskChannel)
   let scheduled = !operation && !options.resumeBrowserTask && isScheduledRequest(userText)
+  const displayTransient = (role: CompanionMessage['role'], content: string) => {
+    if (options.signal?.aborted) return
+    const item: CompanionMessage = { id: `transient-${crypto.randomUUID()}`, role, content, createdAt: new Date().toISOString(), localOnly: true }
+    options.onTransientMessage?.(item)
+  }
+  const directText = stripCompanionAddress(userText, data.companion.name)
+  const transfer = !operation && !scheduled && !options.resumeBrowserTask
+    ? prepareTransferTurn(directText, taskChannel, options) : undefined
+  if (operation || scheduled || options.resumeBrowserTask) clearTransferTurn(taskChannel)
+  if (transfer) {
+    forgetBrowserTurn(taskChannel)
+    clearFolderChoice(taskChannel)
+    clearLiveStatusTarget(taskChannel)
+    displayTransient('user', userText)
+    try {
+      options.onStatus?.({ phase: 'thinking' })
+      const reply = await transfer()
+      displayTransient('companion', reply)
+      return reply
+    } finally {
+      if (options.signal?.aborted) clearTransferTurn(taskChannel)
+      options.onStatus?.(undefined)
+    }
+  }
   let folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
   const resolvedText = operation || scheduled ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
   const prepared=operation||scheduled||resuming?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
@@ -69,7 +95,11 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const localAction = resolveDirectAction(taskText, registry.definitions(), data.companion.name)
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
   const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
-  const routeRequest = !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
+  // A bare ordinal cannot authorize a new website lookup. Existing local
+  // choice handlers (files, folders) have already had first refusal.
+  const ordinal = !scheduled && !operation && !resuming && !folderFlow && !prepared?.chosenTask &&
+    ordinalIndex(directText) !== undefined && directText.includes('第')
+  const routeRequest = !ordinal && !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
     ? decideTurn(taskText, data, fullContext.localTime, registry.definitions(), {
         signal: options.signal, channel: taskChannel, requestPrivacyReview: options.requestPrivacyReview,
         onStart: () => options.onStatus?.({ phase: 'thinking' }),
@@ -77,7 +107,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     : undefined
   const routing = routeRequest ? await routeRequest.finally(()=>options.onStatus?.(undefined)) : undefined
   const chosenSite = resuming ?? prepared?.chosenTask ?? routing?.site
-  const intent = chosenSite ? undefined : routing?.intent
+  const intent = chosenSite ? undefined : ordinal ? { mode: 'chat' as const } : routing?.intent
   if (intent?.mode==='folder') folderFlow=prepareFolderFlow('打开「'+intent.subject+'」文件夹',data.companion.computer,taskChannel)
   if (intent?.mode==='schedule') {
     scheduled=true
@@ -98,11 +128,6 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     else services.browserTaskGoal = {...task,clarification:'请指定一个已允许页面操作的网站，使用小鱼专用浏览器并开启写入权限。下载和提交请分两次进行。'}
   }
   const privateBrowserQuery = Boolean(services.browserTaskGoal) || operation?.scope === 'browser'
-  const displayTransient = (role: CompanionMessage['role'], content: string) => {
-    if (options.signal?.aborted) return
-    const item: CompanionMessage = { id: `transient-${crypto.randomUUID()}`, role, content, createdAt: new Date().toISOString(), localOnly: true }
-    options.onTransientMessage?.(item)
-  }
   if (!options.resumeBrowserTask&&(operation || folderFlow || privateBrowserQuery || !data.settings.trust.retainConversationHistory)) displayTransient('user', userText)
   // Shared conversation never implicitly attaches local documents or memories.
   // Any actual tool use keeps the entire turn local, even in ordinary mode.

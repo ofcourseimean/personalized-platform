@@ -1,28 +1,28 @@
+import { matchDevice, recentlyActive, refreshedPeers } from '../../device-link/presence'
 import type { DeviceLinkRow, LinkAction } from '@yiyu/sync'
 import { getActiveDeviceLink, getRecentMirroredNotifications } from '../../device-link/runtime'
 import type { AgentTool } from './toolRegistry'
 
 const emptySchema = { type: 'object' as const, properties: {}, additionalProperties: false }
 
-function pickPeer(action: LinkAction, targetDevice?: string) {
+async function pickPeer(action: LinkAction, targetDevice?: string) {
   const client = getActiveDeviceLink()
   if (!client) throw new Error('跨端联动尚未连接。请先在设置中连接私人云中枢。')
-  const peers = client.getSnapshot().peers.filter(p => p.identity)
+  const snapshot = await refreshedPeers(client)
+  if (!snapshot.online) throw Error('本机暂未连通云中枢，无法确认其他设备状态。')
+  const peers = snapshot.peers.filter(p => p.identity)
   if (!peers.length) throw new Error('当前没有已配对且启用了联动的其他设备。')
   if (!targetDevice?.trim()) {
     const capable = peers.filter(peer => peer.identity?.actions.includes(action))
     if (capable.length === 1) return { client, peer: capable[0] }
     if (!capable.length) throw Error('已配对设备均未开启这项操作。')
-    const online = capable.filter(peer => Date.now() - peer.seen < 45_000)
+    const online = capable.filter(peer => snapshot.online && recentlyActive(peer))
     if (online.length === 1) return { client, peer: online[0] }
     const choices = online.length ? online : capable
     const names = choices.map(p => `${p.name}（${p.identity?.platform ?? 'device'}）`).join('、')
     throw new Error(`有多台设备可执行这项操作（${names}），请指定要操作哪一台设备。`)
   }
-  const needle = targetDevice.trim().toLowerCase()
-  const exact = peers.filter(p => p.name.toLowerCase() === needle || p.id.toLowerCase() === needle)
-  if (exact.length === 1) return { client, peer: exact[0] }
-  const partial = peers.filter(p => p.name.toLowerCase().includes(needle) || p.identity?.platform.toLowerCase() === needle)
+  const partial = matchDevice(peers, targetDevice)
   if (partial.length === 1) return { client, peer: partial[0] }
   if (partial.length > 1) throw new Error(`有多个设备名称匹配「${targetDevice}」：${partial.map(p => p.name).join('、')}`)
   throw new Error(`找不到名为「${targetDevice}」的已配对设备；可用设备：${peers.map(p => p.name).join('、')}`)
@@ -51,26 +51,28 @@ export function createDeviceLinkTools(): AgentTool[] {
     {
       definition: {
         name: 'device.list_peers',
-        description: '列出当前已配对的其他设备名称、平台类型、是否在线以及支持执行的跨端操作。',
+        description: '列出当前已配对的其他设备名称、平台类型、最近心跳及支持的操作。online=null 表示未知，不能据此断言离线或不能传文件。',
         inputSchema: emptySchema,
         capability: 'read',
         risk: 'read_only',
         scope: 'none',
       },
-      execute: () => {
+      execute: async () => {
         const client = getActiveDeviceLink()
         if (!client) return { connected: false, peers: [] }
+        const snapshot = await refreshedPeers(client)
         const now = Date.now()
-        const peers = client.getSnapshot().peers
+        const peers = snapshot.peers
           .filter(p => p.identity)
           .map(p => ({
             id: p.id,
             name: p.name,
             platform: p.identity?.platform,
-            online: now - p.seen < 45_000,
+            online: snapshot.online && recentlyActive(p, now) ? true : null,
+            status: !snapshot.online ? '本机暂未连通中枢' : recentlyActive(p, now) ? '在线' : '近期心跳未确认，不能判定离线',
             actions: p.identity?.actions ?? [],
           }))
-        return { connected: true, online: client.getSnapshot().online, peers }
+        return { connected: snapshot.online, online: snapshot.online, peers }
       },
     },
     {
@@ -171,7 +173,7 @@ export function createDeviceLinkTools(): AgentTool[] {
       execute: async (args, _services, context) => {
         const action = String(args.action) as LinkAction
         const goal = String(args.goal).trim()
-        const { client, peer } = pickPeer(action, typeof args.device === 'string' ? args.device : undefined)
+        const { client, peer } = await pickPeer(action, typeof args.device === 'string' ? args.device : undefined)
         if (!peer.identity?.actions.includes(action)) {
           throw new Error(`${peer.name} 当前未开启「${action}」能力。`)
         }

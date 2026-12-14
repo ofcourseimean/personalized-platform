@@ -1,3 +1,4 @@
+import { clearTransferTurn } from './agent/transferChoices'
 import { selectCompanionTask } from './feedback/taskFeedback'
 import { BookmarkPlus, CircleStop, LockKeyhole, Send, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect,useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -53,7 +54,7 @@ export function CompanionPanel() {
   const tasks = data.companion.tasks.filter(item => item.status !== 'cancelled')
   const task = tasks.find(item => item.id === selectedTask) ?? selectCompanionTask(tasks)
   const savedMessages = data.companion.messages.filter(message => !isLegacyBrowserSummary(message) && inConversationLane(message, privateSession))
-  useEffect(() => { setTransientMessages([]) }, [privateSession])
+  useEffect(() => { setTransientMessages([]); clearTransferTurn('main:private'); clearTransferTurn('main:ordinary') }, [privateSession])
   const stopTurn = () => {
     cancelBrowserHandoff()
     activeTurn.current?.controller.abort()
@@ -107,6 +108,7 @@ export function CompanionPanel() {
         {savedMessages.length + transientMessages.length > 0 && <button aria-label="清空伙伴对话" onClick={() => {
           if (!privateSession && !window.confirm('清空普通会话？删除会同步到已配对设备；仅本机会话保留。')) return
           clearLiveStatusTarget(privateSession ? 'main:private' : 'main:ordinary')
+          clearTransferTurn()
           clearCompanionMessages(privateSession ? 'local' : 'ordinary')
           setTransientMessages([])
         }}><Trash2 size={13} /></button>}

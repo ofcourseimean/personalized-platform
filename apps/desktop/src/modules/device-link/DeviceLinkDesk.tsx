@@ -1,3 +1,4 @@
+import { recentlyActive } from './presence'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightLeft, ArrowUpToLine, CircleDot, FolderUp, MonitorSmartphone, Send, Settings2, Trash2, X } from 'lucide-react'
 import { FILE_LIMIT, linkFolderArchive, type DeviceLinkClient } from '@yiyu/sync'
@@ -48,7 +49,7 @@ export function DeviceLinkDesk({
 
   const peers = view.peers.filter(device => device.identity)
   const selected = peers.find(device => device.id === peer) ?? (!peer && peers.length === 1 ? peers[0] : undefined)
-  const onlinePeers = peers.filter(device => Date.now() - device.seen < 45_000)
+  const onlinePeers = peers.filter(device => view.online && recentlyActive(device))
 
   const notifications = view.rows.filter(row => row.payload.type === 'notification')
   const transfers = view.rows.filter(row => row.payload.type === 'file' || row.payload.type === 'snippet' || row.payload.type === 'message' || row.payload.type === 'task')
@@ -165,7 +166,7 @@ export function DeviceLinkDesk({
               </span>
               <div className="device-link-peers-chips">
                 {peers.map(device => (
-                  <span key={device.id} className="device-link-peer-pill" data-online={String(Date.now() - device.seen < 45_000)}>
+                  <span key={device.id} className="device-link-peer-pill" data-online={String(view.online && recentlyActive(device))}>
                     {device.name}
                   </span>
                 ))}
@@ -253,7 +254,7 @@ export function DeviceLinkDesk({
                           <option value="">选择目标设备</option>
                           {peers.map(device => (
                             <option value={device.id} key={device.id}>
-                              {device.name} · {Date.now() - device.seen < 45_000 ? '在线' : '待上线'}
+                              {device.name} · {view.online && recentlyActive(device) ? '在线' : '待确认'}
                             </option>
                           ))}
                         </select>
