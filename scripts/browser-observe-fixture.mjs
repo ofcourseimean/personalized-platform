@@ -97,6 +97,12 @@ try {
   await capture()
   await act(page, snapshot, control('向上滚动一屏'))
   assert.ok(await page.evaluate(() => scrollY) < outer)
+  await page.setContent('<aside><button>查看列表</button><li tabindex="0">59 收件箱</li></aside><main><canvas></canvas><canvas hidden></canvas><table><tr><td>测试</td></tr></table></main>')
+  await capture()
+  assert.equal(snapshot.value.controls.find(c=>c.name==='查看列表')?.region, 'sidebar')
+  assert.equal(snapshot.value.controls.find(c=>c.name==='59 收件箱')?.operation, 'invoke')
+  assert.equal(snapshot.value.controls.find(c=>c.name==='查看列表')?.cell, 1)
+  assert.deepEqual(snapshot.value.visual, {canvases:1, dialogs:0, tables:1, lists:0})
   console.log('Observation and scroll fixture passed on isolated Chromium.')
 } finally {
   await release(snapshot)

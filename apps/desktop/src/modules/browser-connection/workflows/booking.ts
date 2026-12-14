@@ -66,7 +66,23 @@ const messages:Record<string,string> = {
   venue:'未能核实分馆。',floor:'未能核实目标楼层。',zone:'未找到可核实的目标区域。',noSeat:'没有识别出带明确编号和可用标记的座位。',
   stale:'刚才的座位或页面已变化，未提交。',rejected:'网站提示预约未成功，请重新查看余位。',
 }
-type Result={state:string;reason?:string;ticket?:string;zone?:string;code?:string;time?:string;day?:string;matches?:string[]}
+type Result={state:string;reason?:string;stage?:string;ticket?:string;zone?:string;code?:string;time?:string;day?:string;matches?:string[]}
+const stepNames = new Map(Object.entries({
+  entry:'打开分馆页面',venue:'核实分馆',day:'核实日期',floor:'选择楼层',zone:'选择区域',time:'核实时段',map:'识别座位图',
+}))
+const recovery = new Map(Object.entries({
+  open:'座位系统入口没有打开，请检查该网站能否正常访问。',
+  pending:'页面仍在加载，请稍后重新发起预约。',
+  unsupported:'无法把图上的位置和可用标记一一对应，请在座位系统手动选择。',
+  ambiguous:'页面上有多个符合条件的入口，无法安全区分，请在座位系统手动选择。',
+  obscured:'图上的入口被遮挡，请在座位系统查看提示并手动选择。',
+  changed:'页面发生变化或操作未完成，请重新发起预约。',
+}))
+export function seatInterruption(result: Result) {
+  const step=stepNames.get(result.stage??'')??'核实预约页面'
+  const suggestion=recovery.get(result.reason??'')??'未找到可核实的选项，请在座位系统确认开放情况。'
+  return '预约停在「'+step+'」。'+suggestion+'没有提交新预约。'
+}
 const uncertain='预约结果尚未核实，请先查看座位系统的「我的中心」。我没有重复提交。'
 export async function booking(text:string, kind:'book'|'preference', options:CompanionTurnOptions, channel='main') {
   const initial = policy()
@@ -101,6 +117,7 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
   const session=localSession(text,task,options)
   const preview=await session.observe(()=>session.request<Result>({kind:'seats',...plan}))
   if(preview.state==='login') return session.login(preview.reason)
+  if(preview.state==='blocked') return seatInterruption(preview)
   if(preview.state!=='preview' || !preview.ticket || !preview.code || !preview.zone || !preview.time ||
       !/^F\d[A-Z]\d{2,4}$/u.test(preview.code) || !preview.code.startsWith('F'+plan.floor+preview.zone) ||
       plan.zone && preview.zone!==plan.zone || !/^\d\d:\d\d–\d\d:\d\d$/u.test(preview.time))

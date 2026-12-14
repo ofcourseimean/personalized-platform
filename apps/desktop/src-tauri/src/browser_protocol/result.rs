@@ -10,10 +10,26 @@ struct Tab { tab_id: u64, origin: String, title: String, url: String }
 struct Link { text: String, url: String }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Page { tab_id: u64, origin: String, title: String, url: String, text: String, links: Vec<Link>, truncated: bool, loading: bool, #[serde(default, skip_serializing_if="Option::is_none")] login_state: Option<LoginState>,#[serde(default,skip_serializing_if="Option::is_none")] observation_id:Option<String>,#[serde(default,skip_serializing_if="Vec::is_empty")] controls:Vec<Control> }
+struct Page { tab_id: u64, origin: String, title: String, url: String, text: String, links: Vec<Link>, truncated: bool, loading: bool, #[serde(default, skip_serializing_if="Option::is_none")] login_state: Option<LoginState>,#[serde(default,skip_serializing_if="Option::is_none")] observation_id:Option<String>,#[serde(default,skip_serializing_if="Vec::is_empty")] controls:Vec<Control>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    visual: Option<Visual>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Visual { canvases: u8, dialogs: u8, tables: u8, lists: u8 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all="lowercase")]
+enum Region { Dialog, Navigation, Sidebar, Header, Table, List, Main, Content }
 #[derive(Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
-struct Control {id:String,name:String,operation:String}
+struct Control {
+    id: String, name: String, operation: String,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    region: Option<Region>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    cell: Option<u8>,
+}
 #[derive(Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct Action {
@@ -62,6 +78,10 @@ pub fn validate(request: &Request, value: Value) -> Result<Value, String> {
         "page" | "observe" => {
             let page: Page = serde_json::from_value(value).map_err(|_| invalid)?;
             if !request.cached_login && matches!(page.login_state, Some(LoginState::Continued | LoginState::Pending | LoginState::SubmitRejected|LoginState::ManagedUnfilled|LoginState::ManagedNeedsUser|LoginState::ManagedPending)) { return Err(invalid.into()); }
+            if page.visual.as_ref().is_some_and(|v| [v.canvases, v.dialogs, v.tables, v.lists].into_iter().any(|n| n > 100))
+                || page.controls.iter().any(|c| c.cell.is_some_and(|n| n > 9) || c.region.is_some() != c.cell.is_some()) {
+                return Err(invalid.into());
+            }
             let operations:&[&str]=&["invoke","navigate","search","fill","select","scroll","download"];
             if page.observation_id.as_ref().is_some_and(|id|!reference(id))||page.controls.len()>60||page.controls.iter().any(|control|!reference(&control.id)||!text(&control.name,100)||!operations.contains(&control.operation.as_str()))||!page.controls.is_empty()&&page.observation_id.is_none(){return Err(invalid.into())}
             if Some(page.tab_id) != request.tab_id || page.origin != request.origin || !safe_url(&page.url, Some(&request.origin)) || !text(&page.title, 200) || !text(&page.text, 12000) || page.links.len() > 40 || page.links.iter().any(|link| !text(&link.text, 100) || !safe_url(&link.url, None)) { return Err(invalid.into()); }
@@ -115,6 +135,18 @@ fn reference(id:&str)->bool{id.len()==36&&id.bytes().all(|b|b.is_ascii_hexdigit(
         let request=Request{kind:"observe".into(),origin:"https://example.com".into(),tab_id:Some(1),cached_login:false,query_mode:None,target_url:None,interaction:None};
         let base=json!({"tabId":1,"origin":"https://example.com","url":"https://example.com/notices","title":"门户","text":"通知 2 条","links":[],"truncated":false,"loading":false,"observationId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","controls":[{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"通知","operation":"invoke"}]});
         assert!(validate(&request,base.clone()).is_ok());
+        let mut layout = base.clone();
+        layout["visual"] = json!({"canvases":1, "dialogs":0, "tables":0, "lists":1});
+        layout["controls"][0]["region"] = json!("sidebar");
+        layout["controls"][0]["cell"] = json!(1);
+        assert!(validate(&request, layout.clone()).is_ok());
+        for invalid in [json!("private label"), json!({"html":"fake"})] {
+            let mut bad = layout.clone();
+            bad["controls"][0]["region"] = invalid;
+            assert!(validate(&request,bad).is_err());
+        }
+        layout["controls"][0]["cell"]=json!(10);
+        assert!(validate(&request,layout).is_err());
         let mut bad=base.clone();bad["controls"][0]["operation"]=json!("javascript");assert!(validate(&request,bad).is_err());
         let mut bad=base;bad["controls"][0]["value"]=json!("private-input");assert!(validate(&request,bad).is_err());
         let action=Request{kind:"act".into(),..request};

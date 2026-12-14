@@ -107,6 +107,15 @@ export class IntentExecution {
   get instruction() {
     return '本轮还需要核对 '+[...this.remaining].join('、')+'。先取得各项实际回执，独立查询不需要创建任务。根据本轮原话、北京时间和允许的上下文填参。不要重复已经派发的动作。缺关键参数时只问一个具体问题。'
   }
+  requireRead(name:string, replace?:string) {
+    if (replace) {
+      this.remaining.delete(replace)
+      this.allowed.delete(replace)
+    }
+    this.remaining.add(name)
+    this.allowed.add(name)
+    this.repaired=false
+  }
   accept(name:string) {
     this.remaining.delete(name)
     if (this.writes.has(name)) this.allowed.delete(name)

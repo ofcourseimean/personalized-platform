@@ -46,10 +46,31 @@ assert.equal(calls[0][0], 'stop-mic')
 assert.match((await invoke('结果呢')).reply, /3 个结果/)
 assert.match((await invoke('结果呢', { local: true })).reply, /暂无可关联的任务回执/)
 assert.equal(calls.filter(item => item[0] === 'phone').length, 1)
+outputPlan = { mode: 'resume_phone' }
+assert.match((await invoke('只要昨天的就行', { local: true })).reply, /目标|结果/)
+assert.match((await invoke('只要昨天的就行')).reply, /确认/)
+assert.equal(calls.at(-1)[2], '刚才的目标：本机的 PDF 目录能帮我瞧瞧\n这次的要求：只要昨天的就行')
+assert.equal(plans.at(-1).prompt, '只要昨天的就行')
+assert.doesNotMatch(JSON.stringify(plans.at(-1)), /PDF|3 个结果/)
+assert.match((await invoke('只要昨天的就行' + '呀'.repeat(580))).reply, /超过 600/)
+assert.equal(await invoke('手机代办：删除那个文件'), undefined)
+assert.equal(calls.filter(item => item[0] === 'phone').length, 2)
+const delayed = invoke('改成查这周的')
+resetTurnHistory(false)
+assert.match((await delayed).reply, /过期/)
+assert.equal(calls.filter(item => item[0] === 'phone').length, 2)
 resetTurnHistory(true)
 assert.equal(await invoke('怎么在电脑上搜文件'), undefined)
 phone = false
-assert.equal(await invoke('本机的 PDF 目录能帮我瞧瞧'), undefined)
+assert.match((await invoke('本机的 PDF 目录能帮我瞧瞧')).reply, /不能操作这台手机/)
+outputPlan = { mode: 'need_capability', capability: 'browser_query', goal: privateMarker }
+assert.match((await invoke('找台电脑替我核对网上的课表')).reply, /没有支持网页查询/)
+outputPlan = { mode: 'need_capability', capability: 'notifications', reason: privateMarker }
+const request = await invoke('帮我看看有哪些镜像消息')
+assert.match(request.reply, /通知镜像/)
+assert.doesNotMatch(request.reply, new RegExp(privateMarker))
+outputPlan = { mode: 'need_capability', capability: 'shell' }
+assert.equal(await invoke('帮我查一件事'), undefined)
 assert.equal(calls.filter(item => item[0] === 'send').length, 0)
 outputPlan = { mode: 'device_run', action: 'find_file', goal: '未获授权的文件' }
 assert.equal(await invoke('请在书房电脑查数学卷'), undefined)
@@ -64,12 +85,32 @@ assert.equal(calls.filter(item => item[0] === 'send').length, 0)
 assert.match((await invoke('书房电脑上那份')).reply, /数学乙卷/)
 assert.equal(calls.find(item => item[0] === 'send')[1], peers[0].id)
 assert.equal(plans.at(-1).pending, 'device')
+outputPlan = { mode: 'none' }
+assert.match((await invoke('数学乙卷.pdf 和刚才那份有区别吗')).reply, /还没有取回/)
+assert.equal(plans.at(-1).prompt, '第2份 和刚才那份有区别吗')
+assert.doesNotMatch(JSON.stringify(plans.at(-1)), /数学乙卷|数学甲卷|original-file-request/)
+assert.match((await invoke('数学乙卷.pdf 和数学甲卷.pdf 都给我')).reply, /多份/)
+outputPlan = { mode: 'choose_file', choice: 1 }
+assert.match((await invoke('取回数学乙卷.pdf')).reply, /回复文件序号/)
+choices.reverse()
+assert.match((await invoke('1')).reply, /已经变化/)
+choices.reverse()
 outputPlan = { mode: 'choose_file', choice: 2 }
 assert.equal(await invoke('不要数学乙卷.pdf'), undefined)
 assert.equal(calls.filter(item => item[0] === 'choose').length, 0)
 // The refusal leaves the prior file list available for an explicit selection.
 assert.match((await invoke('请把第二份拿给我，谢谢')).reply, /已核对保存/)
 assert.deepEqual(calls.find(item => item[0] === 'choose'), ['choose', 'original-file-request', 'second'])
+outputPlan = { mode: 'device_run', action: 'find_file', goal: '数学卷' }
+await invoke('书房电脑查数学卷')
+outputPlan = { mode: 'choose_file', choice: 2 }
+assert.match((await invoke('麻烦取回数学乙卷.pdf')).reply, /已核对保存/)
+assert.equal(calls.filter(item => item[0] === 'choose').length, 2)
+await invoke('结果呢')
+const requestsBeforeLiteral = plans.length
+assert.match((await invoke('数学甲卷.pdf')).reply, /已核对保存/)
+assert.equal(plans.length, requestsBeforeLiteral)
+assert.equal(calls.filter(item => item[0] === 'choose').length, 3)
 
 outputPlan = { mode: 'notifications', app: '微信' }
 const notification = { payload: { type: 'notification', app: '微信', pkg: 'com.example', title: '室友', text: privateMarker } }
@@ -80,4 +121,4 @@ const requests = JSON.stringify(plans)
 assert.doesNotMatch(requests, /fixture-peer-|FICTIONAL-PRIVATE-NOTIFICATION/)
 assert.match(requests, /期末复习/)
 assert.deepEqual(plans[0].peers.map(peer => Object.keys(peer).sort()), peers.map(() => ['actions','mentioned','platform']))
-console.log('Actual mobile router: phone receipt, isolated follow-up, remote device clarification, file selection, and private notification handling passed.')
+console.log('Mobile router: scoped resumption, capability requests, stale choices, file selection, and notification privacy passed.')

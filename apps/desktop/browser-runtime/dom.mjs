@@ -59,5 +59,10 @@ export function pageText() {
   const busy = [...document.querySelectorAll('[aria-busy="true"]')].slice(0, 60).some(rendered)
   const visibleText = visible.parts.join('\n'), otherText = offscreen.parts.join('\n')
   const text = [visibleText, otherText].filter(Boolean).join('\n')
-  return { text: text.slice(0, limit), visibleText, otherText, truncated: truncated || budget >= 20000 || text.length > limit, login: password, loading: document.readyState === 'loading' || busy }
+  const count = selector => [...body.querySelectorAll(selector)].slice(0,100).filter(node=>render(node)===visible).length
+  const visual = password ? undefined : {
+    canvases: count('canvas'), dialogs: count('dialog[open],[role=dialog]'),
+    tables: count('table,[role=table],[role=grid]'), lists: count('ul,ol,[role=list],[role=listbox]'),
+  }
+  return { visual, text: text.slice(0, limit), visibleText, otherText, truncated: truncated || budget >= 20000 || text.length > limit, login: password, loading: document.readyState === 'loading' || busy }
 }

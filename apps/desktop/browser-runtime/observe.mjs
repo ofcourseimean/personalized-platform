@@ -85,7 +85,9 @@ export async function observe(page, tabId, site, allowActions) {
       for (const { name, ref } of scrollControls) add(ref, name, 'scroll')
     }
     if (!mainDocument || !await currentDocument(mainDocument, site) || page.url() !== startedUrl) throw new Error('BROWSER_TAB_CHANGED')
-    const value = { tabId, origin: site, url, title, text: content.slice(0, textLimit), truncated, loading, observationId, controls, links, ...(login ? { loginState: 'managed_login' } : {}) }
+    const visual = login ? undefined : Object.fromEntries(['canvases','dialogs','tables','lists'].map(key =>
+      [key,Math.min(100,texts.reduce((n,t)=>n+(t.visual?.[key]??0),0))]))
+    const value = { tabId, origin: site, visual, url, title, text: content.slice(0, textLimit), truncated, loading, observationId, controls, links, ...(login ? { loginState: 'managed_login' } : {}) }
     complete = true
     return { value, refs, observationId, url: startedUrl, created: Date.now() }
   } finally {
@@ -96,7 +98,7 @@ export async function observe(page, tabId, site, allowActions) {
   function add(ref, name, operation) {
     const id = randomUUID()
     refs.set(id, ref)
-    controls.push({ id, name: name.slice(0, 100), operation })
+    controls.push({ id, name: name.slice(0, 100), operation, ...(ref.region ? {region:ref.region,cell:ref.cell} : {}) })
   }
 }
 

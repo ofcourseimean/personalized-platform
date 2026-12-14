@@ -147,7 +147,7 @@ it('reobserves after a stale row without reusing the old reference',async()=>{
   expect(await sendCompanionTurn('第一封未读是？',options)).toContain('新标题')
   expect(references).toEqual(['read-1','read-2','read-3'])
 })
-it('delegates an unmatched list to the planner only for the bound general site, without passing its text',async()=>{
+it('lets the planner locate the requested section before reading any rows from the landing page',async()=>{
   const {localBrowserTurn}=await import('./turn')
   const {data}=useLibraryStore.getState()
   data.companion.provider.providerId='deepseek'
@@ -157,10 +157,19 @@ it('delegates an unmatched list to the planner only for the bound general site, 
   const goal='查看第一条公告'
   invoke.mockImplementation(async(cmd,{request})=>{
     if(cmd==='managed_browser_configure')return {epoch:1,enabled:true,mode:'background'}
-    if(cmd==='managed_browser_workflow')return {rows:[]}
+    if(cmd==='managed_browser_workflow')return {rows:[{title:'无关的日程'}]}
     return {verified:true,origin,data:request.kind==='ensure'?[{tabId:42}]:{
-      text:'仅本机可见',url:origin,observationId:'first',controls:[]}}
+      text:'仅本机可见',url:origin,observationId:crypto.randomUUID(),controls:[]}}
   })
   const run=localBrowserTurn(goal,'desktop:private',{message:goal,chosenTask:task,resolvedFromClarification:false},options)
   expect(await run?.()).toEqual({continueWith:task})
+  expect(invoke).not.toHaveBeenCalled()
+})
+it('stops before any page or model request with external processing switched off',async()=>{
+  const {data}=useLibraryStore.getState()
+  data.companion.provider.providerId='deepseek'
+  data.settings.trust.externalAiProcessing=false
+  recentMail()
+  expect(await sendCompanionTurn('第一封未读是？',options)).toContain('外部模型处理未开启')
+  expect(invoke).not.toHaveBeenCalled()
 })

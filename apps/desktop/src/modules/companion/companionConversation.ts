@@ -1,3 +1,6 @@
+import { isCapabilityQuestion } from './agent/adaptiveTurn'
+import type { MailPlanner } from '../browser-connection/workflows/mailPlanner'
+import { localBrowserFailure } from '../browser-connection/nativeError'
 import type { BrowserTaskGoal } from '../browser-connection/taskGoal'
 import { localBrowserTurn } from '../browser-connection/workflows/turn'
 import { createFormTool } from '../browser-connection/forms/tool'
@@ -91,6 +94,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const localBrowser = !operation && !scheduled && !folderFlow
     ? localBrowserTurn(prepared?.booking ? prepared.message : directText,taskChannel,prepared,options) : undefined
   let continuation:BrowserTaskGoal|undefined
+  let mail:MailPlanner|undefined
   if (localBrowser) {
     clearLiveStatusTarget(taskChannel)
     if(!options.resumeBrowserTask)displayTransient('user',userText)
@@ -102,10 +106,10 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
         return reply
       }
       continuation=reply.continueWith
+      mail=reply.mail
     } catch(error) {
       options.signal?.throwIfAborted()
-      const reply = error instanceof Error && /登录|授权|权限|专用浏览器|未开启/u.test(error.message)
-        ? error.message : '当前网页未能稳定加载或核验，请检查该网站的登录和页面操作权限。'
+      const reply=localBrowserFailure(error)
       displayTransient('companion',reply)
       return reply
     } finally {
@@ -238,6 +242,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       operation,
       folderFlow,
       browserDelivery,
+      mail,
     })
     if (operation) finishOperationTurn(result, options.onOperationReceipt)
     else if (!formTurn && !scheduled && !folderFlow && !browserDelivery && !services.browserTaskGoal?.stages && !result.browserActionUncertain) offerOperationTraining(clean, result)
@@ -261,7 +266,8 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     }
     const last = useLibraryStore.getState().data.companion.messages.at(-1)
     if (!transientReply && last?.role==='companion' && !options.signal?.aborted && data.settings.trust.shareRecentConversation) {
-      rememberTurn(taskChannel,last.id,result.audit,registry.definitions(),intent)
+      rememberTurn(taskChannel,last.id,result.audit,registry.definitions(),
+        result.execution.phase==='clarifying' && isCapabilityQuestion(result.text) ? {mode:'clarify',question:result.text} : intent)
     }
     const handoff=services.browserHandoff?.()
     const browserVerified=result.audit.some(item=>['browser.verify','browser.verify_collection'].includes(item.toolName)&&item.resultStatus==='success')

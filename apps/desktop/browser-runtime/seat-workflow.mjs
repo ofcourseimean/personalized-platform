@@ -3,19 +3,17 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { requireAccount } from './authentication.mjs'
 import { settlePage } from './page-readiness.mjs'
 import { seatMap, rankSeats } from './seat-map.mjs'
+import { watchFloorLayout } from './seat-graphics.mjs'
+import { blocked, compact, levelPattern, loggedIn, navigate, onSite, pageFacts, waitEvidence } from './seat-navigation.mjs'
 
 const venueNames = new Map([[35,'北馆'],[64,'西馆'],[89,'文科图书馆'],[6,'法律图书馆'],[19,'美术图书馆'],[29,'金融图书馆']])
-const levels='零一二三四五六七八九'
-const compact = text => text.normalize('NFKC').replace(/\s+/gu,'')
-const onSite=(page,site)=>!page.isClosed() && new URL(page.url()).origin===site
 const body=async page=>compact(await page.locator('body').innerText({timeout:1800})).slice(0,16000)
-const loggedIn=text=>/退出登录|注销登录|我的中心/.test(text)
 const success=/预约成功|预定成功|预订成功|已成功预约/
 function matchesSelection(text,code,day,time) {
   const codes=text.match(/F\d[A-Z]\d{2,4}/g) ?? []
   const dates=text.match(/\d{4}-\d{2}-\d{2}/g) ?? []
   const times=text.match(/\d{2}:\d{2}/g) ?? []
-  return codes.length===1 && codes[0]===code && dates.length===1 && dates[0]===day &&
+  return codes.length===1 && codes[0]===code && dates.length>=1 && dates.length<=2 && dates.every(d=>d===day) &&
     times.join('–')===time && !/失败|未成功|已取消|已被|无法预约|未预约成功|未预订成功/.test(text)
 }
 async function verifiedReceipt(page,site,code,day,time) {
@@ -37,134 +35,131 @@ export async function disposeSeat(engine) {
   }
 }
 
-// Navigation is constrained to the site's day / floor / zone controls.
-// The element that might reserve a seat is NEVER clicked in this phase.
-async function choose(page,site,pattern) {
-  const handle = await page.evaluateHandle(({site,source})=>{
-    if (self.origin!==site) return null
-    const regex=new RegExp(source,'i')
-    const candidates = [...document.querySelectorAll('a,area,button,[role=button],[onclick],[data-area],svg g,svg text,li,div,span,img')]
-      .filter(el=>{
-        if (el.closest('form,[hidden],[disabled],[aria-disabled=true]') || !el.getClientRects().length) return false
-        if (el.closest('a[href]')) {
-          const href=el.closest('a[href]').getAttribute('href')
-          if (href && !href.startsWith('#') && !/^javascript:void\(0\);?$/i.test(href)) {
-            const dest=new URL(href,location.href)
-            if(dest.origin!==site || !/^\/(?:home\/)?web\/seat[23]?(?:\/|$)/.test(dest.pathname)) return false
-          }
-        }
-        const name=(el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || el.textContent || el.title || '').replace(/\s+/g,'')
-        return name.length<90 && !/提交|预约|注销|登录|取消|确认|删除/.test(name) && regex.test(name)
-      })
-    const matches=candidates.filter(el=>!candidates.some(child=>child!==el&&el.contains(child)))
-    return matches.length===1 ? matches[0] : null
-  },{site,source:pattern.source})
-  try {
-    const el=handle.asElement()
-    if (!el || !onSite(page,site)) return false
-    await el.click({timeout:2600})
-    await sleep(300)
-    await settlePage(page)
-    return onSite(page,site)
-  } finally { await handle.dispose().catch(()=>{}) }
-}
-
 async function choices(page,query) {
   return page.evaluateHandle(seatMap,query)
 }
 async function inspect(page, query) {
   const handle=await choices(page,query)
   try {
-    return await handle.evaluate(rows=>rows.map(({code,label,cx,cy})=>({code,label,cx,cy})))
+    return await handle.evaluate(rows=>rows.map(({code,label,binding,cx,cy})=>({code,label,binding,cx,cy})))
   } finally { await handle.dispose().catch(()=>{}) }
 }
 
 function slot(page,text,req) {
   const url=new URL(page.url())
   const start=url.searchParams.get('startTime'), end=url.searchParams.get('endTime')
-  const match=text.match(/(\d{2}:\d{2})[-~至—](\d{2}:\d{2})/u)
+  const match=text.match(/(\d{2}:\d{2})[-~至—–](\d{2}:\d{2})/u)
   const from=start || match?.[1], to=end || match?.[2]
   if (!from || !to || ![from,to].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t))
-    || from>=to || !text.includes(from) || !text.includes(to)
+    || from>=to || !match || match[1]!==from || match[2]!==to
     || req.start && req.start!==from || req.end && req.end!==to) return
   return from+'–'+to
 }
 
-function validMap(page,site,text,req) {
-  return onSite(page,site) && /^\/(?:home\/)?web\/seat3\/?$/.test(new URL(page.url()).pathname) && loggedIn(text) && text.includes(req.day) && text.includes(venueNames.get(req.venue))
-    && new RegExp('(?:'+levels[req.floor]+'[层楼]|F'+req.floor+'|'+req.floor+'[层楼])[-－]?'+req.zone+'区','i').test(text)
-    && !/已有预约|已预约成功|已有有效预约/.test(text)
+function validMap(page,site,view,req) {
+  const url=new URL(page.url())
+  return onSite(page,site) && /^\/(?:home\/)?web\/seat3\/?$/.test(url.pathname) &&
+    (!url.searchParams.has('day') || compact(url.searchParams.get('day'))===req.day) &&
+    loggedIn(view.text) && view.date.includes(req.day) && view.name.includes(venueNames.get(req.venue))
+    && new RegExp(levelPattern(req.floor)+'[-－]?'+req.zone+'区','i').test(view.name)
+    && !/已有预约|已预约成功|已有有效预约/.test(view.text)
 }
 
 export async function prepareSeats(engine,site,req) {
   const venue=venueNames.get(req.venue)
   if (!venue || !/^\d{4}-\d{2}-\d{2}$/.test(req.day)) throw Error('BROWSER_ARGUMENT')
   const page=await (engine.newTaskPage?.() ?? engine.context.newPage())
+  let stage='entry'
   try {
+    await page.addInitScript(watchFloorLayout,site)
     const reason=await requireAccount(engine,page,site,site+'/home/web/seat/area/'+req.venue,
       async()=>onSite(page,site) && loggedIn(await body(page)))
     if(reason)return {state:'login',reason}
-    let text=await body(page)
-    if (!text.includes(venue)) return {state:'venue'}
-    if (/已有预约|已有有效预约/.test(text)) return {state:'existing'}
-    if (!text.includes(req.day)) {
-      const [,month,day]=req.day.split('-')
-      if (!await choose(page,site,new RegExp('^0?'+Number(month)+'月0?'+Number(day)+'日')) ||
-          !(await body(page)).includes(req.day)) return {state:'day'}
+    stage='venue'
+    const ready=async match=>{
+      const view=await pageFacts(page,site)
+      if (/已有预约|已有有效预约/.test(view.text)) return {state:'existing'}
+      if (loggedIn(view.text) && view.name.includes(venue) && match(view)) return view
     }
+    const entry=await waitEvidence(()=>ready(view=>/\d{4}-\d{2}-\d{2}/.test(view.date)))
+    if (!entry) return blocked(stage)
+    if (entry.state) return entry
+    if (!entry.date.includes(req.day)) {
+      stage='day'
+      const picked=await navigate(page,site,stage,req)
+      if (picked.state) return picked
+      const updated=await waitEvidence(()=>ready(view=>view.date.includes(req.day)))
+      if (!updated || updated.state) return updated??blocked(stage)
+    }
+    stage='floor'
     if (req.floor==null) return {state:'floor'}
-    const level=levels[req.floor]
-    const floor=new RegExp('^(?:F'+req.floor+'|'+level+'层|'+req.floor+'楼)(?:空闲|空座|剩余|$)')
-    if (!await choose(page,site,floor)) return {state:'floor'}
-    text=await body(page)
-    if (!text.includes(req.day) || !text.includes(venue) || !new RegExp(level+'层|F'+req.floor).test(text)) return {state:'floor'}
-    const zones=[...text.matchAll(/([A-Z])区[^区]{0,35}?(?:空座|空闲|剩余)[:：]?(\d+)/gu)]
-      .filter(m=>Number(m[2])>0).sort((a,b)=>Number(b[2])-Number(a[2]))
-    const zone=req.zone ?? zones[0]?.[1]
-    if (!zone || !/^[A-Z]$/.test(zone) || !await choose(page,site,new RegExp('^'+zone+'区'))) return {state:'zone'}
+    const floor=await navigate(page,site,stage,req)
+    if (floor.state) return floor
+    const afterFloor=await waitEvidence(()=>ready(view=>view.date.includes(req.day) &&
+      new RegExp(levelPattern(req.floor),'i').test(view.name)))
+    if (!afterFloor || afterFloor.state) return afterFloor??blocked(stage)
+    stage='zone'
+    const target=await navigate(page,site,stage,req)
+    if (target.state) return target
+    const zone=target.zone
+    if (!/^[A-Z]$/.test(zone) || req.zone && zone!==req.zone) return blocked(stage)
     req={...req,zone}
-    text=await body(page)
-    if (!validMap(page,site,text,req)) return {state:'zone'}
-    const time=slot(page,text,req)
+    const view=await waitEvidence(()=>ready(current=>validMap(page,site,current,req)))
+    if (!view || view.state) return view??blocked(stage)
+    stage='time'
+    const time=await waitEvidence(async()=>{
+      const current=await pageFacts(page,site)
+      return validMap(page,site,current,req) && slot(page,current.time,req)
+    })
     if (!time) return {state:'time'}
+    stage='map'
     const query={site,floor:req.floor,zone}
-    const rows=await inspect(page,query)
-    const best=rankSeats(rows,req)[0]
-    if (!best) return {state:'noSeat'}
+    const selection=await waitEvidence(async()=>{
+      const rows=await inspect(page,query)
+      if (rows.length) return {best:rankSeats(rows,req)[0],available:rows.length}
+    })
+    if (!selection) return view.graphic ? blocked(stage,'unsupported') : {state:'noSeat'}
+    const current=await pageFacts(page,site)
+    if (!validMap(page,site,current,req) || slot(page,current.time,req)!==time) return blocked(stage,'changed')
+    const {best,available}=selection
     const ticket=randomUUID()
     const expiry=Date.now()+90000
-    engine.booking={ticket,page,query,req,time,code:best.code,label:best.label,url:page.url(),expiry,
+    engine.booking={ticket,page,query,req,time,code:best.code,label:best.label,binding:best.binding,url:page.url(),expiry,
       timer:setTimeout(()=>{if(engine.booking?.ticket===ticket)void disposeSeat(engine)},90000)}
-    return {state:'preview',ticket,zone,code:best.code,time,matches:best.matches,available:rows.length}
+    return {state:'preview',ticket,zone,code:best.code,time,matches:best.matches,available}
+  } catch(error) {
+    if (['BROWSER_STALE','BROWSER_PAGE_PENDING','BROWSER_MANAGED_LOGIN','BROWSER_SITE_PERMISSION'].includes(error?.message)) throw error
+    return blocked(stage,error?.message==='BROWSER_PAGE_OPEN'?'open':error?.name==='TimeoutError'?'pending':'changed')
   } finally {
     if (engine.booking?.page!==page) await page.close().catch(()=>{})
   }
 }
 
 export async function submitSeat(engine) {
-  const {page,query,req,time,code,label,url,expiry}=engine.booking
+  const {page,query,req,time,code,label,binding,url,expiry}=engine.booking
   const {site}=query
   let clicked=false
   try {
     if (engine.taskSite!==site || Date.now()>=expiry || page.url()!==url) return {state:'stale'}
-    const text=await body(page)
-    if (!validMap(page,site,text,req) || slot(page,text,req)!==time || success.test(text)) return {state:'stale'}
+    const view=await pageFacts(page,site)
+    if (!validMap(page,site,view,req) || slot(page,view.time,req)!==time || success.test(view.text)) return {state:'stale'}
     const map=await choices(page,query)
-    const row=await map.evaluateHandle((rows,pick)=>rows.find(r=>r.code===pick.code && r.label===pick.label),{code,label})
+    const row=await map.evaluateHandle((rows,pick)=>rows.find(r=>r.code===pick.code && r.label===pick.label && r.binding===pick.binding),{code,label,binding})
     if (!await row.evaluate(item=>Boolean(item))) return {state:'stale'}
     const node=(await row.getProperty('node')).asElement()
     const position=await row.evaluate(item=>item.absolute ? {x:item.x,y:item.y} : undefined)
     if (!node || page.url()!==url || Date.now()>=expiry) return {state:'stale'}
     clicked=true
     await node.click({position,timeout:2800})
-    await sleep(450)
+    const dialog=page.locator('dialog[open]:visible,[role=dialog]:visible,.modal:visible,.layui-layer:visible,.sweet-alert:visible,.ui-dialog:visible:not([role=dialog] .ui-dialog)')
+    await waitEvidence(async()=>await dialog.count() || success.test(await body(page)),2200)
     await settlePage(page)
     if (!onSite(page,site)) return {state:'unknown'}
-    const dialog=page.locator('dialog[open]:visible,[role=dialog]:visible,.modal:visible,.layui-layer:visible,.sweet-alert:visible')
-    if (await dialog.count()===1) {
+    if (await dialog.count()===1 && !success.test(await body(page))) {
       const confirmation=compact(await dialog.innerText({timeout:1600}))
       const ok=dialog.getByText(/^(?:确认预约|确定预约|确认预订|确定|确认)$/)
-      if (!matchesSelection(confirmation,code,req.day,time) || success.test(confirmation)
+      if (!matchesSelection(confirmation,code,req.day,time) || success.test(confirmation) || Date.now()>=expiry || page.url()!==url
+        || binding && (!confirmation.includes(venueNames.get(req.venue)) || !confirmation.includes(req.zone+'区'))
         || !/预约|预订/.test(confirmation) || /取消预约|支付|验证码|失败/.test(confirmation) || await ok.count()!==1) return {state:'unknown'}
       await ok.click({timeout:2500})
     }

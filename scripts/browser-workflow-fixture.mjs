@@ -16,7 +16,8 @@ try {
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url())
     let page
-    if(url.origin===mail) page='<table><tr style="display:none" class="unread"><td>隐藏</td></tr><tr><td class="sender"><span data-unread="true">未读标志</span>甲</td><td class="subject">通知</td><td><input value="private"></td></tr><tr><td>乙</td><td>另一封信</td></tr></table>'
+    if(url.origin===mail) page='<aside><li class="unread">59 收件箱</li></aside><li class="unread"><span class="title">收件箱 (59)</span></li>'+
+      '<table><tr style="display:none" class="unread"><td>隐藏</td></tr><tr><td class="sender"><span data-unread="true">未读标志</span>甲</td><td class="subject">通知</td><td><input value="private"></td></tr><tr><td>乙</td><td>另一封信</td></tr></table>'
     else if(url.origin!==site) return route.abort()
     else if(mode==='loggedOut') page='登录'
     else if(url.pathname.endsWith('/89')) page=header+'<button onclick="location.href=\'/web/seat2/area/91\'">F2 空闲:11</button>'
@@ -37,9 +38,21 @@ try {
   const rows=await workflow(engine,{kind:'rows',tabId:3,origin:mail,observationId:obs.observationId})
   assert.equal(rows.rows[0].title,'通知')
   assert.equal(rows.rows[0].unread,true)
+  assert.equal(rows.rows[0].mail,true)
+  assert.equal(rows.rows[1].mail,false)
   assert.equal(rows.rows.length,2)
-  assert(!JSON.stringify(rows).includes('private'))
+  assert.doesNotMatch(JSON.stringify(rows),/private|收件箱/)
   await release(obs)
+  await inbox.setContent('<table><tr><th>发件人</th><th>主题</th><th>摘要</th></tr>'+
+    '<tr data-unread="false"><td>甲</td><td>已阅通知</td><td><button title="标为未读">未读状态</button></td></tr>'+
+    '<tr><td>乙</td><td>最近通知</td><td><button class="mark-unread" title="标为未读">切换</button></td></tr>'+
+    '<tr class="unread"><td>丙</td><td>会议通知</td><td>PRIVATE-BODY</td></tr></table>')
+  const table=await observe(inbox,3,mail,true)
+  engine.observations.set(3,table)
+  const messages=await workflow(engine,{kind:'rows',tabId:3,origin:mail,observationId:table.observationId})
+  assert.deepEqual(messages.rows.map(row=>[row.sender,row.title,row.unread]),[['甲','已阅通知',false],['乙','最近通知',false],['丙','会议通知',true]])
+  assert(!JSON.stringify(messages).includes('PRIVATE-BODY'))
+  await release(table)
   const request={kind:'seats',venue:89,day,zone:'C',floor:2,seats:[],preferences:['window']}
   const reserve=preview=>workflow(engine,{kind:'reserve',ticket:preview.ticket,confirmed:true})
   for (mode of ['loggedOut','stale','uncertain','wrong','success']) {

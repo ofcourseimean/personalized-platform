@@ -70,15 +70,15 @@ function resolveKnownAction(message: string, tools: AgentToolDefinition[]) {
     if (page) return call('app.open', { destination: page.destination, ...page.extras })
   }
   if (hasTool(tools, 'music.control')) {
-    if (/^(?:请|帮我|给我)?[，,\s]*播放(?:一下)?音乐/.test(command)) return call('music.control', { action: 'play' })
-    if (/^(?:请|帮我|给我)?[，,\s]*暂停(?:一下)?音乐/.test(command)) return call('music.control', { action: 'pause' })
-    if (/^(?:请|帮我|给我)?[，,\s]*(?:切到|播放)?上一首/.test(command)) return call('music.control', { action: 'previous' })
-    if (/^(?:请|帮我|给我)?[，,\s]*(?:切到|播放)?下一首/.test(command)) return call('music.control', { action: 'next' })
+    if (/^(?:请|帮我|给我)?[，,\s]*播放(?:一下)?音乐(?:一下)?[吧。！!]*$/u.test(command)) return call('music.control', { action: 'play' })
+    if (/^(?:请|帮我|给我)?[，,\s]*暂停(?:一下)?音乐(?:一下)?[吧。！!]*$/u.test(command)) return call('music.control', { action: 'pause' })
+    if (/^(?:请|帮我|给我)?[，,\s]*(?:切到|播放)?上一首(?:一下)?[吧。！!]*$/u.test(command)) return call('music.control', { action: 'previous' })
+    if (/^(?:请|帮我|给我)?[，,\s]*(?:切到|播放)?下一首(?:一下)?[吧。！!]*$/u.test(command)) return call('music.control', { action: 'next' })
   }
-  if (hasTool(tools, 'clipboard.read') && /^(?:请|帮我)?[，,\s]*(?:读取|查看|看看|告诉我)(?:一下)?(?:当前)?剪贴板/.test(command)) return call('clipboard.read', {})
-  if (hasTool(tools, 'screen.capture') && /^(?:请|帮我)?[，,\s]*(?:截图|截屏|截取全屏)/.test(command)) return call('screen.capture', { source: 'desktop' })
-  if (hasTool(tools, 'screen.record_start') && /^(?:请|帮我)?[，,\s]*(?:开始录屏|录制屏幕|开始录制屏幕)/.test(command)) return call('screen.record_start', { source: 'desktop' })
-  if (hasTool(tools, 'screen.record_status') && /^(?:请|帮我)?[，,\s]*(?:查看|检查|告诉我)(?:一下)?(?:当前)?录屏状态/.test(command)) return call('screen.record_status', {})
+  if (hasTool(tools, 'clipboard.read') && /^(?:请|帮我)?[，,\s]*(?:读取|查看|看看|告诉我)(?:一下)?(?:当前)?剪贴板(?:一下)?[吧。！!]*$/u.test(command)) return call('clipboard.read', {})
+  if (hasTool(tools, 'screen.capture') && /^(?:请|帮我)?[，,\s]*(?:截图|截屏|截取全屏)(?:一下)?[吧。！!]*$/u.test(command)) return call('screen.capture', { source: 'desktop' })
+  if (hasTool(tools, 'screen.record_start') && /^(?:请|帮我)?[，,\s]*(?:开始录屏|录制屏幕|开始录制屏幕)(?:一下)?[吧。！!]*$/u.test(command)) return call('screen.record_start', { source: 'desktop' })
+  if (hasTool(tools, 'screen.record_status') && /^(?:请|帮我)?[，,\s]*(?:查看|检查|告诉我)(?:一下)?(?:当前)?录屏状态(?:一下)?[吧。！!]*$/u.test(command)) return call('screen.record_status', {})
   return undefined
 }
 

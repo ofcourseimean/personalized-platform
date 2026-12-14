@@ -99,6 +99,20 @@ export function describeElement(element, options) {
       }
     }
     const candidates = controls.flat().slice(0, options.limit)
+    for (const item of candidates) {
+      const {node} = item
+      item.region = node.closest('dialog,[role=dialog]') ? 'dialog'
+        : node.closest('nav,[role=navigation]') ? 'navigation'
+        : node.closest('aside,[role=complementary]') ? 'sidebar'
+        : node.closest('header,[role=banner]') ? 'header'
+        : node.closest('table,[role=grid],[role=table]') ? 'table'
+        : node.closest('ul,ol,[role=list],[role=listbox]') ? 'list'
+        : node.closest('main,[role=main]') ? 'main' : 'content'
+      const box = node.getBoundingClientRect()
+      const col = Math.floor((box.x+box.width/2)*3/innerWidth)
+      const row = Math.floor((box.y+box.height/2)*3/innerHeight)
+      item.cell = item.rank<=2 && col>=0 && col<3 && row>=0 && row<3 ? row*3+col+1 : 0
+    }
     return {
       nodes: [...candidates, ...pages, ...regions].map(item => item.node),
       info: [...candidates, ...pages, ...regions].map(({ node: _node, ...metadata }) => metadata),
@@ -122,7 +136,7 @@ export function describeElement(element, options) {
     if (/password|passwd|密码|验证码|otp|one-time|credit|银行卡|身份证|token|secret|登录|登入|sign.?in|log.?in|发送|提交|保存|删除|清空|购买|支付|转账|授权|同意|退出|注销|订阅|退订|修改|编辑|上传|转发|回复|标为|标记|subscribe|send|submit|save|delete|remove|purchase|pay|logout|sign.?out|upload|reply|forward|mark.?as|edit/i.test(hint) || element.closest('[contenteditable="true"]')) return null
     const download = /下载|download/i.test(hint)
     if (inReadForm && !form && !element.hasAttribute('href') && ['a','span','div','li'].includes(tag)
-      && /^(?:收件箱|只看未读|仅看未读|未读(?:邮件)?|(?:[0-9]+\\s*封)?未读邮件|下一页|上一页|inbox|unread)(?:[ (（]*[0-9]+[)）]?)?$/iu.test(name)
+      && /^(?:(?:\d+\s*)?(?:收件箱|inbox)|邮件中心|只看未读|仅看未读|未读(?:邮件)?|(?:[0-9]+\s*封)?未读邮件|下一页|上一页|unread)(?:[ (（]*[0-9]+[)）]?)?$/iu.test(name)
       && (element.hasAttribute('onclick') || element.tabIndex===0)) return {name,operation:'invoke'}
     if (tag==='a') {
       try {const url=new URL(element.href);if(url.origin!==location.origin || url.protocol!=='https:' || url.username || url.password || /logout|delete|remove|unsubscribe|purchase|payment|transfer|switch[_/-]?(?:account|user)|impersonat|reset[_/-]?password|支付|删除|转账/i.test(url.href))return null

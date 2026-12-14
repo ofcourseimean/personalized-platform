@@ -73,3 +73,10 @@ it('routes literal current-name addresses and keeps discussion non-mutating', ()
   expect(detectActionIntent('阿璃为什么不能录视频介绍自己', [lowRiskTool('task.create')], '阿璃')).toEqual({ expectsTool: false })
   expect(resolveDirectAction('小鱼打开首页', [lowRiskTool('app.open')], '阿璃')).toBeUndefined()
 })
+
+it('leaves discussions and larger goals intact instead of dispatching a matching prefix',()=>{
+  const tools = ['music.control','screen.capture','clipboard.read','screen.record_start'].map(lowRiskTool)
+  for (const text of ['下一首是什么歌','截图功能在哪里设置','查看剪贴板后整理成摘要','开始录屏会影响性能吗']) {
+    expect(resolveDirectAction(text,tools)).toBeUndefined()
+  }
+})

@@ -1,7 +1,9 @@
 const actions = ['find_file', 'open_app', 'open_url', 'browser_query', 'assist'] as const
+const capabilityRequests = ['goal', 'device', 'application', 'phone_task', 'notifications', 'browser_query', 'find_file', 'file_choice'] as const
 export type RoutedAction = (typeof actions)[number]
 export type TurnIntent =
-  | { mode: 'none' | 'phone_task' | 'status' | 'resume_device' }
+  | { mode: 'none' | 'phone_task' | 'status' | 'resume_device' | 'resume_phone' }
+  | { mode: 'need_capability'; capability: (typeof capabilityRequests)[number] }
   | { mode: 'notifications'; app: string; query: string }
   | { mode: 'choose_file'; choice: number }
   | { mode: 'device_run'; action: RoutedAction; goal: string }
@@ -23,9 +25,13 @@ export function readTurnIntent(raw: string, current: string, restore: (value: st
     return typeof item === 'string' && item.length <= max ? restore(item.trim()) : ''
   }
   if (!isExecutableTurn(current)) return ordinary
+  if (mode === 'need_capability') {
+    const capability = capabilityRequests.find(item => item === value?.capability)
+    return capability ? { mode, capability } : ordinary
+  }
   if (mode === 'status') return { mode }
   if (mode === 'notifications') return { mode, app: text('app', 60), query: text('query', 100) }
-  if (mode === 'phone_task' || mode === 'resume_device') return { mode }
+  if (mode === 'phone_task' || mode === 'resume_device' || mode === 'resume_phone') return { mode }
   if (mode === 'choose_file' && Number.isInteger(value?.choice) && Number(value!.choice) >= 1 && Number(value!.choice) <= 12) {
     return { mode, choice: Number(value!.choice) }
   }

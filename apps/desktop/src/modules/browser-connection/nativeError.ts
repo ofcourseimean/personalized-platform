@@ -53,3 +53,12 @@ export function browserNativeError(reason: unknown,command=''): Error & {browser
   const message=code&&Object.hasOwn(messages,code)?messages[code]:'本机浏览器连接调用失败，请在浏览器设置中检查连接状态，必要时重启一隅。查询结果未知。'
   return Object.assign(new Error(message),code&&Object.hasOwn(messages,code)?{browserCode:code}:{})
 }
+
+// Rebuild from a known code instead of echoing untrusted exception bodies.
+export function localBrowserFailure(error:unknown) {
+  const code=(error as {browserCode?:unknown}|undefined)?.browserCode
+  if (typeof code==='string' && isBrowserNativeErrorCode(code)) return messages[code]+'（'+code+'）'
+  if (code==='BROWSER_BUDGET') return '本轮浏览预算已用完，尚未核实结果。'
+  if (error instanceof Error && /^(?:会话已变化|授权已变化|未授权|浏览器连接、联网权限或外部模型处理未开启；请在AI伙伴设置中核对|所选网站的授权已改变，本次查询已停止|浏览器范围、模型或隐私设置已改变，本次读取已停止)$/u.test(error.message)) return error.message
+  return '本机浏览任务在核验前中断，无法确定失败原因。'
+}

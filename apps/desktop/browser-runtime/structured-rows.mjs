@@ -10,28 +10,53 @@ export function renderedRows(site) {
   const rows = []
   const selector = 'tr,[role=row],[role=listitem],li,article,[data-unread],[data-mail-id],.mail-item,.mailItem,.mail-row,.item-unread,.unread,.unRead,.gWel-list-item,.nui-list-item'
   const containers = 'tr,[role=row],[role=listitem],li,article,[data-mail-id],.mail-item,.mailItem,.mail-row,.gWel-list-item,.nui-list-item'
+  // A generic grid can describe mail fields through its visible column headers.
+  // Don't assume fixed positions or pass the remaining cells as message text.
+  const headers = new Map()
+  const column = (row, cells, pattern) => {
+    const grid = row.closest('table,[role=grid],[role=table]')
+    if (!grid) return ''
+    if (!headers.has(grid)) {
+      const heading = grid.querySelector('th,[role=columnheader]')?.closest('tr,[role=row]')
+      headers.set(grid, heading ? [...heading.querySelectorAll('th,td,[role=columnheader],[role=cell],[role=gridcell]')].filter(visible).map(text) : [])
+    }
+    const labels = headers.get(grid)
+    return labels.length === cells.length ? text(cells[labels.findIndex(label => pattern.test(label))]) : ''
+  }
   const selected = [...document.querySelectorAll(selector)].slice(0, 1500)
   for (const row of selected) {
     if (rows.length >= 80) break
-    if (!visible(row) || row.querySelector('tr,[role=row],[role=listitem],article,li') || row.closest('nav,header,[role=navigation]')) continue
+    if (!visible(row) || row.querySelector('tr,[role=row],[role=listitem],article,li,th,[role=columnheader]') ||
+      row.closest('nav,header,[role=navigation],[role=menu],[role=menuitem],[role=tree],[role=tablist],[role=columnheader]')) continue
     // An unread badge inside a message row is evidence, not a second message.
     if (!row.matches(containers) && row.parentElement?.closest(containers)) continue
     const cells = [...row.querySelectorAll('td,[role=cell],[role=gridcell],.cell')].filter(visible)
     const field = query => text([...row.querySelectorAll(query)].find(visible))
-    const title = field('[data-field=subject],[data-field=title],[class*=subject i],[class*=mailtitle i],.title,.nui-list-item-title,h2,h3,h4')
-    const sender = field('[data-field=from],[class*=sender i],.from,[class*=mailfrom i],.nui-list-item-from')
+    const subject = field('[data-field=subject],[class*=subject i],[class*=mailtitle i]') || column(row, cells, /^(?:邮件主题|主题|subject)$/iu)
+    const title = subject || field('[data-field=title],.title,.nui-list-item-title,h2,h3,h4')
+    const sender = field('[data-field=from],[data-field=sender],[class*=sender i],.from,[class*=mailfrom i],.nui-list-item-from') ||
+      column(row, cells, /^(?:发件人|寄件人|from|sender)$/iu)
     const stamp = field('time,[data-field=date],[class*=date i],.time')
-    const flags = [row, ...row.querySelectorAll('[title],[aria-label],[data-unread],img,[class*=unread i]')]
-      .filter(visible).slice(0, 24).map(el => [el.getAttribute('class'),el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('alt'),el.matches('[data-unread=true],[data-unread="1"]')?'unread':''].join(' ')).join(' ')
-    const unread = !row.matches('[data-unread=false],[data-unread="0"]') &&
-      (row.matches('[data-unread=true],[data-unread="1"]') || /(?:^|[\s_-])unread(?:\b|[ _-])|未读(?:邮件)?(?:\s|$)/iu.test(flags) || cells.some(cell => /^(?:未读|unread)$/iu.test(text(cell))))
-    const values = cells.map(text).filter(s => s && !/^(?:未读|已读|unread|read)$/iu.test(s))
-    if (!title && !sender && values.length < 2 && !unread) continue
-    if (row.querySelector('th,[role=columnheader]') || row.matches('[role=columnheader]')) continue
-    const excerpt = (values.length ? values.slice(0, 4).join(' · ') : text(row)).slice(0, 230)
-    if ((!title && !sender && excerpt.length < 3) || /^(?:未读邮件|收件箱|\d+\s*封未读)/u.test(excerpt)) continue
+    // An unread badge alone identifies neither a message nor a list item.
+    const mail = Boolean(sender || subject || title && row.matches('[data-mail-id],.mail-item,.mailItem,.mail-row'))
+    if (!mail && row.closest('aside,[role=complementary]')) continue
+    const status = cells.map(text)
+    const knownRead = row.matches('[data-unread=false],[data-unread="0"]') || status.some(value => /^(?:已读|read)$/iu.test(value))
+    const markers = [row, ...row.querySelectorAll('[title],[aria-label],[data-unread],img,[class*=unread i]')]
+    const unread = !knownRead && (status.some(value => /^(?:未读|unread)$/iu.test(value)) ||
+      markers.filter(visible).slice(0, 24).some(el => {
+        if (el !== row && el.closest('button,[role=button],[role=menuitem]')) return false
+        return el.matches('[data-unread=true],[data-unread="1"]') ||
+          /(?:^|[\s_-])unread(?:$|[\s_-])/iu.test(el.getAttribute('class') || '') ||
+          ['aria-label','title','alt'].some(attr => /^(?:未读(?:邮件)?|unread)$/iu.test(el.getAttribute(attr)?.trim() || ''))
+      }))
+    const values = status.filter(s => s && !/^(?:未读|已读|unread|read)$/iu.test(s))
+    if (!title && !sender && values.length < 2) continue
+    const excerpt = title || sender ? '' : values.slice(0, 4).join(' · ').slice(0, 230)
+    if (!title && !sender && excerpt.length < 3) continue
+    if (!mail && /^(?:\d+)?(?:未读邮件|收件箱|inbox|unread)(?:\d+)?$/iu.test((title || excerpt).replace(/[\s·()（）]/gu,''))) continue
     const box = row.getBoundingClientRect()
-    rows.push({ title, sender, stamp, excerpt: title ? '' : excerpt, unread, top: box.top, left: box.left })
+    rows.push({ title, sender, stamp, excerpt, unread, knownRead, mail, top: box.top, left: box.left })
   }
   return rows.sort((a,b) => a.top - b.top || a.left - b.left)
     .map(({top: _top, left: _left, ...item}) => item)
