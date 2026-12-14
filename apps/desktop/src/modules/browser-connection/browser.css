@@ -35,10 +35,7 @@
 .browser-privacy-note{display:flex;align-items:flex-start;gap:8px;margin:0;color:var(--ink-soft);font-size:11px;line-height:1.8}.browser-privacy-note svg{flex-shrink:0;margin-top:3px}
 @media(max-width:480px){.browser-site-card{padding:12px}.browser-site-icon{display:none}.browser-site-top{gap:6px}.browser-add-site{flex-wrap:wrap}.browser-add-site input{flex-basis:100%}.browser-add-site button{width:100%}.browser-connection-status small{display:none}}
 
-.browser-backend-select { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.browser-backend-select strong, .browser-backend-select small { display: block; }
-.browser-backend-select small { color: var(--ink-soft); font-size: 12px; margin-top: 4px; }
-.browser-backend-select select, .browser-site-presets select { min-width: 0; max-width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; padding: 6px 9px; }
+.browser-site-presets select { min-width: 0; max-width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; padding: 6px 9px; }
 .browser-direct { padding: 0; }
 .settings-view .browser-direct > .setting-row { min-height: 52px; padding: 8px 0; }
 .browser-direct .browser-connection-status > button { margin-inline-start: auto; }

@@ -5,7 +5,8 @@ import { BrowserEngine } from '../apps/desktop/browser-runtime/engine.mjs'
 const { chromium } = createRequire(new URL('../apps/desktop/package.json', import.meta.url))('playwright-core')
 const origin = 'https://course.example.com'
 const browser = await chromium.launch({ headless: true, chromiumSandbox: true,
-  ...(process.platform === 'win32' ? { channel: 'msedge' } : {}) })
+  ...(process.env.YIYU_FIXTURE_CHROMIUM ? { executablePath:process.env.YIYU_FIXTURE_CHROMIUM }
+    : process.platform === 'win32' ? { channel: 'msedge' } : {}) })
 const engine = new BrowserEngine('unused', async () => {
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 900, height: 600 } })
   // No network fallback. These tests exercise BrowserEngine, not DNS or host permissions.

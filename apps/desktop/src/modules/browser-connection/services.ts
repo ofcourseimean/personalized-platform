@@ -1,4 +1,3 @@
-import { configureEdge, usesManaged } from './backend'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { browserOrigin, bilibiliBrowserSites,bilibiliCreatorSites,browserPageUrl } from '../../domain/browser'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
@@ -42,21 +41,18 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const attachmentDestination = task?.downloadAllowed ? requestedAttachmentDestination(goal, initial.companion.computer) : undefined
   let attachmentReceipt: string | undefined
   const requested = task?.origins ?? []
-  const managed = usesManaged(initial.companion.browser, requested[0])
-  const mixed = requested.some(site => usesManaged(initial.companion.browser, site) !== managed)
   const entries = explicitBrowserTargets(goal).pages
   const stages = task?.stages ?? []
   let stageIndex = 0, stageVerified = false
   const acceptsOrigin = (origin: string) => stages.length ? stages[stageIndex]?.origin === origin : requested.includes(origin)
   const execution=new BrowserExecution(task,goal)
-  let loginUsed = false
   let handoff:{origin:string;epoch:number;resumeTask?:BrowserTaskGoal}|undefined
+  const loginChecks = new Set<string>()
   let reads=0,actions=0,contentReads=0,collecting=false,uncertainAction=false,actionInFlight=false
   const deadline=Date.now()+BROWSER_AGENT_LIMITS.elapsedMs
   const collection=new BrowserCollection(request=>services.browserRead!(request),goal,task)
   const guard = () => {
     if (signal?.aborted) throw new DOMException('浏览器读取已取消', 'AbortError')
-    if (mixed) throw new Error('这些网站使用不同浏览器，请分开查询，以免混用账号。')
     if (!browserAccessEnabled()) throw new Error('浏览器连接、联网权限或外部模型处理未开启；请在AI伙伴设置中核对')
     const live = useLibraryStore.getState().data
     if (chosenTask && requested.some(origin => !live.companion.browser?.sites.includes(origin))) {
@@ -70,7 +66,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     async browserDeliverAttachment(receiptId) {
       guard()
       const computerPolicy = useLibraryStore.getState().data.companion.computer
-      if (!managed || !attachmentDestination || !('directory' in attachmentDestination) || !attachmentReceipt
+      if (!attachmentDestination || !('directory' in attachmentDestination) || !attachmentReceipt
         || receiptId !== attachmentReceipt || JSON.stringify(computerPolicy) !== JSON.stringify(initial.companion.computer)) {
         throw new Error('本轮下载回执或目录写入权限已变化。')
       }
@@ -105,7 +101,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     browserFormTarget(ref) {
       guard()
       const {permissions,browser} = useLibraryStore.getState().data.companion
-      if (!managed || !task?.interactionAllowed || task.clarification || requested.length !== 1 || requested[0] !== ref.origin
+      if (!task?.interactionAllowed || task.clarification || requested.length !== 1 || requested[0] !== ref.origin
         || !browser?.interactionSites?.includes(ref.origin) || !(permissions.fullAccess || permissions.writeActions)
         || !execution.owns(ref) || uncertainAction || actionInFlight || collecting || Date.now() >= deadline) {
         throw new Error('表单目标或授权已变化')
@@ -130,7 +126,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     },
     async browserCreatorActivity() {
       guard()
-      if (!managed || !task?.creator || !requested.includes(bilibiliCreatorSites[1])
+      if (!task?.creator || !requested.includes(bilibiliCreatorSites[1])
         || !task.creator.uid && !requested.includes(bilibiliCreatorSites[0])) {
         throw new Error('本轮没有绑定已授权的 B 站创作者动态任务。')
       }
@@ -151,7 +147,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       }
     },
     async browserCollect(request){
-      guard();if(!managed)throw new Error('连续浏览目前只在专用浏览器启用，兼容模式仍可逐页观察')
+      guard()
       if (uncertainAction || actionInFlight) throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
       if(!/(?:全部|所有|查全|多页|翻页|逐页|连续|继续查找|汇总|all\b|pages?\b)/iu.test(goal))throw new Error('本次只要求普通查询，未授权连续翻页；如需汇总请明确范围')
       if(!acceptsOrigin(request.origin)||!initial.companion.browser?.interactionSites?.includes(request.origin))throw new Error('本次目标尚未允许页面导航与检索')
@@ -189,11 +185,10 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       return result
     },
     async browserStatus() {
-      if(managed){guard();return configureManagedBrowser()}
-      const value=await browserNative<BrowserConnectionStatus>('browser_bridge_status')
-      // The settings-only local path may contain a Windows username. Never
-      // expose it through an agent tool or a model-bound connection result.
-      return {enabled:value.enabled,paired:value.paired,online:value.online,sites:value.sites,browserSites:value.browserSites,epoch:value.epoch,extensionVersion:value.extensionVersion,expectedVersion:value.expectedVersion,updateRequired:value.updateRequired,setupPending:value.setupPending}
+      guard()
+      const {enabled,online,paired,epoch,sites,browserSites,backend,mode}=await configureManagedBrowser()
+      guard()
+      return {enabled,online,paired,epoch,sites,browserSites,backend,mode}
     },
     async browserRead(request) {
       guard()
@@ -262,9 +257,18 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
           if (acting) actionInFlight = false
         }
       }
-      if(managed){
+      {
         const status=await configureManagedBrowser();guard()
-        const cachedLogin=!uncertainAction&&['page','observe'].includes(request.kind)&&initial.companion.browser?.cachedLoginSites?.includes(origin)===true
+        const awaitLogin=()=>{
+          if(acting || uncertainAction || signal?.aborted) return
+          const remaining = stages.slice(stageIndex)
+          handoff = { origin, epoch:status.epoch, resumeTask:remaining.length ? {
+            objective:'page', origins:remaining.map(stage=>stage.origin), candidates:remaining.map(stage=>stage.origin),
+            interactionAllowed:remaining.some(stage=>stage.interactionAllowed), stages:remaining,
+          } : undefined }
+        }
+        const cachedLogin=!loginChecks.has(origin)&&!uncertainAction&&['page','observe'].includes(request.kind)&&initial.companion.browser?.cachedLoginSites?.includes(origin)===true
+        if (cachedLogin) loginChecks.add(origin)
         const cancel=()=>{void stopManagedBrowser().catch(()=>undefined)}
         signal?.addEventListener('abort',cancel,{once:true})
         try {
@@ -273,28 +277,15 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
             request: { ...readRequest, queryMode: 'background', ...(cachedLogin ? { cachedLogin: true } : {}) }, expectedEpoch: status.epoch,
           })
           const data = result.data as { loginState?: string; attachment?: { receiptId?: string } }
-          if (result.verified === true && data?.loginState?.startsWith('managed_') && !uncertainAction) {
-            const remaining = stages.slice(stageIndex)
-            const resumeTask = remaining.length ? {
-              objective: 'page' as const,
-              origins: remaining.map(stage => stage.origin), candidates: remaining.map(stage => stage.origin),
-              interactionAllowed: remaining.some(stage => stage.interactionAllowed), stages: remaining,
-            } : undefined
-            handoff = { origin, epoch: status.epoch, resumeTask }
-          }
+          if (result.verified === true && data?.loginState?.startsWith('managed_')) awaitLogin()
           if (result.verified === true && readRequest.interaction?.operation === 'download') attachmentReceipt = data?.attachment?.receiptId
           return result
         }
-        finally{signal?.removeEventListener('abort',cancel)}
+        catch(error) {
+          if ((error as {browserCode?:string})?.browserCode==='BROWSER_MANAGED_LOGIN') awaitLogin()
+          throw error
+        } finally{signal?.removeEventListener('abort',cancel)}
       }
-      const cachedLogin = !uncertainAction && !loginUsed && ['page','observe'].includes(request.kind) && initial.companion.browser?.cachedLoginSites?.includes(origin) === true
-      if (cachedLogin) loginUsed = true
-      const nativeRequest = { ...readRequest, ...(request.kind!=='followed_live'?{queryMode:initial.companion.browser?.foregroundQueries===true?'foreground':'background'}:{}), ...(cachedLogin ? { cachedLogin: true } : {}) }
-      const status = await configureEdge(initial.companion.browser,true); guard()
-      const cancel = () => { void browserNative('browser_bridge_cancel').catch(() => undefined) }
-      signal?.addEventListener('abort', cancel, { once: true })
-      try { guard(); return await invokeRead('browser_bridge_request', { request: nativeRequest, expectedEpoch: status.epoch }) }
-      finally { signal?.removeEventListener('abort', cancel) }
     },
   }
   return services

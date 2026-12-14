@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserConnectionSection } from './BrowserConnectionSection'
 import { OperationMemoryPanel } from '../operation-memory/OperationMemoryPanel'
@@ -12,28 +12,6 @@ vi.mock('../../infrastructure/libraryRepository',()=>({libraryRepository:{save:v
 beforeEach(()=>{native.mockReset();configure.mockReset();useLibraryStore.setState({data:createSeedLibrary(),saveStatus:'idle'})})
 afterEach(()=>vi.unstubAllGlobals())
 describe('explicit connection and learning UI',()=>{
-  it('does not silently enable, export, connect or read; keeps first install and explicit site selection',async()=>{
-    render(<BrowserConnectionSection/>);expect(screen.getByRole('button',{name:'允许读取已登录浏览器'})).toHaveAttribute('aria-pressed','false');expect(native).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button',{name:'允许读取已登录浏览器'}))
-    expect(screen.getByText(/开发人员模式/u)).toBeInTheDocument();expect(native).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button',{name:'连接B站（直播与动态）'})).not.toBeInTheDocument()
-    fireEvent.change(screen.getByRole('textbox',{name:'授权网站域名'}),{target:{value:'mails.example.com'}})
-    fireEvent.click(screen.getByRole('button',{name:'添加并连接'}));expect(useLibraryStore.getState().data.companion.browser?.sites).toEqual(['https://mails.example.com'])
-    await screen.findByText(/网站已保存/u);expect(native).not.toHaveBeenCalled()
-  })
-  it('adds a site only here, requests the fixed Edge confirmation, and respects not opening the website',async()=>{
-    vi.stubGlobal('__TAURI_INTERNALS__',{})
-    const data=useLibraryStore.getState().data;data.companion.browser={enabled:true,sites:[]};data.companion.permissions.internet=true;data.settings.trust.externalAiProcessing=true
-    native.mockResolvedValue({enabled:true,paired:true,online:true,sites:[],browserSites:[],epoch:1,expectedVersion:'0.2.0',extensionVersion:'0.2.0'})
-    render(<BrowserConnectionSection/>);await waitFor(()=>expect(native).toHaveBeenCalledWith('browser_bridge_status'))
-    fireEvent.click(screen.getByRole('checkbox',{name:'连接后打开目标网站'}))
-    fireEvent.change(screen.getByRole('textbox',{name:'授权网站域名'}),{target:{value:'https://mail.example.com'}})
-    fireEvent.click(screen.getByRole('button',{name:'添加并连接'}))
-    await waitFor(()=>expect(native).toHaveBeenCalledWith('browser_bridge_setup',{sites:['https://mail.example.com'],openOrigin:null}))
-    expect(useLibraryStore.getState().data.companion.browser?.sites).toEqual(['https://mail.example.com'])
-    expect(configure).toHaveBeenCalledWith(true,['https://mail.example.com'],false,[],[])
-    expect(native.mock.calls.some(([name])=>name==='browser_bridge_request')).toBe(false)
-  })
   it('keeps login consent off for old sites and removes it when the site is revoked',()=>{
     const data=useLibraryStore.getState().data;data.companion.browser={enabled:true,sites:['https://mail.example.com']}
     render(<BrowserConnectionSection/>)
@@ -67,15 +45,5 @@ describe('explicit connection and learning UI',()=>{
     const checkbox=screen.getByRole('checkbox',{name:'custom.example.com 默认查询网站'});expect(checkbox).toBeChecked();fireEvent.click(checkbox)
     expect(useLibraryStore.getState().data.companion.browser?.preferredSites).toBeUndefined()
     expect(useLibraryStore.getState().data.companion.browser?.sites).toEqual(['https://custom.example.com'])
-  })
-  it('connects only already added pending websites, never expands to a special provider',async()=>{
-    vi.stubGlobal('__TAURI_INTERNALS__',{})
-    const data=useLibraryStore.getState().data;data.companion.browser={enabled:true,sites:['https://live.bilibili.com','https://mails.example.com']};data.settings.trust.externalAiProcessing=true
-    native.mockResolvedValue({enabled:true,paired:true,online:true,browserSites:['https://live.bilibili.com'],epoch:1})
-    render(<BrowserConnectionSection/>);await waitFor(()=>expect(screen.getByText('Edge 已在线')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button',{name:'连接已添加网站'}))
-    await waitFor(()=>expect(native).toHaveBeenCalledWith('browser_bridge_setup',{sites:['https://mails.example.com'],openOrigin:'https://mails.example.com'}))
-    expect(useLibraryStore.getState().data.companion.browser?.sites).toEqual(['https://live.bilibili.com','https://mails.example.com'])
-    expect(screen.getAllByText('网站选项').every(item=>!item.closest('details')?.open)).toBe(true)
   })
 })

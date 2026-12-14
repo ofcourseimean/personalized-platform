@@ -1,4 +1,3 @@
-import { usesManaged } from './backend'
 import { bilibiliBrowserSites, bilibiliCreatorSites, bilibiliSetupSites } from '../../domain/browser'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { creatorActivityTarget, type CreatorActivityTarget } from '../../domain/creatorActivityIntent'
@@ -51,12 +50,13 @@ export function bindBrowserSite(message: string, companion: CompanionData, card:
   if (!browser?.sites.includes(origin)) {
     return { objective, origins: [], candidates: [origin], clarification: `这项任务适合在「${label}」处理。请到浏览器连接添加并授权 ${new URL(origin).hostname}。` }
   }
+  const entry = browser.profiles?.find(p=>p.origin===origin)?.entryUrl
   const interactionAllowed = browser.interactionSites?.includes(origin) === true
-  const downloadAllowed = interactionAllowed && usesManaged(browser, origin) && requestsAttachment(message)
+  const downloadAllowed = interactionAllowed && requestsAttachment(message)
   // An account request retains the configured browser even on a site with an anonymous search preset.
   const publicSearch = card.publicSearch && !/(?:我的|我关注|账号|账户|我们公司|内部|专用浏览器|内置浏览器|已授权|Edge|收藏|登录|历史|未读|私信)/iu.test(message)
     && !requestsAttachment(message) && !['review','possible'].includes(classifyFormIntent(message))
-  return { objective, origins: [origin], candidates: [origin], interactionAllowed, ...(downloadAllowed ? { downloadAllowed } : {}), ...(publicSearch ? { publicSearch: true } : {}) }
+  return { objective, origins: [origin], candidates: [origin], interactionAllowed, ...(entry && new URL(entry).pathname!=='/' ? {explicitPage:true} : {}), ...(downloadAllowed ? { downloadAllowed } : {}), ...(publicSearch ? { publicSearch: true } : {}) }
 }
 export function resolveBrowserTask(message: string, companion: CompanionData): BrowserTaskGoal | undefined {
   message = stripCompanionAddress(message, companion.name)
@@ -71,9 +71,7 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
     sites.some(site => bilibiliSetupSites.includes(site) || bilibiliCreatorSites.some(origin => origin === site)))
   if (creator) {
     const candidates = creator.uid ? [bilibiliCreatorSites[1]] : [...bilibiliCreatorSites]
-    const clarification = browser?.backend !== 'managed'
-      ? '查询创作者最新动态需要小鱼专用浏览器。请在「设置 → 网页与电脑」切换到小鱼专用浏览器，并在常用网站添加 B 站。'
-      : candidates.some(origin => !sites.includes(origin))
+    const clarification = candidates.some(origin => !sites.includes(origin))
         ? '请在「设置 → 网页与电脑 → 常用网站」添加或补齐 B 站，一次即可授权用户搜索和个人空间。'
         : undefined
     return { objective: 'page', creator, candidates, origins: clarification ? [] : candidates, ...(clarification ? { clarification } : {}) }
@@ -143,16 +141,16 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
   const missing = candidates.filter(site => !sites.includes(site))
   const origins = missing.length ? [] : candidates
   let clarification: string | undefined
-  if (missing.length) clarification = `本次目标网站尚未在一隅授权：${missing.join('、')}。请在浏览器连接设置添加网站；专用模式需要账号时先点“登录”，Edge扩展模式需在Edge确认。不会改查其他已授权网站。`
+  if (missing.length) clarification = `本次目标网站尚未在一隅授权：${missing.join('、')}。请在浏览器连接设置添加网站，需要账号时先点“登录”。不会改查其他已授权网站。`
   else if (!candidates.length) clarification = objective === 'updates'
-    ? '你问的是关注UP的视频或动态更新，不是开播名单。请在「Edge浏览器连接」添加动态页网站 https://t.bilibili.com，并连接该网站；我只读取本次页面，直播接口不能回答更新问题。'
+    ? '你问的是关注UP的视频或动态更新，不是开播名单。请在「设置 → 浏览器」添加动态页网站 https://t.bilibili.com；我只读取本次页面，直播接口不能回答更新问题。'
     : objective === 'mail' ? '暂时无法从已绑定网站确认你指的是哪一个邮箱。请告诉我邮箱网站名称或域名；首次明确后，成功流程可以用于之后同类查询。不会遍历其他网站。' : '请告诉我本次要查看的网站名称或域名。'
   else if (origins.length > 1 && objective !== 'followed_live') clarification = implicitBilibiliPage
     ? '你想在 B 站查什么？可以说「查看 B 站直播首页」或「查看 B 站动态」，也可以给我具体页面链接。'
     : `本次有多个目标网站：${origins.map(site => new URL(site).hostname).join('、')}。${objective === 'mail' ? '你想检查哪一个邮箱？' : '请指定一个网站。'}不会自动遍历所有账号。`
   const interactionAllowed=origins.length===1&&companion.browser?.interactionSites?.includes(origins[0])===true
-  const downloadAllowed=interactionAllowed&&usesManaged(companion.browser, origins[0])&&requestsAttachment(message)
-  const explicitPage=origins.length===1&&parsed.paths.has(origins[0])
+  const downloadAllowed=interactionAllowed&&requestsAttachment(message)
+  const explicitPage=origins.length===1&&(parsed.paths.has(origins[0]) || browser?.profiles?.some(p=>p.origin===origins[0] && p.entryUrl && new URL(p.entryUrl).pathname!=='/'))
   const siteChoice = origins.length > 1 && !multiple && !explicit.length && objective !== 'followed_live'
   return { objective, origins: clarification ? [] : origins, candidates, interactionAllowed, ...(downloadAllowed?{downloadAllowed}:{}), ...(explicitPage?{explicitPage}:{}), ...(siteChoice?{siteChoice:true}:{}), ...(clarification ? { clarification } : {}) }
 }

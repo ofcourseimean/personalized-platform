@@ -9,6 +9,7 @@ import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { CompanionPanel } from '../companion/CompanionPanel'
 const calls=vi.hoisted(()=>({generate:vi.fn(),native:vi.fn(),privacy:vi.fn((provider:unknown,_options:{trust:{outboundProtection:boolean}})=>provider)}))
+vi.mock('./managed/native',()=>({configureManagedBrowser:vi.fn(async()=>({epoch:3})),stopManagedBrowser:vi.fn(async()=>{})}))
 vi.mock('./native',()=>({browserNative:calls.native,configureBrowser:vi.fn(async()=>({epoch:3}))}))
 vi.mock('../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'mock',generate:calls.generate,testConnection:async()=>''})}))
 vi.mock('../privacy',()=>({createPrivacyProtectedProvider:calls.privacy,protectOutboundText:async(text:string)=>text}))
@@ -24,7 +25,7 @@ describe('real CompanionTurn browser and automatic learning wiring',()=>{
     const reply=await sendCompanionTurn(message)
     expect(reply).toContain('关注主播');expect(reply).toContain('虚构开播UP')
     expect(calls.generate).not.toHaveBeenCalled()
-    expect(calls.native).toHaveBeenCalledExactlyOnceWith('browser_bridge_request', expect.objectContaining({
+    expect(calls.native).toHaveBeenCalledExactlyOnceWith('managed_browser_request', expect.objectContaining({
       request: expect.objectContaining({ kind:'followed_live', origin:bilibiliBrowserSites[0] }),
     }))
   })

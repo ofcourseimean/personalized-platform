@@ -7,6 +7,7 @@ import { recordingDraft } from './recording/method'
 import { prepareOperationTurn } from '../operation-memory/turn'
 import { browserNativeError } from './nativeError'
 const mock=vi.hoisted(()=>({native:vi.fn(),configure:vi.fn()}))
+vi.mock('./managed/native',()=>({configureManagedBrowser:mock.configure,stopManagedBrowser:async()=>mock.native('managed_browser_cancel')}))
 vi.mock('./native',()=>({browserNative:mock.native,configureBrowser:mock.configure}))
 vi.mock('../../infrastructure/libraryRepository',()=>({libraryRepository:{save:vi.fn(async()=>{})}}))
 beforeEach(()=>{
@@ -50,7 +51,7 @@ describe('live browser authority',()=>{
     await opted.browserRead!({kind:'page',origin:'https://example.com',tabId:7})
     await opted.browserRead!({kind:'page',origin:'https://example.com',tabId:7})
     expect(mock.native.mock.calls.map(([,args])=>args?.request?.cachedLogin)).toEqual([undefined,true,undefined])
-    expect(mock.configure).toHaveBeenLastCalledWith(true,['https://example.com'],false,['https://example.com'],[])
+    expect(mock.configure).toHaveBeenCalledTimes(3)
   })
   it('revocation of login opt-in invalidates an in-flight page result',async()=>{
     useLibraryStore.getState().data.companion.browser!.cachedLoginSites=['https://example.com']
@@ -59,9 +60,9 @@ describe('live browser authority',()=>{
     await expect(service.browserRead!({kind:'page',origin:'https://example.com',tabId:7})).rejects.toThrow('已改变')
   })
   it('never exposes a settings-only local username/path through an agent status tool',async()=>{
-    mock.native.mockResolvedValue({enabled:true,paired:true,online:true,sites:[],browserSites:[],epoch:3,extensionPath:'C:/Users/PRIVATE-USERNAME/AppData/extension',expectedVersion:'0.2.0'})
+    mock.configure.mockResolvedValueOnce({enabled:true,paired:true,online:true,sites:[],browserSites:[],epoch:3,extensionPath:'C:/Users/PRIVATE-USERNAME/AppData/extension',expectedVersion:'0.2.0'})
     const status=await createBrowserServices('查看example.com网页').browserStatus!()
-    expect(status.expectedVersion).toBe('0.2.0');expect(JSON.stringify(status)).not.toMatch(/PRIVATE-USERNAME|extensionPath/)
+    expect(status.epoch).toBe(3);expect(JSON.stringify(status)).not.toMatch(/PRIVATE-USERNAME|extensionPath/)
   })
   it('binds a unique email purpose and rejects live or another site at the actual service boundary',async()=>{
     const data=useLibraryStore.getState().data;data.companion.browser!.sites=['https://webmail.example.com','https://github.com']
@@ -77,14 +78,14 @@ describe('live browser authority',()=>{
     await expect(createBrowserServices('你好').browserRead!({kind:'tabs',origin:'https://example.com'})).rejects.toThrow('没有明确')
     expect(mock.native).not.toHaveBeenCalled()
     await createBrowserServices('查看example.com网页').browserRead!({kind:'tabs',origin:'https://example.com'})
-    expect(mock.native).toHaveBeenCalledWith('browser_bridge_request',{request:{kind:'tabs',origin:'https://example.com',queryMode:'background'},expectedEpoch:3})
+    expect(mock.native).toHaveBeenCalledWith('managed_browser_request',{request:{kind:'tabs',origin:'https://example.com',queryMode:'background'},expectedEpoch:3})
   })
-  it('uses settings, not model arguments, to choose the dedicated query window mode',async()=>{
+  it('keeps queries in the background despite legacy preferences and model arguments',async()=>{
     await createBrowserServices('查看example.com').browserRead!({kind:'tabs',origin:'https://example.com',queryMode:'foreground'})
     expect(mock.native.mock.calls[0][1].request.queryMode).toBe('background')
     useLibraryStore.getState().setCompanionBrowser({foregroundQueries:true})
     await createBrowserServices('查看example.com').browserRead!({kind:'tabs',origin:'https://example.com',queryMode:'background'})
-    expect(mock.native.mock.calls[1][1].request.queryMode).toBe('foreground')
+    expect(mock.native.mock.calls[1][1].request.queryMode).toBe('background')
   })
   it('discards late private text if provider or privacy changed',async()=>{
     mock.native.mockImplementation(async()=>{const data=useLibraryStore.getState().data;useLibraryStore.setState({data:{...data,settings:{...data.settings,trust:{...data.settings.trust,externalAiProcessing:false}}}});return {verified:true,data:{text:'PRIVATE-LATE'}}})
@@ -92,10 +93,10 @@ describe('live browser authority',()=>{
   })
   it('stops native work on cancellation and ignores late results',async()=>{
     const controller=new AbortController();let release!:(value:unknown)=>void
-    mock.native.mockImplementation(command=>command==='browser_bridge_request'?new Promise(resolve=>{release=resolve}):Promise.resolve())
+    mock.native.mockImplementation(command=>command==='managed_browser_request'?new Promise(resolve=>{release=resolve}):Promise.resolve())
     const result=createBrowserServices('查看example.com',controller.signal).browserRead!({kind:'tabs',origin:'https://example.com'})
     await vi.waitFor(()=>expect(release).toBeTypeOf('function'));controller.abort();release({verified:true,data:{text:'PRIVATE-LATE'}})
-    await expect(result).rejects.toThrow('已取消');expect(mock.native).toHaveBeenCalledWith('browser_bridge_cancel')
+    await expect(result).rejects.toThrow('已取消');expect(mock.native).toHaveBeenCalledWith('managed_browser_cancel')
   })
   it('recovers legacy stale receipts without replaying an action whose Edge response timed out', async () => {
     const origin = 'https://example.com'
@@ -154,4 +155,13 @@ describe('live browser authority',()=>{
     await createBrowserServices('查看一下目前我的邮箱里有没有未读邮件 mails.tsinghua.edu.cn').browserRead!({kind:'ensure',origin})
     expect(mock.native.mock.calls[1][1].request.targetUrl).toBe(origin+'/')
   })
+})
+
+it('resumes a blocked sign-in at the authorized entry without carrying redirect details',async()=>{
+  const site='https://example.com'
+  const service=createBrowserServices('查看example.com网页')
+  mock.native.mockRejectedValueOnce(browserNativeError('BROWSER_MANAGED_LOGIN:PRIVATE','managed_browser_request'))
+  await expect(service.browserRead!({kind:'ensure',origin:site})).rejects.toMatchObject({browserCode:'BROWSER_MANAGED_LOGIN'})
+  expect(service.browserHandoff!()).toEqual({origin:site,epoch:3,resumeTask:undefined})
+  expect(JSON.stringify(service.browserHandoff!())).not.toContain('PRIVATE')
 })

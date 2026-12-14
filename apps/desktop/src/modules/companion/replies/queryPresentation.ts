@@ -31,9 +31,7 @@ export function queryPresentation(receipt: ToolReceipt, label: string): ReplyDoc
   if(name==='browser.verify')return {state:data.goalVerified===true?data.partial===true?'partial':'completed':'unknown',title:'已核对本次页面证据',blocks:[{type:'text',text:text(data.answer,800)??'当前证据不足。'}],notes:['只覆盖本次页面；不代表全部账号、历史新增或所有分页。']}
   if(name==='browser.act')return {state:'pending',title:data.data&&object(data.data).actionStatus==='dispatched'?'页面动作已发出，正在核验':'页面动作尚未执行',blocks:[],notes:['点击或检索提交不表示目标完成。']}
   if (name === 'browser.status') {
-    const status = data.backend === 'managed'
-      ? data.enabled === true ? '小鱼专用浏览器已开启，查询时会打开目标网站。当前还没有读取目标内容。' : '小鱼专用浏览器未开启。'
-      : data.enabled !== true ? '浏览器连接未开启。' : data.paired !== true ? 'Edge 扩展尚未配对。' : data.online !== true ? 'Edge 扩展暂未在线。' : 'Edge 扩展已连接。当前还没有读取目标内容。'
+    const status = data.enabled === true ? '小鱼专用浏览器已开启，还没有读取目标内容。' : '小鱼专用浏览器未开启。'
     return { state: 'completed', title: label, blocks: [{ type: 'text', text: status }], notes: [] }
   }
   if (name === 'browser.followed_live') {

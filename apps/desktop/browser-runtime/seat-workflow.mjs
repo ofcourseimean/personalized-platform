@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { protectLoginRedirects } from './login-redirects.mjs'
+import { openEntry } from './login-redirects.mjs'
 import { settlePage } from './page-readiness.mjs'
 import { seatMap, rankSeats } from './seat-map.mjs'
 
@@ -101,8 +101,11 @@ export async function prepareSeats(engine,site,req) {
   if (!venue || !/^\d{4}-\d{2}-\d{2}$/.test(req.day)) throw Error('BROWSER_ARGUMENT')
   const page=await engine.context.newPage()
   try {
-    await protectLoginRedirects(page,site)
-    await page.goto(site+'/home/web/seat/area/'+req.venue,{waitUntil:'domcontentloaded',timeout:11000})
+    try { await openEntry(page,site,site+'/home/web/seat/area/'+req.venue,11000) }
+    catch(error) {
+      if(error.message==='BROWSER_MANAGED_LOGIN')return {state:'login'}
+      throw error
+    }
     await settlePage(page)
     if (!onSite(page,site)) return {state:'login'}
     let text=await body(page)

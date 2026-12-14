@@ -5,7 +5,7 @@ import { observe, release, safePageUrl } from './observe.mjs'
 import { act } from './actions.mjs'
 import { followed } from './followed.mjs'
 import { continueLogin } from './login.mjs'
-import { protectLoginRedirects } from './login-redirects.mjs'
+import { protectLoginRedirects, openEntry } from './login-redirects.mjs'
 import { ManagedRecorder } from './recording.mjs'
 import { resolve } from 'node:path'
 import { saveDocument } from './download.mjs'
@@ -122,11 +122,12 @@ export class BrowserEngine {
     if(request.kind==='tabs')return Promise.all(matching().slice(0,20).map(tab))
     if(request.kind==='ensure') {
       const target=pageUrl(request.targetUrl??site,site)
-      const existing=matching().find(([,page])=>page.url()===target)??(target===`${site}/`?matching()[0]:undefined)
+      const candidates=matching(),exact=candidates.filter(([,page])=>page.url()===target)
+      const existing=exact.length===1?exact[0]:target===site+'/'&&candidates.length===1?candidates[0]:undefined
       if(existing){await protectLoginRedirects(existing[1],site);return [await tab(existing)]}
       const page=await this.context.newPage()
-      try{await protectLoginRedirects(page,site);await page.goto(target,{waitUntil:'domcontentloaded',timeout:15000});return [await tab([...this.pages.entries()].find(([,value])=>value===page))]}
-      catch{await page.close();throw new Error('BROWSER_PAGE_OPEN')}
+      try{await openEntry(page,site,target);return [await tab([...this.pages.entries()].find(([,value])=>value===page))]}
+      catch(error){await page.close();throw error}
     }
     const page=this.pages.get(request.tabId)
     if(!page || !onSite(page,site))throw new Error('BROWSER_TAB_CHANGED')

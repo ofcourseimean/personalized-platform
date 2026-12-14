@@ -75,8 +75,8 @@ it('shows the actual configured backend for an explicit connection check', async
   }))
   expect(await sendCompanionTurn('检查浏览器连接状态')).toContain('小鱼专用浏览器已开启')
   delete data.companion.browser!.backend
-  expect(await sendCompanionTurn('检查浏览器连接状态')).toContain('Edge 扩展已连接')
-  expect(mock.native.mock.calls.map(([command]) => command)).toEqual(['managed_browser_configure', 'browser_bridge_status'])
+  expect(await sendCompanionTurn('检查浏览器连接状态')).toContain('小鱼专用浏览器已开启')
+  expect(mock.native.mock.calls.map(([command]) => command)).toEqual(['managed_browser_configure', 'managed_browser_configure'])
   expect(mock.generate).not.toHaveBeenCalled()
 })
 

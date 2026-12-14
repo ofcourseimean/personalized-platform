@@ -31,6 +31,7 @@ export function ManagedBrowserSites({ settings, busy, run, login, notify }: {
     const store = useLibraryStore.getState()
     const current = store.data.companion.browser
     const next = [...new Set([...(current?.sites ?? []), ...additions])]
+    if (additions.some(site=>current?.pendingSites?.includes(site))) throw new Error('请先在「从旧版保留的网站」中启用该网站，再补充网站选项。')
     if (next.length > 32) throw new Error('已达到 32 个网站地址的上限。请先移除不用的网站。')
     if (entry) {
       const previous = current?.profiles?.find(profile => profile.origin === entry.origin)
@@ -114,8 +115,7 @@ function ManagedSiteRow({ origin, settings, busy, onLogin, onRemove }: {
     <div className="browser-site-top">
       <span className="browser-site-icon"><Globe2 size={17} /></span>
       <span className="browser-site-name"><strong>{name || host}</strong>{name && <small>{host}</small>}</span>
-      {settings.profiles?.some(p=>p.origin===origin && p.useEdge) ? <small>日常 Edge</small> :
-        <button type="button" disabled={busy} onClick={onLogin}><LogIn size={13} />登录</button>}
+        <button type="button" disabled={busy} onClick={onLogin}><LogIn size={13} />登录</button>
       <button type="button" className="browser-site-remove" aria-label={`撤销 ${origin}`} onClick={onRemove}><X size={16} /></button>
     </div>
     <details className="browser-site-options"><summary>网站选项</summary>

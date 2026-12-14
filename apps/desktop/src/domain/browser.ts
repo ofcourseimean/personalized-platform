@@ -2,7 +2,6 @@ export type BrowserSiteRole = 'general' | 'mail' | 'portal'
 export interface BrowserSiteProfile {
   origin: string
   role: BrowserSiteRole
-  useEdge?: boolean
   label?: string
   entryUrl?: string
   purpose?: string
@@ -12,6 +11,7 @@ export interface BrowserSettings {
   enabled:boolean
   sites:string[]
   backend?:'managed'
+  pendingSites?:string[]
   cachedLoginSites?:string[]
   interactionSites?:string[]
   profiles?:BrowserSiteProfile[]
@@ -30,10 +30,14 @@ export function browserOrigin(raw: string) {
 }
 export function normalizeBrowser(value?: Partial<BrowserSettings>): BrowserSettings {
   const sites = Array.isArray(value?.sites) ? value.sites.slice(0, 32).flatMap(site => { try { return [browserOrigin(site)] } catch { return [] } }) : []
+  const pendingSites = Array.isArray(value?.pendingSites) ? [...new Set(value.pendingSites.flatMap(site=>{
+    try { return [browserOrigin(site)] } catch { return [] }
+  }))].filter(site=>!sites.includes(site)).slice(0,32) : []
+  const known = [...sites,...pendingSites]
   const cachedLoginSites = Array.isArray(value?.cachedLoginSites) ? [...new Set(value.cachedLoginSites.filter(site => sites.includes(site)))] : []
   const interactionSites = Array.isArray(value?.interactionSites) ? [...new Set(value.interactionSites.filter(site => sites.includes(site)))] : []
-  const profiles = Array.isArray(value?.profiles) ? value.profiles.slice(0,32).flatMap(profile => {
-    if (!profile || !sites.includes(profile.origin) || !['general','mail','portal'].includes(profile.role)) return []
+  const profiles = Array.isArray(value?.profiles) ? value.profiles.slice(0,64).flatMap(profile => {
+    if (!profile || !known.includes(profile.origin) || !['general','mail','portal'].includes(profile.role)) return []
     try {
       const purpose = typeof profile.purpose === 'string' ? profile.purpose.trim().slice(0, 160) : ''
       const abilities = Array.isArray(profile.abilities)
@@ -42,7 +46,6 @@ export function normalizeBrowser(value?: Partial<BrowserSettings>): BrowserSetti
       return [{
         origin: profile.origin,
         role: profile.role,
-        ...(profile.useEdge === true ? { useEdge: true } : {}),
         label: typeof profile.label === 'string' ? profile.label.trim().slice(0, 60) : undefined,
         entryUrl: profile.entryUrl ? browserPageUrl(profile.entryUrl, profile.origin) : undefined,
         ...(purpose ? { purpose } : {}),
@@ -50,11 +53,23 @@ export function normalizeBrowser(value?: Partial<BrowserSettings>): BrowserSetti
       }]
     } catch { return [] }
   }).filter((profile,index,all)=>all.findIndex(item=>item.origin===profile.origin)===index) : []
-  const preferredSites=Object.fromEntries((['mail','portal','general'] as const).flatMap(role=>{const site=value?.preferredSites?.[role];return typeof site==='string'&&sites.includes(site)?[[role,site]]:[]}))
-  return { ...(value?.backend==='managed'?{backend:'managed' as const}:{}),enabled: value?.enabled === true, sites: [...new Set(sites)], ...(cachedLoginSites.length ? { cachedLoginSites } : {}),...(interactionSites.length?{interactionSites}:{}),...(profiles.length?{profiles}:{}),...(Object.keys(preferredSites).length?{preferredSites}:{}),...(value?.foregroundQueries===true?{foregroundQueries:true}:{}),...(value?.confirmQueryEgress===true?{confirmQueryEgress:true}:{}),...(value?.semanticRouting===true?{semanticRouting:true}:{}) }
+  const preferredSites=Object.fromEntries((['mail','portal','general'] as const).flatMap(role=>{const site=value?.preferredSites?.[role];return typeof site==='string'&&known.includes(site)?[[role,site]]:[]}))
+  return { backend:'managed',...(pendingSites.length?{pendingSites}:{}),enabled: value?.enabled === true, sites: [...new Set(sites)], ...(cachedLoginSites.length ? { cachedLoginSites } : {}),...(interactionSites.length?{interactionSites}:{}),...(profiles.length?{profiles}:{}),...(Object.keys(preferredSites).length?{preferredSites}:{}),...(value?.foregroundQueries===true?{foregroundQueries:true}:{}),...(value?.confirmQueryEgress===true?{confirmQueryEgress:true}:{}),...(value?.semanticRouting===true?{semanticRouting:true}:{}) }
 }
 export function browserPageUrl(raw: string, origin: string) {
   const url=new URL(raw)
   if(browserOrigin(url.origin)!==origin || url.username || url.password || url.search || url.hash || url.href.length>2048)throw new Error('入口必须是同网站HTTPS页面，不含账号、查询参数或片段')
   return url.href
+}
+
+/** Legacy grants belong to the daily Edge account. Keep only site metadata. */
+export function restoreBrowser(raw?: Partial<BrowserSettings>) {
+  const settings=normalizeBrowser(raw)
+  const legacy = new Set(Array.isArray(raw?.profiles) ? raw.profiles
+    .filter(profile=>(profile as BrowserSiteProfile & {useEdge?:boolean})?.useEdge===true)
+    .map(profile=>profile.origin) : [])
+  const pending = settings.sites.filter(site=>raw?.backend!=='managed'||legacy.has(site))
+  if (!pending.length) return settings
+  return normalizeBrowser({...settings,sites:settings.sites.filter(site=>!pending.includes(site)),
+    pendingSites:[...pending,...(settings.pendingSites??[])]})
 }

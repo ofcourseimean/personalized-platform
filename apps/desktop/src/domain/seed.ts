@@ -11,7 +11,7 @@ import { restoreAgentTasks } from './agentTaskState'
 import { normalizeCompanionPetSide, normalizeCompanionPetStyle } from './companionPetStyle'
 import { normalizePixelEnhancements } from './pixelPetEnhancements'
 import { normalizeOperations } from './operations/catalog'
-import { normalizeBrowser } from './browser'
+import { restoreBrowser } from './browser'
 import { normalizeOperationLearning } from './operations/learning'
 import { countChineseWords } from './wordCount'
 
@@ -356,7 +356,7 @@ export function normalizeLibrary(data: LibraryData): LibraryData {
   }
   normalized.companion.operations = normalizeOperations(data.companion?.operations)
   normalized.companion.operationLearning = normalizeOperationLearning(data.companion?.operationLearning)
-  normalized.companion.browser = normalizeBrowser(data.companion?.browser)
+  normalized.companion.browser = restoreBrowser(data.companion?.browser)
   return normalized
 }
 

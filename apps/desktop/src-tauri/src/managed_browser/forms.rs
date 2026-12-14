@@ -102,7 +102,7 @@ impl FormRequest {
     fn check(&self, config: &policy::Config) -> Result<(), String> {
         let (origin, tab_id) = self.scope();
         if !config.enabled { return Err("BROWSER_DISABLED:".into()); }
-        if crate::browser_bridge::policy::origin(origin)? != origin
+        if crate::browser_protocol::policy::origin(origin)? != origin
             || !config.sites.iter().any(|site| site == origin) || !config.interactions.iter().any(|site| site == origin) {
             return Err("BROWSER_SITE_PERMISSION:".into());
         }

@@ -11,7 +11,7 @@ pub(crate) mod recording;
 use std::{sync::{Arc,Mutex,atomic::{AtomicU64,Ordering}}, time::Instant};
 use serde_json::{Value,json};
 use tauri::{AppHandle,State,WebviewWindow};
-use crate::browser_bridge::{state::Request,result};
+use crate::browser_protocol::{state::Request,result};
 use worker::Worker;
 
 #[derive(Default)]pub struct ManagedBrowserRuntime {inner:Arc<Runtime>}
@@ -83,7 +83,7 @@ pub async fn managed_browser_request(app:AppHandle,window:WebviewWindow,runtime:
     let runtime=runtime.inner.clone();
     tauri::async_runtime::spawn_blocking(move||{
         let data=execute(&app,&runtime,expected_epoch,json!({"kind":"request","request":request}))?;
-        let mut result=result::validate_managed(&request,data)?;
+        let mut result=result::validate(&request,data)?;
         if request.interaction.as_ref().is_some_and(|action|action.operation=="download"){
             if runtime.epoch.load(Ordering::SeqCst)!=expected_epoch{return Err("BROWSER_CANCELLED:".into())}
             let receipt = attachment::verify(&assets::root(&app)?, &mut result, expected_epoch)?;

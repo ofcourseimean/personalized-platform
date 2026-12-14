@@ -29,7 +29,7 @@ export function namedBrowserCards(message: string, directory: BrowserSiteCardDat
 
 export function buildBrowserJourney(message: string, companion: CompanionData, origins: string[], paths: ReadonlySet<string> = new Set()): BrowserTaskGoal | undefined {
   const browser = companion.browser
-  if (browser?.backend !== 'managed' || origins.length < 2 || origins.length > 3 || new Set(origins).size !== origins.length
+  if (!browser || origins.length < 2 || origins.length > 3 || new Set(origins).size !== origins.length
     || requestsForm(message) || /下载|\bdownload\b|转发|发送|支付|删除|注销|写入/iu.test(message)
     || origins.some(origin => !browser.sites.includes(origin))) return
   const directory = siteDirectory(browser)

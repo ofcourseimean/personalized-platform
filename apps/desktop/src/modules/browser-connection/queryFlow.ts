@@ -54,13 +54,17 @@ export class BrowserQueryFlow {
       return { instruction }
     }
     if (['browser.act', 'browser.extract', 'browser.locate', 'browser.verify'].includes(call.name) && ['BROWSER_STALE', 'BROWSER_ACTION_BLOCKED'].includes(code ?? '')) {
-      if (this.staleRecoveries++ < 2) return { nextCall: this.observe(call) }
+      const nextCall = this.observe(call)
+      if (nextCall && this.staleRecoveries++ < 2) return {
+        nextCall, instruction: '旧引用已失效。根据新页面重新判断目标是否已完成，再选择新控件，不可复用旧引用。',
+      }
       return { reply: '网页控件反复变化，暂时无法确认本次结果。现有操作引用已失效。', interruption: 'page_changed' }
     }
     if (code === 'BROWSER_PAGE_PENDING' && ['browser.read_page', 'browser.observe', 'browser.extract', 'browser.locate', 'browser.verify', 'browser.read_content'].includes(call.name)) {
       return this.waitForPage(call)
     }
     if (code === 'BROWSER_PAGE_PENDING' && call.name === 'browser.ensure_page') {
+      if (this.tabRecoveries++ >= 1) return {reply:'网站入口仍在跳转，请稍后再试。',interruption:'page_pending'}
       return { nextCall: this.call('browser.tabs', { origin: this.task.origins[0] }) }
     }
     if (code === 'BROWSER_TAB_CHANGED' && ['browser.read_page','browser.observe','browser.extract','browser.verify'].includes(call.name)) {
@@ -135,14 +139,14 @@ export class BrowserQueryFlow {
   }
   private call(name: string, args: Record<string, unknown>): AgentToolCall { return { id: `browser-goal-${crypto.randomUUID()}`, name, arguments: args } }
 }
-export function browserLoginReply(state?: string) {
+export function browserLoginReply(state?: string): string | undefined {
   if(state==='managed_login')return '专用浏览器需要登录，尚未查到账号内容。可在网站选项开启“允许用已填凭据登录”，符合条件时只尝试一次；也可点“登录”直接用密码登录。完成后点“结束登录”，5分钟内自动续查当前问题。日常Edge账号不会自动继承。'
   if(state==='managed_unfilled')return '专用浏览器尚未确认账号和密码均已填好，没有点击登录。保存过密码不代表后台页面一定会自动填入；请在设置中点该网站的“登录”完成一次，或处理网站要求的验证。完成后点“结束登录”，5分钟内自动续查当前问题。不读取密码。'
   if(state==='managed_needs_user')return '这个登录页面需要你接手，可能涉及验证码、多账号、跨域认证或不支持的表单。小鱼没有继续自动提交；请在设置中点该网站的“登录”处理。完成后点“结束登录”，5分钟内会自动续查当前问题；不读取密码。'
   if(state==='managed_pending')return '本次已尝试一次登录，但还未确认进入账号页面，没有重复提交。请在设置中点该网站的“登录”查看提示，完成后点“结束登录”，5分钟内会自动续查当前问题；当前不能判断查询结果。'
-  if (state === 'not_allowed') return '目标网页仍需登录，尚未检查到账号内容。可在设置 → Edge浏览器连接 → 该网站，勾选「允许用已填凭据登录」，之后小鱼会尝试提交已经填好的表单；不读取密码。'
-  if (state === 'unfilled') return '目标网页仍需登录，暂未确认表单的账号和密码均已填入，因此没有点击登录。若页面已经显示填好的内容，也可能是该表单不支持安全检测；请在Edge完成一次登录，再让我检查。不读取密码，也不会猜测或选取账号。'
-  if (state === 'needs_user') return '登录页面需要你处理：可能有验证码、二次验证、多账号、不支持的表单，或可信点击被浏览器策略/其他调试器阻止。请关闭该页的开发者工具或手动完成登录后再查询。已停止自动登录，没有重复提交或读取其他网站。'
-  if (state === 'pending') return '已尝试提交一次登录，但尚未确认进入账号页面。没有重复点击；请查看Edge里的登录提示，完成后再让我检查。不能据此判断是否有未读邮件。'
-  if (state === 'submit_rejected') return '网页拒绝了这次登录，提示密码未输入；这不代表浏览器没有保存或显示密码。浏览器可能需要一次真实点击才能将已填凭据交给网页。可在设置中准备并安装独立「可信点击组件」，连接后启用，或手动点一次登录后再查询。没有重试、读取密码，也不能据此判断有没有新邮件。'
+  // Older observation receipts share the same manual handoff.
+  if (state === 'not_allowed') return browserLoginReply('managed_login')
+  if (state === 'unfilled') return browserLoginReply('managed_unfilled')
+  if (state === 'needs_user') return browserLoginReply('managed_needs_user')
+  if (state === 'pending' || state === 'submit_rejected') return browserLoginReply('managed_pending')
 }

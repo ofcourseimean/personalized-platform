@@ -18,7 +18,7 @@ mod repositories;
 mod services;
 mod web_search;
 mod public_web;
-mod browser_bridge;
+mod browser_protocol;
 mod managed_browser;
 mod experience_covers;
 #[cfg(test)]
@@ -78,7 +78,6 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
             "companion-quiet" => { let _ = app.emit_to("main", "companion:tray-action", "quiet"); }
             "companion-hide" => { let _ = app.emit_to("main", "companion:tray-action", "hide"); }
             "computer-stop" => {
-                browser_bridge::cancel_all(&app.state::<browser_bridge::BrowserRuntime>());
                 managed_browser::cancel_all(&app.state::<managed_browser::ManagedBrowserRuntime>());
                 let stopped = computer::emergency_stop(&app.state::<computer::ComputerRuntime>());
                 let _ = app.emit_to("main", "computer:emergency-stop", stopped);
@@ -130,7 +129,6 @@ pub fn run() {
         .manage(DeviceLinkBackgroundRuntime::new())
         .manage(device_link::DeviceLinkRuntime::default())
         .manage(computer::ComputerRuntime::default())
-        .manage(browser_bridge::BrowserRuntime::default())
         .manage(managed_browser::ManagedBrowserRuntime::default())
         .setup(|app| {
             repositories::install_panic_marker(app.handle())?;
@@ -169,17 +167,6 @@ pub fn run() {
             managed_browser::managed_browser_finish_login,
             managed_browser::recording::managed_browser_record,
             managed_browser::managed_browser_clear_session,
-            browser_bridge::browser_bridge_configure,
-            browser_bridge::browser_bridge_status,
-            browser_bridge::browser_bridge_connect,
-            browser_bridge::browser_bridge_disconnect,
-            browser_bridge::browser_bridge_cancel,
-            browser_bridge::browser_bridge_request,
-            browser_bridge::browser_bridge_export,
-            browser_bridge::browser_bridge_record_begin,
-            browser_bridge::browser_bridge_record_status,
-            browser_bridge::browser_bridge_record_control,
-            browser_bridge::browser_bridge_setup,
             companion_pointer::companion_primary_button_down,
             companion_feedback::companion_feedback_publish,
             companion_feedback::companion_feedback_subscribe,

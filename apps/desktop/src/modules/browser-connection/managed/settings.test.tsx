@@ -42,7 +42,7 @@ it('adds a clean entry in one place, infers mail purpose and never automatically
   fireEvent.click(await screen.findByRole('button',{name:'结束登录 · 转为后台'}))
   await waitFor(()=>expect(native).toHaveBeenCalledWith('managed_browser_finish_login',{expectedEpoch:4}))
 })
-it('preserves the site list when switching compatibility backend and only clears auth after explicit confirmation',async()=>{
+it('preserves the site list with a single browser and only clears auth after explicit confirmation',async()=>{
   const origin='https://mails.example.com';useLibraryStore.getState().data.companion.browser!.sites=[origin]
   render(<BrowserConnectionSection/>)
   fireEvent.click(screen.getByText('选站与隐私'))
@@ -52,7 +52,7 @@ it('preserves the site list when switching compatibility backend and only clears
   fireEvent.click(screen.getByRole('button',{name:'清除专用浏览器登录'}));fireEvent.click(screen.getByRole('button',{name:'确认清除'}))
   await waitFor(()=>expect(native).toHaveBeenCalledWith('managed_browser_clear_session',{confirmed:true}))
   expect(useLibraryStore.getState().data.companion.browser!.sites).toEqual([origin])
-  fireEvent.change(screen.getByRole('combobox',{name:'浏览器工作方式'}),{target:{value:'edge'}});expect(useLibraryStore.getState().data.companion.browser!.backend).toBeUndefined()
+  expect(screen.queryByRole('combobox',{name:'浏览器工作方式'})).toBeNull()
   expect(useLibraryStore.getState().data.companion.browser!.sites).toEqual([origin])
 })
 
@@ -78,4 +78,25 @@ it.each(['preset', 'address'])('adds B 站 once with exact read-only origins via
   expect(screen.getByRole('button', { name: '补齐 B 站' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '移除 B 站' }))
   expect(useLibraryStore.getState().data.companion.browser?.sites).toEqual([known])
+})
+
+it('restores legacy website metadata without automatically transferring access',async()=>{
+  const {restoreBrowser}=await import('../../../domain/browser')
+  const site='https://example.com'
+  const browser=restoreBrowser({enabled:true,sites:[site],cachedLoginSites:[site],interactionSites:[site],
+    profiles:[{origin:site,role:'portal',label:'资料库',entryUrl:site+'/home'}]})
+  expect(browser.sites).toEqual([])
+  expect(browser.pendingSites).toEqual([site])
+  expect(restoreBrowser(browser)).toEqual(browser)
+  useLibraryStore.getState().data.companion.browser=browser
+  render(<BrowserConnectionSection/>)
+  expect(screen.queryByRole('button',{name:'登录'})).toBeNull()
+  fireEvent.click(screen.getByText('启用浏览'))
+  const current=useLibraryStore.getState().data.companion.browser!
+  expect(current.sites).toEqual([site])
+  expect(current.profiles?.[0]).toMatchObject({label:'资料库',entryUrl:site+'/home'})
+  expect(current.cachedLoginSites).toBeUndefined()
+  expect(current.interactionSites).toBeUndefined()
+  expect(restoreBrowser(current)).toEqual(current)
+  expect(native).not.toHaveBeenCalled()
 })

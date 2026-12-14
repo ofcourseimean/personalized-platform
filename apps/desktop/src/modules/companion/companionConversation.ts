@@ -1,4 +1,3 @@
-import { usesManaged } from '../browser-connection/backend'
 import { localBrowserTurn } from '../browser-connection/workflows/turn'
 import { createFormTool } from '../browser-connection/forms/tool'
 import { classifyFormIntent } from '../browser-connection/forms/intent'
@@ -145,9 +144,9 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     && services.browserTaskGoal?.objective === 'page' && !services.browserTaskGoal.creator && !services.browserTaskGoal.stages
     && (formIntent === 'review' || (formIntent === 'possible' && services.browserTaskGoal.intent === 'review_form'))
   if (formTurn && !services.browserTaskGoal?.clarification) {
-    const {browser,permissions} = data.companion
+    const {permissions} = data.companion
     const task = services.browserTaskGoal!
-    if (usesManaged(browser,task.origins[0]) && task.origins.length === 1 && task.interactionAllowed
+    if (task.origins.length === 1 && task.interactionAllowed
         && (permissions.fullAccess || permissions.writeActions) && !task.downloadAllowed) registry.register(createFormTool(formGoal))
     else services.browserTaskGoal = {...task,clarification:'请指定一个已允许页面操作的网站，使用小鱼专用浏览器并开启写入权限。下载和提交请分两次进行。'}
   }

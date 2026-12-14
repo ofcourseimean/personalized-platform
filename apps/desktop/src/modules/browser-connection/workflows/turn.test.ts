@@ -1,10 +1,9 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {createSeedLibrary} from '../../../domain/seed'
-import {normalizeBrowser} from '../../../domain/browser'
+import {restoreBrowser} from '../../../domain/browser'
 import {useLibraryStore} from '../../../state/useLibraryStore'
 import {sendCompanionTurn} from '../../companion/companionConversation'
 import {clearBrowserSessions,rememberBrowserTurn,prepareBrowserTurn} from '../taskSession'
-import {browserScope} from '../backend'
 import {librarySeatOrigin as seat} from '../librarySeats'
 import {planBooking} from './booking'
 import {seatRequest} from './requests'
@@ -85,9 +84,11 @@ it('carries missing fields forward and discards a rejected proposal without subm
 it('partitions sites and prevents stale context from crossing accounts',()=>{
   recentMail()
   const companion=useLibraryStore.getState().data.companion
-  const browser=normalizeBrowser({...companion.browser,profiles:[{origin:mail,role:'mail',useEdge:true}]})
-  expect(browserScope(browser,true)).toMatchObject({sites:[seat],interactionSites:[seat]})
-  expect(browserScope(browser,false)).toMatchObject({sites:[mail],interactionSites:[mail]})
+  const legacy={...companion.browser,profiles:[{origin:mail,role:'mail' as const,useEdge:true}]}
+  const browser=restoreBrowser(legacy)
+  expect(browser).toMatchObject({sites:[seat],interactionSites:[seat]})
+  expect(browser.pendingSites).toEqual([mail])
+  expect(restoreBrowser(browser)).toEqual(browser)
   expect(prepareBrowserTurn('第一封未读是？',{...companion,browser},'desktop:private').chosenTask).toBeUndefined()
 })
 it('prefers explicitly requested places, respects dates, and excludes discussion',()=>{

@@ -15,8 +15,8 @@ beforeEach(()=>{
   useLibraryStore.setState({data})
   mock.native.mockImplementation(async command=>command==='managed_browser_configure'?{epoch:8,backend:'managed',enabled:true,online:true,paired:true,sites:[origin],browserSites:[origin]}:{verified:true,data:[]})
 })
-it('keeps old settings on Edge and only retains an explicitly selected managed backend',()=>{
-  expect(normalizeBrowser({enabled:true,sites:[origin]}).backend).toBeUndefined()
+it('uses the dedicated backend for new and existing settings',()=>{
+  expect(normalizeBrowser({enabled:true,sites:[origin]}).backend).toBe('managed')
   expect(normalizeBrowser({enabled:true,sites:[origin],backend:'managed'}).backend).toBe('managed')
 })
 it('does not tell dedicated-browser users to reload an extension or keep a daily tab open',()=>{

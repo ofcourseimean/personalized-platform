@@ -6,7 +6,7 @@ function websiteText(text: string) {
 }
 
 export function followedLiveReply(result: AgentToolResult) {
-  if (!result.success) return `这次没有查到：${result.error?.message ?? 'Edge读取失败'}。不能据此判断你关注的主播都未开播。`
+  if (!result.success) return `这次没有查到：${result.error?.message ?? '浏览器读取失败'}。不能据此判断你关注的主播都未开播。`
   const snapshot = result.data as { verified?: boolean; fetchedAtEpochMs?: number; data?: { rooms?: { name: string; title?: string; roomId: number; liveStatus: number }[]; complete?: boolean } } | undefined
   if (snapshot?.verified !== true || !Array.isArray(snapshot.data?.rooms)) return '当前浏览器结果无法核验，不能确认开播情况。'
   const live = snapshot.data.rooms.filter(room => room.liveStatus === 1)

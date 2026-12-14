@@ -52,10 +52,6 @@ fn safe_url(raw: &str, expected: Option<&str>) -> bool {
     policy::origin(&url.origin().ascii_serialization()).is_ok() && url.query().is_none() && url.fragment().is_none() && url.username().is_empty() && url.password().is_none() && expected.is_none_or(|site| url.origin().ascii_serialization() == site)
 }
 pub fn validate(request: &Request, value: Value) -> Result<Value, String> {
-    validate_inner(request,value,false)
-}
-pub(crate) fn validate_managed(request:&Request,value:Value)->Result<Value,String>{validate_inner(request,value,true)}
-fn validate_inner(request:&Request,value:Value,managed:bool)->Result<Value,String>{
     let invalid = "BROWSER_RESULT:浏览器结果格式或当前页面身份不一致，不能视为完成";
     let data = match request.kind.as_str() {
         "tabs" | "ensure" => {
@@ -65,9 +61,8 @@ fn validate_inner(request:&Request,value:Value,managed:bool)->Result<Value,Strin
         },
         "page" | "observe" => {
             let page: Page = serde_json::from_value(value).map_err(|_| invalid)?;
-            if !managed && matches!(page.login_state,Some(LoginState::ManagedLogin|LoginState::ManagedUnfilled|LoginState::ManagedNeedsUser|LoginState::ManagedPending)){return Err(invalid.into())}
             if !request.cached_login && matches!(page.login_state, Some(LoginState::Continued | LoginState::Pending | LoginState::SubmitRejected|LoginState::ManagedUnfilled|LoginState::ManagedNeedsUser|LoginState::ManagedPending)) { return Err(invalid.into()); }
-            let operations:&[&str]=if managed{&["invoke","navigate","search","fill","select","scroll","download"]}else{&["invoke","search"]};
+            let operations:&[&str]=&["invoke","navigate","search","fill","select","scroll","download"];
             if page.observation_id.as_ref().is_some_and(|id|!reference(id))||page.controls.len()>60||page.controls.iter().any(|control|!reference(&control.id)||!text(&control.name,100)||!operations.contains(&control.operation.as_str()))||!page.controls.is_empty()&&page.observation_id.is_none(){return Err(invalid.into())}
             if Some(page.tab_id) != request.tab_id || page.origin != request.origin || !safe_url(&page.url, Some(&request.origin)) || !text(&page.title, 200) || !text(&page.text, 12000) || page.links.len() > 40 || page.links.iter().any(|link| !text(&link.text, 100) || !safe_url(&link.url, None)) { return Err(invalid.into()); }
             serde_json::to_value(page)
@@ -77,8 +72,8 @@ fn validate_inner(request:&Request,value:Value,managed:bool)->Result<Value,Strin
             if Some(action.tab_id)!=request.tab_id||action.origin!=request.origin{return Err(invalid.into())}
             let download=request.interaction.as_ref().is_some_and(|value|value.operation=="download");
             if download {
-                if !managed||action.action_status!="downloaded"||action.next_tab_id.is_some()||!action.attachment.as_ref().is_some_and(Attachment::valid){return Err(invalid.into())}
-            } else if action.attachment.is_some()||!["dispatched","stale","blocked"].contains(&action.action_status.as_str())||action.next_tab_id.is_some_and(|id|!managed||id==0||id>9007199254740991||Some(id)==request.tab_id||action.action_status!="dispatched"){return Err(invalid.into())}
+                if action.action_status!="downloaded"||action.next_tab_id.is_some()||!action.attachment.as_ref().is_some_and(Attachment::valid){return Err(invalid.into())}
+            } else if action.attachment.is_some()||!["dispatched","stale","blocked"].contains(&action.action_status.as_str())||action.next_tab_id.is_some_and(|id|id==0||id>9007199254740991||Some(id)==request.tab_id||action.action_status!="dispatched"){return Err(invalid.into())}
             serde_json::to_value(action)
         },
         "followed_live" => {
@@ -97,23 +92,23 @@ fn reference(id:&str)->bool{id.len()==36&&id.bytes().all(|b|b.is_ascii_hexdigit(
     #[test]fn next_tab_requires_managed_current_action_receipt(){
         let request:Request=serde_json::from_value(json!({"kind":"act","origin":"https://example.com","tabId":1})).unwrap();
         let receipt=json!({"tabId":1,"origin":"https://example.com","actionStatus":"dispatched","nextTabId":2});
-        assert!(validate_managed(&request,receipt.clone()).is_ok());assert!(validate(&request,receipt.clone()).is_err());
-        let mut bad=receipt.clone();bad["nextTabId"]=json!(0);assert!(validate_managed(&request,bad).is_err());
-        let mut bad=receipt;bad["actionStatus"]=json!("blocked");assert!(validate_managed(&request,bad).is_err());
+        assert!(validate(&request,receipt.clone()).is_ok());
+        let mut bad=receipt.clone();bad["nextTabId"]=json!(0);assert!(validate(&request,bad).is_err());
+        let mut bad=receipt;bad["actionStatus"]=json!("blocked");assert!(validate(&request,bad).is_err());
     }
-    #[test]fn managed_operations_do_not_expand_legacy_bridge(){
+    #[test]fn managed_operations_accept_select_and_login(){
         let request=Request{kind:"observe".into(),origin:"https://example.com".into(),tab_id:Some(1),cached_login:false,query_mode:None,target_url:None,interaction:None};
         let value=json!({"tabId":1,"origin":"https://example.com","url":"https://example.com/inbox","title":"邮箱","text":"未读 2","links":[],"truncated":false,"loading":false,"observationId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","controls":[{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"筛选","operation":"select"}]});
-        assert!(validate_managed(&request,value.clone()).is_ok());assert!(validate(&request,value.clone()).is_err());
-        let mut login=value;login["loginState"]=json!("managed_login");assert!(validate_managed(&request,login.clone()).is_ok());assert!(validate(&request,login).is_err());
+        assert!(validate(&request,value.clone()).is_ok());
+        let mut login=value;login["loginState"]=json!("managed_login");assert!(validate(&request,login.clone()).is_ok());
     }
-    #[test]fn managed_login_results_require_opt_in_and_never_expand_legacy(){
+    #[test]fn managed_login_results_require_opt_in(){
         let mut request=Request{kind:"observe".into(),origin:"https://example.com".into(),tab_id:Some(1),cached_login:false,query_mode:None,target_url:None,interaction:None};
         let base=json!({"tabId":1,"origin":"https://example.com","url":"https://example.com/login","title":"登录","text":"","links":[],"truncated":false,"loading":false});
         for state in ["managed_unfilled","managed_needs_user","managed_pending"]{
             let mut value=base.clone();value["loginState"]=json!(state);
-            assert!(validate_managed(&request,value.clone()).is_err());request.cached_login=true;
-            assert!(validate_managed(&request,value.clone()).is_ok());assert!(validate(&request,value).is_err());request.cached_login=false;
+            assert!(validate(&request,value.clone()).is_err());request.cached_login=true;
+            assert!(validate(&request,value.clone()).is_ok());request.cached_login=false;
         }
     }
     #[test] fn observation_controls_and_action_receipts_fail_closed() {

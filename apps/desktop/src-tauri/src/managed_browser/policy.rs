@@ -1,4 +1,4 @@
-use crate::browser_bridge::{policy,state::Request};
+use crate::browser_protocol::{policy,state::Request};
 #[derive(Default,Clone,PartialEq,Eq)]pub struct Config{pub enabled:bool,pub sites:Vec<String>,pub interactions:Vec<String>,pub logins:Vec<String>}
 pub fn entry(raw:&str,site:&str)->Result<(),String>{
     let url=reqwest::Url::parse(raw).map_err(|_|"BROWSER_ARGUMENT:")?;

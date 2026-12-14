@@ -11,7 +11,7 @@ const record:BrowserRecording={id:'b'.repeat(64),origin:'https://mail.example.co
 let save:ReturnType<typeof vi.spyOn>,finish:()=>void
 beforeEach(()=>{
   const data=createSeedLibrary();data.companion.browser={enabled:true,sites:[record.origin]};data.companion.permissions.fullAccess=true
-  useLibraryStore.setState({data});native.mockReset();native.mockImplementation(async(name)=>name==='browser_bridge_record_status'?record:null)
+  useLibraryStore.setState({data});native.mockReset();native.mockImplementation(async(name,args)=>name==='managed_browser_configure'?{epoch:3}:args.command.action==='status'?record:null)
   persist.mockReset();persist.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve}))
   save=vi.spyOn(useLibraryStore.getState(),'saveOperation').mockImplementation((draft,id,revision)=>({...draft,id:id??'saved-fixture',revision:(revision??0)+1,enabled:true,createdAt:'fixture',updatedAt:'fixture',runs:[]}))
 })
@@ -21,7 +21,7 @@ it('requires review and durable save before discarding the preview',async()=>{
   const done=vi.fn();render(<RecordingReview record={record} goal="查看我的邮箱未读" onDone={done}/>)
   expect((screen.getByRole('button',{name:'确认保存方法'}) as HTMLButtonElement).disabled).toBe(true)
   confirm();await waitFor(()=>expect(persist).toHaveBeenCalledOnce());expect(done).not.toHaveBeenCalled()
-  expect(native).not.toHaveBeenCalledWith('browser_bridge_record_control',expect.anything())
+  expect(native).not.toHaveBeenCalledWith('managed_browser_record',expect.objectContaining({command:expect.objectContaining({action:'cancel'})}))
   await act(async()=>finish());await waitFor(()=>expect(done).toHaveBeenCalledOnce())
 })
 it('preserves failed previews and retries the same method instead of duplicating',async()=>{

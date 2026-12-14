@@ -5,6 +5,7 @@ import {sendCompanionTurn} from '../companion/companionConversation'
 import {forgetBrowserTurn} from './taskSession'
 import type {AgentModelRequest} from '../companion/agent/types'
 const calls=vi.hoisted(()=>({native:vi.fn(),generate:vi.fn()}))
+vi.mock('./managed/native',()=>({configureManagedBrowser:vi.fn(async()=>({epoch:3})),stopManagedBrowser:vi.fn(async()=>{})}))
 vi.mock('./native',()=>({browserNative:calls.native,configureBrowser:vi.fn(async()=>({epoch:3}))}))
 vi.mock('../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'mock',generate:calls.generate,testConnection:async()=>''})}))
 vi.mock('../privacy',()=>({createPrivacyProtectedProvider:(provider:unknown)=>provider}))

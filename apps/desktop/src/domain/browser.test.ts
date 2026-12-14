@@ -9,8 +9,8 @@ describe('separate per-site cached login consent',()=>{
     expect(normalizeBrowser({...settings,foregroundQueries:false,confirmQueryEgress:false})).not.toHaveProperty('confirmQueryEgress')
   })
   it('does not grant login when normalizing an old/empty browser configuration',()=>{
-    expect(normalizeBrowser({enabled:true,sites:['https://mail.example.com']})).toEqual({enabled:true,sites:['https://mail.example.com']})
-    expect(normalizeBrowser()).toEqual({enabled:false,sites:[]})
+    expect(normalizeBrowser({enabled:true,sites:['https://mail.example.com']})).toEqual({backend:'managed',enabled:true,sites:['https://mail.example.com']})
+    expect(normalizeBrowser()).toEqual({backend:'managed',enabled:false,sites:[]})
   })
   it('bounds consent to exact currently authorized sites through serialization and revocation',()=>{
     const config={enabled:true,sites:['https://mail.example.com'],cachedLoginSites:['https://mail.example.com','https://mail.example.com','https://evil.example.com']}

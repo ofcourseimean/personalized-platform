@@ -4,7 +4,6 @@ import { moduleStatus } from '../../../domain/moduleAvailability'
 import { venueFor, librarySeatOrigin } from '../librarySeats'
 import { localSession } from './local'
 import { seatAuthorization } from './requests'
-import { usesManaged } from '../backend'
 
 const preferences = [
   ['外圈','outer'],['内圈','inner'],['靠窗','window'],['插座','outlet'],['安静','quiet'],
@@ -91,7 +90,6 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
   }
   const origin=librarySeatOrigin, browser=initial.browser
   if(!browser?.enabled || !browser.sites.includes(origin)) return '请先在浏览器设置添加 seat.lib.tsinghua.edu.cn，并开启页面导航与检索。'
-  if(!usesManaged(browser,origin)) return '自动选座需要将座位系统设为小鱼专用浏览器，并在专用窗口登录一次。'
   const task={objective:'page' as const,origins:[origin],candidates:[origin],interactionAllowed:browser.interactionSites?.includes(origin)}
   if(!seatAuthorization(task) || !initial.canWrite) return '请先允许座位系统的页面导航与检索，并开启伙伴写入权限。'
   const plan=planBooking(text,initial.memory)

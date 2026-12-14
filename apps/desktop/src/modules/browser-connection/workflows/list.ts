@@ -22,7 +22,11 @@ export async function queryList(session:LocalSession, goal:string, mail:boolean)
   const count=limit ? Math.min(10,position('第'+limit[1]+'封')) : /列出/.test(goal) ? 5 : 1
   const index=position(goal)-1
   if(index<0 || index>35) return '请指定当前列表中第 1 到 36 项。'
-  const tabs = await read({kind:'ensure',origin})
+  const tabs = await read({kind:'ensure',origin}).catch(error=>{
+    if(error?.browserCode==='BROWSER_MANAGED_LOGIN') return undefined
+    throw error
+  })
+  if (!tabs) return session.login()
   if(!tabs.verified || !Array.isArray(tabs.data) || tabs.data.length!==1) return '无法唯一确定要查看的页面，请检查网站查询入口。'
   let tabId=Number(tabs.data[0].tabId)
   const attempted=new Set<string>()
@@ -34,9 +38,7 @@ export async function queryList(session:LocalSession, goal:string, mail:boolean)
   }
   const rows=async(page:Page)=>{
     if(page.loading || page.loginState && page.loginState!=='continued') return []
-    const current = session.managed
-      ? (await session.request<{rows:Item[]}>({kind:'rows',origin,tabId,observationId:page.observationId})).rows
-      : []
+    const current = (await session.request<{rows:Item[]}>({kind:'rows',origin,tabId,observationId:page.observationId})).rows
     const list=current.length ? current : plainRows(page)
     return list.filter(row=> (!mail || row.unread || Boolean(row.sender || row.stamp)) &&
       (!unread || row.unread || filtered && /^(?:未读列表|仅看未读[（(]已选[）)]|当前筛选[：:]未读)$/mu.test(page.text)

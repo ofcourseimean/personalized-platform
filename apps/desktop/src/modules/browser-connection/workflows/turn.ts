@@ -3,7 +3,6 @@ import { useLibraryStore } from '../../../state/useLibraryStore'
 import { rememberBrowserTurn, type prepareBrowserTurn } from '../taskSession'
 import { librarySeatOrigin } from '../librarySeats'
 import { localListTask, seatRequest } from './requests'
-import { usesManaged } from '../backend'
 import { booking } from './booking'
 import { localSession } from './local'
 import { queryList } from './list'
@@ -15,7 +14,7 @@ export function localBrowserTurn(text:string, channel:string, prepared:ReturnTyp
   const goal=prepared?.message??text
   if (kind==='preference') return () => booking(text,kind,options)
   const browser=companion.browser
-  if (kind==='book' && usesManaged(browser,librarySeatOrigin) &&
+  if (kind==='book' &&
     browser?.sites.includes(librarySeatOrigin) && browser.interactionSites?.includes(librarySeatOrigin)
     && (companion.permissions.writeActions || companion.permissions.fullAccess)) {
     return async()=>{

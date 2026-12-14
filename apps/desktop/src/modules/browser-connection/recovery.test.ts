@@ -67,3 +67,10 @@ it('keeps locally verified reads available while denying further actions after a
   expect(budget.check({ id: 'locate', name: 'browser.locate', arguments: { origin, tabId: 2 } })).toContain('不能猜测')
   expect(budget.check({ id: 'verify', name: 'browser.verify', arguments: { origin, tabId: 1 } })).toBeUndefined()
 })
+
+it('stops repeated entry redirects without replaying the action or guessing another tab',()=>{
+  const flow=new BrowserQueryFlow(task,'查资料')
+  const entry={id:'entry',name:'browser.ensure_page',arguments:{origin}}
+  expect(flow.advance(entry,failure('BROWSER_PAGE_PENDING'))?.nextCall?.name).toBe('browser.tabs')
+  expect(flow.advance(entry,failure('BROWSER_PAGE_PENDING'))).toMatchObject({interruption:'page_pending'})
+})
