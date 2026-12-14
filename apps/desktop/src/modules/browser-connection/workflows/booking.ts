@@ -1,3 +1,4 @@
+import { libraryPreview } from './libraryLogin'
 import { rememberBrowserTurn } from '../taskSession'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import type { CompanionTurnOptions } from '../../companion/companionConversation'
@@ -117,7 +118,8 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
     return plan
   }
   const session=localSession(text,task,options)
-  const preview=await session.observe(()=>session.request<Result>({kind:'seats',...plan}))
+  const preview:Result=await libraryPreview(session,plan.venue,options,
+    ()=>session.observe(()=>session.request<Result>({kind:'seats',...plan})),check)
   if(preview.state==='login') return session.login(preview.reason)
   if(preview.state==='blocked') return seatInterruption(preview)
   if(preview.state!=='preview' || !preview.ticket || !preview.code || !preview.zone || !preview.time ||

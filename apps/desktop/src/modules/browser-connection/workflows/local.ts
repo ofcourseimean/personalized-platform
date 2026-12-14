@@ -1,3 +1,4 @@
+import { libraryLoginReply } from './libraryLoginReply'
 import { BrowserRecovery } from '../taskRecovery'
 import { browserLoginReply } from '../loginReply'
 import { librarySeatOrigin } from '../librarySeats'
@@ -51,6 +52,8 @@ export function localSession(message: string, task: BrowserTaskGoal, options: Co
     const browser=useLibraryStore.getState().data.companion.browser
     if(origin===librarySeatOrigin && (!reason || reason==='managed_login') && !browser?.identitySites?.includes(origin))
       return '座位系统还未登录。要让小鱼使用已填好的清华账号，请在座位系统的网站选项里开启「允许用已填凭据登录」和「允许清华统一认证」。也可以手动登录后点「结束登录」继续。'
+    const library=origin===librarySeatOrigin && libraryLoginReply(reason)
+    if(library)return library
     return browserLoginReply(reason) ?? '请在小鱼专用浏览器登录「'+new URL(origin).hostname+'」，完成后点「结束登录」继续。'
   }
   return { task, origin, request, guard, read: services.browserRead!, login, observe, recovery }

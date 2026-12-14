@@ -1,3 +1,5 @@
+import { LibraryLoginCheck } from './LibraryLoginCheck'
+import { librarySeatOrigin } from '../librarySeats'
 import { useId, useState } from 'react'
 import { Globe2, LogIn, X } from 'lucide-react'
 import { bilibiliCreatorSites, bilibiliSetupSites, browserOrigin, browserPageUrl, type BrowserSettings } from '../../../domain/browser'
@@ -62,7 +64,7 @@ export function ManagedBrowserSites({ settings, busy, run, login, notify }: {
   }
 
   const siteRow = (origin: string) => <ManagedSiteRow key={origin} origin={origin} settings={settings}
-    onLogin={() => void run(() => login(origin))} onRemove={() => remove([origin])} busy={busy} />
+    run={run} onLogin={() => void run(() => login(origin))} onRemove={() => remove([origin])} busy={busy} />
 
   return <div className="managed-sites">
     <h3>常用网站</h3>
@@ -101,7 +103,8 @@ export function ManagedBrowserSites({ settings, busy, run, login, notify }: {
   </div>
 }
 
-function ManagedSiteRow({ origin, settings, busy, onLogin, onRemove }: {
+function ManagedSiteRow({ origin, settings, busy, onLogin, onRemove, run }: {
+  run: Run
   origin: string
   settings: BrowserSettings
   busy: boolean
@@ -119,7 +122,10 @@ function ManagedSiteRow({ origin, settings, busy, onLogin, onRemove }: {
       <button type="button" className="browser-site-remove" aria-label={`撤销 ${origin}`} onClick={onRemove}><X size={16} /></button>
     </div>
     <details className="browser-site-options"><summary>网站选项</summary>
-      <div className="browser-site-option-body"><BrowserSiteProfileFields site={origin} /></div>
+      <div className="browser-site-option-body">
+        {origin===librarySeatOrigin && settings.identitySites?.includes(origin) && <LibraryLoginCheck busy={busy} run={run} />}
+        <BrowserSiteProfileFields site={origin} />
+      </div>
     </details>
   </div>
 }

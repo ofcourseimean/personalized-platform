@@ -41,3 +41,7 @@ it('uses dedicated-browser guidance instead of claiming success or requiring a s
     expect(reply).toBeTruthy();expect(reply).not.toMatch(/已完成|可信点击组件|Edge浏览器连接/)
   }
 })
+it('keeps scripted login links disabled on ordinary sites',()=>{
+  document.querySelector('button')!.outerHTML='<a>登录</a>'
+  expect(inspectLogin().status).toBe('needs_user')
+})

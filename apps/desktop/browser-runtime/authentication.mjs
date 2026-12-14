@@ -35,8 +35,12 @@ export async function openTaskEntry(engine,page,site,target,timeout) {
 }
 
 export async function requireAccount(engine,page,site,target) {
-  const blocked=await openTaskEntry(engine,page,site,target,10000).catch(error=>{
-    if(error.message==='BROWSER_MANAGED_LOGIN')return 'managed_login'
+  // The authorized library SSO runs in its own IPC call. Every seat observation
+  // (including retries and handoff) must be incapable of redispatching it.
+  const separate=engine.identities?.includes(site)
+  const open=separate?openEntry(page,site,target,14000):openTaskEntry(engine,page,site,target,10000)
+  const blocked=await open.catch(error=>{
+    if(error.message==='BROWSER_MANAGED_LOGIN')return separate?'library_required':'managed_login'
     throw error
   })
   if(blocked)return blocked
@@ -45,6 +49,7 @@ export async function requireAccount(engine,page,site,target) {
   if(evidence==='active')return
   if(evidence==='challenge')return 'account_verification'
   if(evidence==='unknown'||evidence==='conflict')return 'account_'+evidence
+  if(separate)return evidence==='entry'?'library_required':'library_form'
   const state=await authenticatePage(engine,page,site,true,evidence==='entry')
   if(state && state!=='continued')return state
   await settlePage(page)

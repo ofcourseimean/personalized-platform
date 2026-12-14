@@ -4,7 +4,6 @@ import { loginEntry, waitForAccount } from './account-evidence.mjs'
 import { networkPolicy } from './policy.mjs'
 import { protectLoginRedirects } from './login-redirects.mjs'
 import { continueLogin } from './login.mjs'
-import { settlePage } from './page-readiness.mjs'
 
 const providers = new Map([['https://seat.lib.tsinghua.edu.cn', {
   origin:'https://id.tsinghua.edu.cn',
@@ -13,7 +12,15 @@ const providers = new Map([['https://seat.lib.tsinghua.edu.cn', {
 }]])
 export const identityProvider = site => providers.get(site)
 
-export async function identityLogin(engine, site, entry) {
+// Browser observations still use the existing protocol's restricted state vocabulary.
+export async function identityLogin(engine,site,entry) {
+  const result=await libraryIdentity(engine,site,entry,performance.now()+24000)
+  return result.startsWith('library_')?'managed_needs_user':result
+}
+
+export async function libraryIdentity(engine,site,entry,deadline) {
+  const budget=limit=>Math.max(1,Math.min(limit,Math.floor(deadline-performance.now())))
+  let stage='entry'
   const provider=identityProvider(site)
   if (!provider || !engine.identities?.includes(site) || !engine.logins?.includes(site)
       || !engine.interactions.includes(site)) return 'managed_login'
@@ -36,39 +43,58 @@ export async function identityLogin(engine, site, entry) {
       if (!read)submitted=true
       return policy(route)
     })
-    await page.goto(entry,{waitUntil:'domcontentloaded',timeout:8000})
-    // The service may expose a login link instead of redirecting directly.
+    await page.goto(entry,{waitUntil:'domcontentloaded',timeout:budget(15000)})
     if (new URL(page.url()).origin===site) {
       const evidence=await waitForAccount(page,site)
       if(evidence==='active')return 'continued'
-      if(evidence!=='entry')return 'managed_needs_user'
+      if(evidence==='conflict')return 'library_conflict'
+      if(evidence==='challenge'||evidence==='form')return 'library_form'
+      if(evidence!=='entry')return 'library_unknown'
       const link=loginEntry(page)
-      if (await link.count()!==1 || !await link.isVisible())return 'managed_needs_user'
-      const href=await link.getAttribute('href')
+      const count=await link.count()
+      if(count!==1 || !await link.isVisible())return count>1?'library_multiple':'library_missing'
+      const href=await link.getAttribute('href',{timeout:budget(1500)})
+      stage='navigation'
       if(href && !/^(?:#|javascript:void\(0\);?)$/i.test(href)) {
         const url=new URL(href,page.url())
         if (url.username || url.password || !(url.origin===site && /(?:login|auth|sso)/i.test(url.pathname)
-          || url.origin===provider.origin && provider.path.test(url.pathname)))return 'managed_needs_user'
-        await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:8000})
+          || url.origin===provider.origin && provider.path.test(url.pathname)))return 'library_destination'
+        await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:budget(20000)})
       } else {
-        // JS-only login entry. Only a safe navigation can leave the site.
-        if(await link.evaluate(node=>!!node.closest('form')) ||
-          !await link.and(page.getByRole('button',{name:/^登\s*录$/}).or(page.getByRole('link',{name:/^登\s*录$/}))).count())return 'managed_needs_user'
-        await link.click({timeout:2500})
-        await page.waitForURL(url=>url.origin===provider.origin || url.href!==entry,{timeout:3500})
+        const button=await link.elementHandle({timeout:budget(1500)})
+        if(!button || !await button.evaluate(node=>!node.closest('form') && /^登\s*录$/.test(
+          (node.getAttribute('aria-label')??node.innerText).trim()) &&
+          /^(?:#|javascript:void\(0\);?)?$/i.test(node.getAttribute('href')??'')))return 'library_destination'
+        // Try actionability without dispatching. Once the real click has begun,
+        // a timeout is not evidence that nothing happened.
+        stage='obscured'
+        await button.click({trial:true,timeout:budget(8500)})
+        if(await link.count()!==1 || !await link.evaluate((n,b)=>n===b && !n.closest('form'),button,{timeout:budget(1200)})
+          || await button.getAttribute('href')!==href || page.url()!==entry)return 'library_changed'
+        stage='navigation'
+        const arrival=page.waitForURL(url=>url.origin===provider.origin || url.href!==entry,
+          {waitUntil:'domcontentloaded',timeout:budget(20000)}).then(()=>true,()=>false)
+        await button.click({timeout:budget(2500),noWaitAfter:true}).catch(()=>{})
+        if(!await arrival)return 'library_navigation'
       }
     }
-    await settlePage(page,{timeout:3500})
+    stage='provider'
     const url=new URL(page.url())
     if(url.origin===site)return 'continued'
-    if(url.origin!==provider.origin || !provider.path.test(url.pathname))return 'managed_needs_user'
+    if(url.origin!==provider.origin || !provider.path.test(url.pathname))return 'library_destination'
     const expected=()=>page.url()===url.href && page.evaluate(name=>
-      document.body.innerText.replace(/\s/g,'').includes('您即将登录'+name),provider.service)
-    if(!await expected())return 'managed_needs_user'
-    const state=await continueLogin(page,provider.origin,true,attempts,site,expected)
-    return state==='continued' && new URL(page.url()).origin!==site ? 'managed_pending' : state??'managed_needs_user'
+      document.body?.innerText.replace(/\s/g,'').includes('您即将登录'+name)===true,provider.service)
+    const until=performance.now()+budget(3000)
+    while(!await expected()){
+      if(performance.now()>=until || page.url()!==url.href)return 'library_service'
+      await page.waitForTimeout(150)
+    }
+    stage='form'
+    const state=await continueLogin(page,provider.origin,true,attempts,site,expected,deadline)
+    if(attempts.has(site) && (state!=='continued'||new URL(page.url()).origin!==site))return 'managed_pending'
+    return state==='managed_needs_user'?'library_changed':state??'library_no_form'
   } catch {
-    return attempts.has(site)?'managed_pending':'managed_needs_user'
+    return attempts.has(site)?'managed_pending':'library_'+stage
   } finally {
     await page.close().catch(()=>{})
   }

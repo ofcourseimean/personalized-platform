@@ -66,6 +66,26 @@ function validMap(page,site,view,req) {
     && !/已有预约|已预约成功|已有有效预约/.test(view.text)
 }
 
+// Settings may exercise login without creating a seat preview or touching
+// any floor, date, time, or seat control. Read back a fresh business page.
+export async function checkLibrarySession(engine,site,venue) {
+  const page=await engine.newTaskPage()
+  engine.readOnlyPages.add(page)
+  try {
+    const reason=await requireAccount(engine,page,site,site+'/home/web/seat/area/'+venue)
+    if(reason)return {state:'login',reason:reason==='library_required'?reason:'library_unknown'}
+    const ready=await waitEvidence(async()=>{
+      const view=await pageFacts(page,site)
+      return view.account==='active' && view.name.includes(venueNames.get(venue)) &&
+        /\d{4}-\d{2}-\d{2}/.test(view.date)
+    })
+    return ready?{state:'verified'}:{state:'login',reason:'library_unknown'}
+  } finally {
+    engine.readOnlyPages.delete(page)
+    await page.close().catch(()=>{})
+  }
+}
+
 export async function prepareSeats(engine,site,req) {
   const venue=venueNames.get(req.venue)
   if (!venue || !/^\d{4}-\d{2}-\d{2}$/.test(req.day)) throw Error('BROWSER_ARGUMENT')

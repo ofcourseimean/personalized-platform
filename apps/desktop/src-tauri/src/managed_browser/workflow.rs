@@ -24,6 +24,12 @@ pub enum Workflow {
         tab_id: u64,
         observation_id: String,
     },
+    SeatLoginCheck {
+        venue: u16,
+    },
+    SeatLogin {
+        venue: u16,
+    },
     Seats {
         venue: u16,
         day: String,
@@ -77,6 +83,14 @@ impl Workflow {
                 observation_id,
                 ..
             } => (1..=9_007_199_254_740_991).contains(tab_id) && uuid(observation_id),
+            Self::SeatLogin { venue } | Self::SeatLoginCheck { venue } => {
+                if !config.logins.iter().any(|s| s == SEATS)
+                    || !config.identities.iter().any(|s| s == SEATS)
+                {
+                    return Err("BROWSER_SITE_PERMISSION:".into());
+                }
+                matches!(*venue, 35 | 64 | 89 | 6 | 19 | 29)
+            }
             Self::Seats {
                 venue,
                 day,
@@ -129,6 +143,21 @@ impl Workflow {
     }
 }
 
+// Never relay arbitrary page data, callback parameters or native exceptions.
+fn valid_login_result(data: &Value) -> bool {
+    data == &json!({"state":"verify"})
+        || (data.as_object().is_some_and(|obj| obj.len() == 2)
+            && data["state"] == "login"
+            && matches!(data["reason"].as_str(), Some(
+                "managed_login" | "managed_pending" | "managed_unfilled" |
+                "library_entry" | "library_unknown" | "library_multiple" | "library_missing" |
+                "library_conflict" | "library_destination" | "library_navigation" |
+                "library_service" | "library_provider" | "library_challenge" | "library_form" |
+                "library_control" | "library_policy" | "library_obscured" | "library_changed" |
+                "library_budget" | "library_no_form" | "library_button_obscured"
+            )))
+}
+
 #[tauri::command]
 pub async fn managed_browser_workflow(
     app: AppHandle,
@@ -152,6 +181,16 @@ pub async fn managed_browser_workflow(
         )?;
         if matches!(&request, Workflow::VisualAct(action) if !visual::valid_action_result(action, &data)) {
             return Err("BROWSER_ACTION_UNKNOWN:".into());
+        }
+        if matches!(request, Workflow::SeatLogin { .. }) && !valid_login_result(&data) {
+            return Err("BROWSER_RESULT:".into());
+        }
+        if matches!(request, Workflow::SeatLoginCheck { .. })
+            && data != json!({"state":"verified"})
+            && data != json!({"state":"login","reason":"library_unknown"})
+            && data != json!({"state":"login","reason":"library_required"})
+        {
+            return Err("BROWSER_RESULT:".into());
         }
         if !data.is_object()
             || (!matches!(request, Workflow::VisualCapture(_)) && data.to_string().len() > 100_000)
@@ -215,6 +254,26 @@ mod tests {
         assert!(allowed(&key, &config));
         key["confirmed"] = json!(false);
         assert!(!allowed(&key, &config));
+    }
+    #[test]
+    fn library_login_needs_the_pair_and_accepts_only_scoped_receipts() {
+        let sites = vec![SEATS.to_string()];
+        let base = Config::new(true, sites.clone(), sites.clone()).unwrap();
+        let login: Workflow = serde_json::from_value(json!({"kind":"seatLogin","venue":89})).unwrap();
+        assert!(login.check(&base).is_err());
+        let check: Workflow = serde_json::from_value(json!({"kind":"seatLoginCheck","venue":89})).unwrap();
+        assert!(check.check(&base).is_err());
+        let filled = base.with_logins(sites.clone()).unwrap();
+        assert!(login.check(&filled).is_err());
+        let allowed = filled.with_identities(sites).unwrap();
+        assert!(login.check(&allowed).is_ok());
+        assert!(check.check(&allowed).is_ok());
+        assert!(Workflow::SeatLogin { venue: 900 }.check(&allowed).is_err());
+        assert!(serde_json::from_value::<Workflow>(json!({"kind":"seatLogin","venue":89,"url":"x"})).is_err());
+        assert!(valid_login_result(&json!({"state":"verify"})));
+        assert!(valid_login_result(&json!({"state":"login","reason":"library_control"})));
+        assert!(!valid_login_result(&json!({"state":"login","reason":"private"})));
+        assert!(!valid_login_result(&json!({"state":"verify","url":"private"})));
     }
     #[test]
     fn scoped_single_purpose_requests() {

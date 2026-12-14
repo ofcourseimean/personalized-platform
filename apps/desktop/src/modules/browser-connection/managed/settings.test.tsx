@@ -100,3 +100,24 @@ it('restores legacy website metadata without automatically transferring access',
   expect(restoreBrowser(current)).toEqual(current)
   expect(native).not.toHaveBeenCalled()
 })
+
+it.each([true,false])('checks the library account again after SSO without preparing seats (verified=%s)',async verified=>{
+  const seat='https://seat.lib.tsinghua.edu.cn'
+  const {companion}=useLibraryStore.getState().data
+  companion.permissions.internet=true
+  Object.assign(companion.browser!,{sites:[seat],interactionSites:[seat],cachedLoginSites:[seat],identitySites:[seat]})
+  const required={state:'login',reason:'library_required'}
+  const calls:string[]=[]
+  native.mockImplementation(async(cmd,args)=>{
+    if(cmd==='managed_browser_configure')return {epoch:4,enabled:true,mode:'background'}
+    expect(cmd).toBe('managed_browser_workflow')
+    expect(args).toMatchObject({expectedEpoch:4,request:{venue:89}})
+    calls.push(args.request.kind)
+    return [required,{state:'verify'},verified?{state:'verified'}:required][calls.length-1]
+  })
+  render(<BrowserConnectionSection/>)
+  fireEvent.click(screen.getByText('网站选项'))
+  fireEvent.click(screen.getByRole('button',{name:'验证自动登录'}))
+  expect(await screen.findByText(verified?/验证通过，已回到座位系统/:/返回分馆后仍显示登录入口/)).toBeVisible()
+  expect(calls).toEqual(['seatLoginCheck','seatLogin','seatLoginCheck'])
+})

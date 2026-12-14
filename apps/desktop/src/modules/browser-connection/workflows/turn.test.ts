@@ -173,3 +173,19 @@ it('stops before any page or model request with external processing switched off
   expect(await sendCompanionTurn('第一封未读是？',options)).toContain('外部模型处理未开启')
   expect(invoke).not.toHaveBeenCalled()
 })
+
+it.each(['verify','challenge'])('limits the library login to one dispatch before a fresh preview (%s)',async outcome=>{
+  Object.assign(useLibraryStore.getState().data.companion.browser!,{cachedLoginSites:[seat],identitySites:[seat]})
+  const kinds:string[]=[]
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:5,enabled:true,mode:'background'}
+    kinds.push(request.kind)
+    if(request.kind==='seats')return kinds.length===1?{state:'login',reason:'library_required'}:{state:'existing'}
+    expect(request).toEqual({kind:'seatLogin',venue:89})
+    return outcome==='verify'?{state:'verify'}:{state:'login',reason:'library_challenge'}
+  })
+  const reply=await sendCompanionTurn('帮我预约文科图书馆二楼C区座位',options)
+  expect(reply).toContain(outcome==='verify'?'已有预约':'额外验证')
+  expect(kinds).toEqual(outcome==='verify'?['seats','seatLogin','seats']:['seats','seatLogin'])
+  expect(options.requestPermission).not.toHaveBeenCalled()
+})
