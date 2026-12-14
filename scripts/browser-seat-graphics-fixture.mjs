@@ -1,3 +1,4 @@
+import { centerSample } from './seat-center-sample.mjs'
 // No real service. Every request is intercepted and fulfilled locally or denied.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -8,7 +9,7 @@ const site='https://seat.lib.tsinghua.edu.cn'
 const request={kind:'seats',venue:89,day:'2026-03-05',floor:2,seats:[],preferences:[]}
 const entry='/home/web/seat/area/89', floor='/web/seat2/area/91/day/2026-3-5'
 const map='/web/seat3?area=96&segment=42&day=2026-3-5&startTime=10:56&endTime=22:00'
-let mode, confirmed=0, seatClicks=0
+let mode, confirmed=0, seatClicks=0, reads=0
 const header=name=>'退出登录 <span id="yuyuetime">2026-3-5</span><span id="libraryname">文科图书馆'+name+'</span>'
 
 function drawing(first){
@@ -46,12 +47,15 @@ function seats(){
       clicked()
       const popup=document.createElement('div')
       popup.className="ui-dialog"
-      popup.innerHTML='预约确认 2026-3-5 10:56 - 22:00 文科图书馆 - C区 - '+no+'号座位 <button>确定</button>'
-      popup.querySelector('button').onclick=()=>{
+      popup.innerHTML='<button>×</button><div>预约确认</div><div>预约座位：文科图书馆 - C区 - '+no+'号座位</div>'+
+        '<span id="count">23</span><button>取消</button><button id="confirm"><span>确定</span></button>'
+      setInterval(()=>{const n=popup.querySelector('#count');if(n)n.textContent=Number(n.textContent)-1},1000)
+      if('${mode}'==='changed')document.querySelector('.current-book-time').innerText='08:00 - 22:00'
+      popup.querySelector('#confirm').onclick=()=>{
         submit()
-        popup.innerText='预约成功 2026-3-5 10:56:00 ~ 2026-3-5 22:00:00 '+no+' 号座位'
+        popup.innerText='请求已发送'
       }
-      document.body.append(popup)
+      const shell=document.createElement('div');shell.setAttribute('role','dialog');shell.append(popup);document.body.append(shell)
     }
     hall.append(el)
   }
@@ -67,12 +71,18 @@ try {
   await context.route('**/*',route=>{
     const url=new URL(route.request().url())
     if (url.origin!==site || mode==='blocked')return route.abort()
+    if(url.pathname==='/user/index/index/from/index'){
+      reads++
+      assert.equal(confirmed,mode==='commit'?1:0)
+      return route.fulfill({contentType:'text/html;charset=utf-8',body:centerSample(request.day,mode==='commit' && reads>1?'success':'cancelled')})
+    }
     const html=url.pathname===entry?drawing(true):url.pathname===floor?drawing(false):
       url.pathname+url.search===map?seats():undefined
     return html?route.fulfill({contentType:'text/html;charset=utf-8',body:'<!doctype html><body>'+html+'</body>'}):route.abort()
   })
   const engine={context,sites:[site],interactions:[site],mode:'background',launch:async()=>{}}
-  for(mode of ['blocked','foreign','ambiguous','dom','stale','commit']) {
+  for(mode of ['blocked','foreign','ambiguous','dom','stale','changed','commit']) {
+    reads=0;seatClicks=0;confirmed=0
     const preview=await workflow(engine,request)
     if(mode==='foreign'){
       assert.deepEqual(preview,{state:'blocked',stage:'floor',reason:'unsupported'})
@@ -93,7 +103,14 @@ try {
       el.dataset.data=JSON.stringify({...JSON.parse(el.dataset.data),id:103})
     })
     const commit=()=>workflow(engine,{kind:'reserve',ticket:preview.ticket,confirmed:true})
-    assert.equal((await commit()).state,mode==='stale'?'stale':'verified')
+    const result=await commit()
+    assert.equal(result.state,mode==='stale'?'stale':mode==='changed'?'unknown':'verified',JSON.stringify(result))
+    assert.equal(reads,mode==='stale'?0:2)
+    if(mode==='changed'){
+      assert.equal(result.stage,'changed')
+      assert.equal(confirmed,0)
+    }
+    if(mode==='commit')assert.equal(result.source,'center')
     await assert.rejects(commit,/STALE/)
   }
   assert.equal(seatClicks,1)

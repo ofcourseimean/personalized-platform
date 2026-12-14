@@ -63,7 +63,7 @@ it('uses an authorized saved preference, binds the preview and checks the receip
       return {state:'preview',code:'F2C076',ticket:'preview',zone:'C',time:'08:00–22:00',matches:['window']}
     }
     expect(request).toEqual({kind:'reserve',ticket:'preview',confirmed:true})
-    return {state:'verified',code:'F2C076',day,time:'08:00–22:00'}
+    return {state:'verified',source:'center',code:'F2C076',day,time:'08:00–22:00'}
   })
   expect(await sendCompanionTurn('记住我喜欢文科图书馆二楼C区靠窗',options)).toContain('记住了')
   expect(await sendCompanionTurn('帮我预约明天的图书馆位置',options)).toContain('已预约 文科图书馆 2 楼 C 区 · F2C076')
@@ -188,4 +188,26 @@ it.each(['verify','challenge'])('limits the library login to one dispatch before
   expect(reply).toContain(outcome==='verify'?'已有预约':'额外验证')
   expect(kinds).toEqual(outcome==='verify'?['seats','seatLogin','seats']:['seats','seatLogin'])
   expect(options.requestPermission).not.toHaveBeenCalled()
+})
+
+it.each(['matched','missing','toast'])('checks tomorrow and the second floor against the center receipt (%s)',async mode=>{
+  const kinds:string[]=[]
+  let day=''
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:5,enabled:true,mode:'background'}
+    kinds.push(request.kind)
+    if(request.kind==='seats'){
+      day=request.day
+      expect(request).toMatchObject({floor:2,venue:89,day:new Date(Date.now()+32*3600000).toISOString().slice(0,10)})
+      return {state:'preview',code:'F2C076',ticket:'preview',zone:'C',time:'08:00–22:00'}
+    }
+    if(mode==='missing')return {state:'unknown',reason:'absent',stage:'details'}
+    return {state:'verified',source:mode==='matched'?'center':undefined,code:'F2C076',day,time:'08:00–22:00'}
+  })
+  expect(await sendCompanionTurn('帮我预约明天的人文社科图书馆座位',options)).toContain('几楼')
+  const reply=await sendCompanionTurn('二楼',options)
+  if(mode==='matched')expect(reply).toContain('「我的中心」已核实，已预约 文科图书馆 2 楼 C 区 · F2C076')
+  else expect(reply).not.toContain('已预约')
+  if(mode==='missing')expect(reply).toContain('未点「确定」。「我的中心」当前列表没有匹配')
+  expect(kinds).toEqual(['seats','reserve'])
 })

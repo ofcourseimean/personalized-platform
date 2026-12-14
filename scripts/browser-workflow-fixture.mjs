@@ -1,3 +1,4 @@
+import { centerSample } from './seat-center-sample.mjs'
 // Always fulfil or abort requests in-memory. Never talk to a real account.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -27,6 +28,7 @@ try {
     if(url.origin===mail) page='<aside><li class="unread">59 收件箱</li></aside><li class="unread"><span class="title">收件箱 (59)</span></li>'+
       '<table><tr style="display:none" class="unread"><td>隐藏</td></tr><tr><td class="sender"><span data-unread="true">未读标志</span>甲</td><td class="subject">通知</td><td><input value="private"></td></tr><tr><td>乙</td><td>另一封信</td></tr></table>'
     else if(url.origin!==site) return route.abort()
+    else if(url.pathname==='/user/index/index/from/index')page=centerSample(day,mode)
     else if(mode==='loggedOut') page='登录'
     else if(mode==='selectedMap' && url.pathname.endsWith('/89'))page=header+
       '<span id="libraryname">文科图书馆-二层-C区</span>'+time+
@@ -93,7 +95,11 @@ try {
       assert.equal(clicks,0)
       await engine.booking.page.locator('#best').evaluate(el=>el.dataset.status='occupied')
     }
-    assert.equal((await reserve(preview)).state,mode==='success'?'verified':mode==='stale'?'stale':'unknown')
+    const receipt=await reserve(preview)
+    assert.equal(receipt.state,mode==='success'?'verified':mode==='stale'?'stale':'unknown',JSON.stringify(receipt))
+    if(mode==='success')assert.equal(receipt.source,'center')
+    if(mode==='wrong')assert.equal(receipt.reason,'absent')
+    if(mode==='uncertain')assert.equal(receipt.reason,'status')
     await assert.rejects(()=>reserve(preview),/STALE/)
   }
   assert.equal(clicks,3)

@@ -25,7 +25,7 @@ export async function workflow(engine, request) {
     engine.taskSite=site
     return prepareSeats(engine,site,request)
   }
-  if (!engine.booking || engine.booking.ticket!==request.ticket) throw Error('BROWSER_STALE')
+  if (!engine.booking?.ticket || engine.booking.ticket!==request.ticket) throw Error('BROWSER_STALE')
   if (request.kind==='discard') { await disposeSeat(engine); return {state:'discarded'} }
   if (request.kind!=='reserve' || request.confirmed!==true) throw Error('BROWSER_ARGUMENT')
   return submitSeat(engine)

@@ -1,32 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { verifySeatInCenter } from './seat-receipt.mjs'
 import { accountEvidence } from './account-evidence.mjs'
 import { requireAccount } from './authentication.mjs'
-import { settlePage } from './page-readiness.mjs'
+import { confirmSelection, success } from './seat-confirmation.mjs'
 import { seatMap, rankSeats } from './seat-map.mjs'
 import { watchFloorLayout } from './seat-graphics.mjs'
 import { blocked, compact, levelPattern, navigate, onSite, pageFacts, waitEvidence } from './seat-navigation.mjs'
 
 const venueNames = new Map([[35,'北馆'],[64,'西馆'],[89,'文科图书馆'],[6,'法律图书馆'],[19,'美术图书馆'],[29,'金融图书馆']])
-const body=async page=>compact(await page.locator('body').innerText({timeout:1800})).slice(0,16000)
-const success=/预约成功|预定成功|预订成功|已成功预约/
-function matchesSelection(text,code,day,time) {
-  const codes=text.match(/F\d[A-Z]\d{2,4}/g) ?? []
-  const dates=text.match(/\d{4}-\d{2}-\d{2}/g) ?? []
-  const times=text.match(/\d{2}:\d{2}/g) ?? []
-  return codes.length===1 && codes[0]===code && dates.length>=1 && dates.length<=2 && dates.every(d=>d===day) &&
-    times.join('–')===time && !/失败|未成功|已取消|已被|无法预约|未预约成功|未预订成功/.test(text)
-}
-async function verifiedReceipt(page,site,code,day,time) {
-  const blocks=await page.evaluate(origin=>{
-    if(self.origin!==origin) return []
-    const nodes=document.querySelectorAll('dialog,[role=dialog],[role=status],.modal,.layui-layer,.sweet-alert,.receipt,.result,tr,li,p,div')
-    return [...nodes].slice(0,600).concat(document.body)
-      .filter(n=>n.getClientRects().length && n.innerText?.length<=240)
-      .map(n=>n.innerText).filter(t=>/预约成功|预定成功|预订成功|已成功预约/.test(t)).slice(0,16)
-  },site)
-  return blocks.some(t=>matchesSelection(compact(t),code,day,time))
-}
 export async function disposeSeat(engine) {
   const booking=engine.booking
   engine.booking=undefined
@@ -171,7 +152,19 @@ export async function prepareSeats(engine,site,req) {
 export async function submitSeat(engine) {
   const {page,query,req,time,code,label,binding,url,expiry}=engine.booking
   const {site}=query
-  let clicked=false
+  const deadline=Date.now()+35000
+  const target={site,code,time,day:req.day,venue:venueNames.get(req.venue),zone:req.zone,floor:req.floor}
+  // Consume the ticket immediately. Its timer must not close the page in
+  // the middle of readback, but expiry still guards both physical clicks.
+  clearTimeout(engine.booking.timer)
+  engine.booking.ticket=undefined
+  const recheckMap=async()=>{
+    const now=await pageFacts(page,site)
+    const dates=now.date.match(/\d{4}-\d{2}-\d{2}/g)??[]
+    return page.url()===url && Date.now()<expiry && validMap(page,site,now,req) &&
+      dates.length>0 && dates.every(d=>d===req.day) && slot(page,now.time,req)===time
+  }
+  let stage='seat_attempted'
   try {
     if (engine.taskSite!==site || Date.now()>=expiry || page.url()!==url) return {state:'stale'}
     const view=await pageFacts(page,site)
@@ -182,28 +175,22 @@ export async function submitSeat(engine) {
     const node=(await row.getProperty('node')).asElement()
     const position=await row.evaluate(item=>item.absolute ? {x:item.x,y:item.y} : undefined)
     if (!node || await accountEvidence(page,site)!=='active' || page.url()!==url || Date.now()>=expiry) return {state:'stale'}
-    clicked=true
-    await node.click({position,timeout:2800})
-    const dialog=page.locator('dialog[open]:visible,[role=dialog]:visible,.modal:visible,.layui-layer:visible,.sweet-alert:visible,.ui-dialog:visible:not([role=dialog] .ui-dialog)')
-    await waitEvidence(async()=>await dialog.count() || success.test(await body(page)),2200)
-    await settlePage(page)
-    if (!onSite(page,site)) return {state:'unknown'}
-    if (await dialog.count()===1 && !success.test(await body(page))) {
-      const confirmation=compact(await dialog.innerText({timeout:1600}))
-      const ok=dialog.getByText(/^(?:确认预约|确定预约|确认预订|确定|确认)$/)
-      if (!matchesSelection(confirmation,code,req.day,time) || success.test(confirmation) || Date.now()>=expiry || page.url()!==url
-        || binding && (!confirmation.includes(venueNames.get(req.venue)) || !confirmation.includes(req.zone+'区'))
-        || !/预约|预订/.test(confirmation) || /取消预约|支付|验证码|失败/.test(confirmation) || await ok.count()!==1) return {state:'unknown'}
-      if(await accountEvidence(page,site)!=='active' || page.url()!==url || Date.now()>=expiry)return {state:'unknown'}
-      await ok.click({timeout:2500})
-    }
-    for (let i=0;i<12 && onSite(page,site);i++) {
-      const now=await body(page)
-      if (success.test(now) && await verifiedReceipt(page,site,code,req.day,time)) return {state:'verified',code,time,day:req.day}
-      if (/预约失败|座位已被|已被他人/.test(now)) return {state:'rejected'}
-      await sleep(250)
-    }
-    return {state:'unknown'}
-  } catch { return {state:clicked?'unknown':'stale'} }
+    try { await node.click({position,trial:true,timeout:2400}) }
+    catch { return {state:'blocked',stage:'seat',reason:'obscured'} }
+    if(page.url()!==url || Date.now()>=expiry)return {state:'stale'}
+    const fresh=await choices(page,query)
+    const same=await fresh.evaluate((rows,pick)=>rows.some(r=>r.node===pick.node && r.binding===pick.binding &&
+      r.code===pick.code && r.label===pick.label && (!pick.position || r.x===pick.position.x && r.y===pick.position.y)),
+      {node,binding,code,label,position})
+    if(!same || !await recheckMap())return {state:'stale'}
+    try {
+      await node.click({position,timeout:2800,noWaitAfter:true})
+      stage=await confirmSelection(page,target,{url,expiry},recheckMap)
+    } catch { /* Even an interrupted click may have reached the website. */ }
+    const reason=await verifySeatInCenter(engine,target,deadline).catch(()=>'unavailable')
+    if(reason==='matched')return {state:'verified',source:'center',code,time,day:req.day}
+    if(stage==='rejected')return {state:'rejected'}
+    return {state:'unknown',stage,reason}
+  } catch { return {state:'stale'} }
   finally { await disposeSeat(engine) }
 }

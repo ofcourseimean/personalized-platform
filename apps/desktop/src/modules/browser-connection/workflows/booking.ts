@@ -67,7 +67,7 @@ const messages:Record<string,string> = {
   venue:'未能核实分馆。',floor:'未能核实目标楼层。',zone:'未找到可核实的目标区域。',noSeat:'没有识别出带明确编号和可用标记的座位。',
   stale:'刚才的座位或页面已变化，未提交。',rejected:'网站提示预约未成功，请重新查看余位。',
 }
-type Result={state:string;reason?:string;stage?:string;ticket?:string;zone?:string;code?:string;time?:string;day?:string;matches?:string[]}
+type Result={state:string;source?:string;reason?:string;stage?:string;ticket?:string;zone?:string;code?:string;time?:string;day?:string;matches?:string[]}
 const stepNames = new Map(Object.entries({
   entry:'打开分馆页面',venue:'核实分馆',day:'核实日期',floor:'选择楼层',zone:'选择区域',time:'核实时段',map:'识别座位图',
 }))
@@ -86,7 +86,29 @@ export function seatInterruption(result: Result) {
   const suggestion=recovery.get(result.reason??'')??'未找到可核实的选项，请在座位系统确认开放情况。'
   return '预约停在「'+step+'」。'+suggestion+'没有提交新预约。'
 }
-const uncertain='预约结果尚未核实，请先查看座位系统的「我的中心」。我没有重复提交。'
+const uncertain='预约调用中断，未取得「我的中心」的核验结果。请先核对预约列表，我没有重复提交。'
+const progress=new Map(Object.entries({
+  details:'预约确认框里的座位或时段无法与预览核对，未点「确定」。',
+  control:'未找到唯一可用的预约确认按钮，未点「确定」。',
+  multiple:'出现多个弹窗，未点「确定」。',
+  changed:'确认前页面或选座信息发生变化，未点「确定」。',
+  no_dialog:'已点选座位，没有看到预约确认框。',
+  seat_attempted:'尝试点选座位时页面中断。',
+  confirm_attempted:'已尝试点击网站的「确定」。',
+  reported:'网站显示成功提示。',
+}))
+const checks=new Map(Object.entries({
+  absent:'「我的中心」当前列表没有匹配的有效预约。',
+  session:'无法确认「我的中心」的登录状态。',
+  ambiguous:'「我的中心」有多条可能匹配的记录。',
+  status:'「我的中心」有匹配的座位和时段，但无法确认当前状态有效。',
+}))
+function reservationReply(result:Result) {
+  if(result.state==='blocked' && result.stage==='seat')return '座位被遮挡或无法点击，未提交预约。'
+  if(result.state==='unknown')return (progress.get(result.stage??'')??'预约结果尚未核实。')+
+    (checks.get(result.reason??'')??'未能读取「我的中心」的预约列表。')+'没有重复提交。'
+  return Object.hasOwn(messages,result.state)?messages[result.state]:uncertain
+}
 export async function booking(text:string, kind:'book'|'preference', options:CompanionTurnOptions, channel='main') {
   const initial = policy()
   const check=()=>{
@@ -132,7 +154,7 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
   const unmet:string[]=preferences.filter(([,key])=>plan.preferences.includes(key)&&!preview.matches?.includes(key)).map(([label])=>label)
   if(plan.seats.length && !plan.seats.includes(preview.code)) unmet.push('指定座号')
   const detail=slot+(unmet.length?' · 未核实或未满足 '+unmet.join('、'):'')
-  let submitted=false
+  let requested=false
   try {
     check()
     if (unmet.length && /必须|只要|只选|只订|只能/u.test(text)) return '无法满足或核实指定条件（'+unmet.join('、')+'），没有提交预约。'
@@ -142,15 +164,17 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
     })
     check()
     if(!approved) return '没有提交预约。'
-    submitted=true
+    requested=true
     const result=await session.request<Result>({kind:'reserve',ticket:preview.ticket,confirmed:true})
-    if(result.state==='verified' && result.day===plan.day && result.code===preview.code && result.time===preview.time)
-      return '已预约 '+subject+'，'+slot+'。'
-    return messages[result.state]??uncertain
+    if(result.state==='verified' && result.source==='center' && result.day===plan.day && result.code===preview.code && result.time===preview.time)
+      return '「我的中心」已核实，已预约 '+subject+'，'+slot+'。'
+    return reservationReply(result)
   } catch(error) {
-    if(submitted) return uncertain
+    if(requested && (error as {browserCode?:string})?.browserCode==='BROWSER_STALE')
+      return '预约预览已失效，没有重复提交。请重新选择座位。'
+    if(requested) return uncertain
     throw error
   } finally {
-    if(!submitted) await session.request({kind:'discard',ticket:preview.ticket}).catch(()=>undefined)
+    if(!requested) await session.request({kind:'discard',ticket:preview.ticket}).catch(()=>undefined)
   }
 }
