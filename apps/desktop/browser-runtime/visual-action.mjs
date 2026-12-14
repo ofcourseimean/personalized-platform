@@ -56,12 +56,12 @@ function resolveTarget({nodes,focus,root,info},input) {
       if (hit({x,y})!==index) return
     }
   }
-  return {index,ref}
+  return {index,ref,rect:nodes[index].rect,drawing:node.matches('canvas,svg') || !!node.querySelector('canvas,svg')}
 }
 
 // Even a user-approved coordinate must hit one unmasked, permitted element.
 // Re-use the ordinary control classifier for links/buttons at dispatch.
-export async function visualGesture(page,frame,request,observation) {
+export async function visualGesture(page,frame,request,observation,guard,watchDrawing) {
   const input=pointer(frame.info,request)
   const check=()=>frame.frame.evaluate(resolveTarget,input).catch(()=>null)
   const target=await check()
@@ -76,13 +76,21 @@ export async function visualGesture(page,frame,request,observation) {
     if (!live || live.index!==target.index) throw Error('BROWSER_STALE')
   }
   await verify()
+  const unchanged=target.drawing&&request.action!=='hover' ? await watchDrawing(target.rect) : null
   return async()=>{
     if (input.key) return page.keyboard.press(input.key)
     const {start,end}=input
     await page.mouse.move(start.x,start.y)
     if (request.action==='hover') return
+    // Drawings can change their internal targets without replacing a DOM node.
+    // A changed preview consumes this gesture. Never continue on a new frame.
+    if (unchanged) {
+      guard()
+      if (!await unchanged()) return 'moved'
+    }
     // Moving the cursor can open a menu or obscure the actual target.
     await verify()
+    guard()
     await page.mouse.down()
     try {
       if (end) await page.mouse.move(end.x,end.y,{steps:16})

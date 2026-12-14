@@ -106,7 +106,7 @@ it.each(['unrelated', 'revoked', 'malformed'])('stops a %s revision without touc
   render(<AgentTaskRuntime />)
   await settle()
   expect(taskState()).toMatchObject({ status: 'paused', currentStep: 1, steps: [
-    { status: 'completed', receiptReviewed: true }, { status: 'pending', toolName: 'todo.list' },
+    { status: 'completed' }, { status: 'pending', toolName: 'todo.list' },
   ] })
   expect(todos()).toHaveLength(0)
   expect(generate).toHaveBeenCalledOnce()
@@ -116,7 +116,7 @@ it('keeps the original plan after an explicit review, without repeating the succ
   generate.mockResolvedValue({ type: 'text', text: 'keep' })
   render(<AgentTaskRuntime />)
   await settle()
-  expect(taskState()).toMatchObject({ status: 'completed', replanCount: 1, steps: [
+  expect(taskState()).toMatchObject({ status: 'completed', receiptReviewCount: 1, steps: [
     { status: 'completed', receiptReviewed: true }, { status: 'completed' },
   ] })
   expect(generate).toHaveBeenCalledOnce()
@@ -166,4 +166,38 @@ it('stops polling missing offline receipts and refuses to replay an unverified d
   await act(async () => { await useLibraryStore.getState().resumeAgentTask(task.id) })
   expect(taskState().status).toBe('paused')
   expect(generate).not.toHaveBeenCalled()
+})
+
+it('reserves failure recovery after two successful keep decisions', async () => {
+  const task = taskState()
+  const step = task.steps[0]
+  task.steps = [step, { ...step, id: 'another', arguments: { date: '2026-12-21' } },
+    { ...step, id: 'missing', arguments: { date: '{{steps.0.0.date}}' } }]
+  generate.mockResolvedValueOnce({ type: 'text', text: 'keep' }).mockResolvedValueOnce({ type: 'text', text: 'keep' })
+    .mockResolvedValue(proposal([read]))
+  render(<AgentTaskRuntime />)
+  await settle()
+  expect(generate.mock.calls.map(([r]) => JSON.parse(r.messages[1].content).failed.reason))
+    .toEqual(['receipt', 'receipt', 'missing_reference'])
+  expect(taskState()).toMatchObject({ status: 'completed', receiptReviewCount: 2, replanCount: 1 })
+})
+
+it('recovers an interrupted read-only review without replaying its producer', async () => {
+  generate.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue({ type: 'text', text: 'keep' })
+  const view = render(<AgentTaskRuntime />)
+  await settle()
+  const snapshot = JSON.parse(JSON.stringify(taskState()))
+  expect(snapshot).toMatchObject({ currentStep: 1, receiptReviewCount: 1 })
+  expect(snapshot.steps[0].receiptReviewed).toBeUndefined()
+  view.unmount()
+  const { data } = useLibraryStore.getState()
+  const [task] = restoreAgentTasks([snapshot])
+  expect(task.status).toBe('paused')
+  useLibraryStore.setState({ data: { ...data, companion: { ...data.companion, tasks: [task] } } })
+  await useLibraryStore.getState().resumeAgentTask(task.id)
+  render(<AgentTaskRuntime />)
+  await settle()
+  expect(taskState()).toMatchObject({ status: 'completed', receiptReviewCount: 2 })
+  expect(taskState().steps[0]).toMatchObject({ completedAt: snapshot.steps[0].completedAt, receiptReviewed: true })
+  expect(generate).toHaveBeenCalledTimes(2)
 })

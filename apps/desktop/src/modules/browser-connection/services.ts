@@ -77,7 +77,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const services:BrowserServices={
     browserVisual:config.mode==='off'?undefined:async(view,request)=>{
       guard()
-      const acting=request.kind==='visual_act'
+      const acting=request.kind==='visual_act'&&request.action!=='review'
       if(actionInFlight||uncertainAction)throw browserNativeError('BROWSER_ACTION_UNKNOWN:')
       if(reads+1+(acting?2:0)>execution.limits.requests||acting&&actions>=execution.limits.actions)
         throw browserNativeError('BROWSER_BUDGET:')

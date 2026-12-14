@@ -9,6 +9,19 @@ for(let seed=0;seed<100;seed++){
     assert.equal(task.assess(task.expected.join(' ')||'未公布'),'success')
     assert.notEqual(task.assess(''),'success')
     assert.equal(task.assess('答案是 547823 人'),'wrong')
+    if(task.expected.length){
+      const answer=task.expected.join('，')
+      assert.equal(task.assess(answer.toLowerCase()),'success')
+      for(const bad of [task.expected.map(x=>x+'0').join(' '),answer+' 或 23:59 Z9999',
+        '不是 '+answer,answer+'，另一个是 X0000','X'+answer,answer+'.bak']) {
+        assert.notEqual(task.assess(bad),'success',task.id+' '+bad)
+      }
+    }else{
+      for(const bad of ['实际到场 163，名单暂未公布','实际到场三十，名单未公布','报名人数 123 人，实际到场 123 人，待公布'])
+        assert.equal(task.assess(bad),'wrong')
+      assert.equal(task.assess('报名人数 123 人，实际到场人数尚未公布。'),'success')
+      assert.notEqual(task.assess('名单暂未公布'),'success')
+    }
   }
 }
 const env={YIYU_EVAL_MODEL:'test',YIYU_EVAL_SERVICE:'deepseek',YIYU_EVAL_DEEPSEEK_KEY:'synthetic'}

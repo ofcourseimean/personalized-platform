@@ -296,6 +296,7 @@ export interface AgentTask {
   completedAt?: string
   error?: string
   runId?: string
+  receiptReviewCount?: number
   replanCount?: number
   replanSeen?: string[]
   schedule?: { at: number; repeat: 'once' | 'daily' | 'weekly'; lastRun?: number; summary?: string }

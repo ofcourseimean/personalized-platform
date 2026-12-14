@@ -70,6 +70,22 @@ try {
     await assert.rejects(()=>act(ref,shot,action.action,action),/ACTION_BLOCKED|ARGUMENT/)
   }
   assert.ok(!await page.evaluate(()=>window.deleted))
+  const proof=await capture(ref)
+  const observed=engine.observations.get(tabId)
+  observed.created-=61000
+  assert.deepEqual(await act(ref,proof,'review',{}),{actionStatus:'reviewed',changed:false})
+  await assert.rejects(()=>act(ref,proof,'review',{}),/STALE/)
+  await assert.rejects(()=>capture(ref),/STALE/)
+  observed.created+=61000
+  const expired=await capture(ref)
+  const now=Date.now
+  try {
+    Date.now=()=>now()+121000
+    await assert.rejects(()=>act(ref,expired,'review',{}),/STALE/)
+  } finally { Date.now=now }
+  const changed=await capture(ref)
+  await page.evaluate(()=>chart.style.background='#0f0')
+  await assert.rejects(()=>act(ref,changed,'review',{}),/STALE/)
   const original=await capture(ref)
   await page.evaluate(()=>chart.style.background='#f20')
   await assert.rejects(()=>act(ref,original,'click',{targetId:2}),/STALE/)
@@ -87,12 +103,22 @@ try {
   })
   await assert.rejects(()=>act(ref,covered,'click',{targetId:2}),/STALE/)
   await page.evaluate(()=>document.getElementById('cover').remove())
-  const shot=await capture(ref,{x:0.125,y:0.125,width:0.5,height:0.5})
+  await page.mouse.move(10,500)
+  await page.evaluate(()=>{
+    chart.addEventListener('pointermove',()=>{chart.style.background='#00f'},{once:true})
+    chart.onmousedown=()=>window.pressed=true
+  })
+  const dynamic=await capture(ref)
+  assert.deepEqual(await act(ref,dynamic,'click',{targetId:2}),{actionStatus:'moved',changed:true})
+  assert.equal(await page.evaluate(()=>!!window.pressed),false)
+  await assert.rejects(()=>act(ref,dynamic,'click',{targetId:2}),/STALE/)
+  const renewed=await observe()
+  const shot=await capture(renewed,{x:0.125,y:0.125,width:0.5,height:0.5})
   assert.equal(shot.width,400)
   assert.equal(shot.height,300)
   assert.equal(shot.candidates[0].role,'canvas')
-  assert.deepEqual(await act(ref,shot,'click',{x:0.25,y:0.5}),{actionStatus:'dispatched',changed:true})
-  await assert.rejects(()=>act(ref,shot,'click',{x:0.25,y:0.5}),/STALE/)
+  assert.deepEqual(await act(renewed,shot,'click',{x:0.25,y:0.5}),{actionStatus:'dispatched',changed:true})
+  await assert.rejects(()=>act(renewed,shot,'click',{x:0.25,y:0.5}),/STALE/)
   await assert.rejects(()=>capture(ref),/STALE/)
   assert.equal(await page.evaluate(()=>counters.click),1)
   for(const action of [{action:'hover',targetId:1},{action:'drag',targetId:2,toX:0.4,toY:0.3},

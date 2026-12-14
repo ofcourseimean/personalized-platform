@@ -7,7 +7,7 @@ import { assertExternalAiAllowed } from '../../trust/trustPolicy'
 import { buildAgentContext } from '../agent/context'
 import { AgentPermissionEngine, type AgentPermissionEnvironment } from '../agent/permission'
 import { resolveAuthorizedTaskArguments, TaskActionConfirmationRequired } from '../agent/taskActionRegistry'
-import { proposeReadSuffix, taskReplanLimit } from '../agent/taskReplan'
+import { proposeReadSuffix, remainingReplans } from '../agent/taskReplan'
 import { revisionWindow } from '../agent/taskRevision'
 import { taskReadFingerprint } from '../agent/taskArguments'
 import type { AgentToolDefinition } from '../agent/types'
@@ -21,7 +21,11 @@ function authority(environment: AgentPermissionEnvironment) {
 export async function tryReplanningTask(run: TaskRun, index: number, tools: AgentToolDefinition[], readEnvironment: () => AgentPermissionEnvironment, cause: { receipt: true } | { error: unknown }) {
   const task = run.current()
   const error = 'error' in cause ? cause.error : undefined
-  if (task.schedule || (task.replanCount ?? 0) >= taskReplanLimit(task, index, tools) || error instanceof TaskAccessDenied
+  const receipt = 'receipt' in cause
+  const remaining = remainingReplans(task, index, tools)
+  // Even an interrupted review can never consume a recovery attempt.
+  const attempts = (receipt ? task.receiptReviewCount : task.replanCount) ?? 0
+  if (task.schedule || !(receipt ? remaining.receiptReviews : remaining.replans) || error instanceof TaskAccessDenied
     || error instanceof TaskStepBlocked || error instanceof TaskActionConfirmationRequired) return false
   const data = useLibraryStore.getState().data
   const config = data.companion.provider
@@ -41,7 +45,12 @@ export async function tryReplanningTask(run: TaskRun, index: number, tools: Agen
       seen.add(taskReadFingerprint(failed.toolName!, resolved))
     } catch { /* A missing prior result is also eligible for a new plan. */ }
   }
-  await run.commit({ replanCount: (task.replanCount ?? 0) + 1, replanSeen: [...seen], error: '正在核对后续步骤…' })
+  // On restart currentStep still points past the completed producer. The
+  // absence of receiptReviewed permits another bounded, read-only review.
+  await run.commit({
+    currentStep: index, error: '正在核对后续步骤…',
+    ...(receipt ? { receiptReviewCount: attempts + 1 } : { replanCount: attempts + 1, replanSeen: [...seen] }),
+  })
   const checkAllowed = () => {
     if (run.current().steps !== task.steps) throw new Error('原任务已改变。')
     const live = useLibraryStore.getState().data
@@ -64,7 +73,8 @@ export async function tryReplanningTask(run: TaskRun, index: number, tools: Agen
       }),
     }), signal)
     checkAllowed()
-    await run.commit({ steps, currentStep: index, error: undefined })
+    const reviewed = receipt ? steps.map((step, i) => i === index - 1 ? { ...step, receiptReviewed: true } : step) : steps
+    await run.commit({ steps: reviewed, currentStep: index, error: undefined })
     return true
   } catch {
     run.current()

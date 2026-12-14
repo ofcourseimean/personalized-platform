@@ -76,7 +76,11 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
         : undefined
     return { objective: 'page', creator, candidates, origins: clarification ? [] : candidates, ...(clarification ? { clarification } : {}) }
   }
-  const objective = browserObjective(message, companion.name)
+  // An imperative gesture on an explicitly named, authorized site can start
+  // observation without a separate search verb. Never infer it from URL text.
+  const gesture = explicit.length === 1 && sites.includes(explicit[0])
+    && /^(?:(?:请|帮我|替我)\s*)*(?:(?:在|到|去)?\s*@+\s*(?:上|里)?[，,：:\s]*)?(?:点击|点开|悬停|拖动|拖拽|滚动|展开|切换|\b(?:click|hover|drag|scroll)\b)/iu.test(parsed.namesOnly.replaceAll('\0','@').trim())
+  const objective = browserObjective(message, companion.name) ?? (gesture ? 'page' : undefined)
   if (!objective) return
   if (parsed.invalid) return { objective, origins: [], candidates: [], clarification: '请提供不带账号、密码或端口的HTTPS页面链接；不会从无效链接回退猜测其他账号。' }
   if (parsed.multipleEntries.size) return { objective, origins: [], candidates: explicit, clarification: '你给出了同一网站的多个页面。请先指定一个要核对的页面，我会按该页面的授权范围读取。' }

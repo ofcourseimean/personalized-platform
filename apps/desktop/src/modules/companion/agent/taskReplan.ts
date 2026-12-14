@@ -16,6 +16,19 @@ export function taskReplanLimit(task: AgentTask, index: number, tools: AgentTool
     && step.status === 'completed' && !step.blocked && !step.dispatchPending && step.result !== undefined)
   return Math.min(5, 2 + Math.floor(reads.length / 3))
 }
+// Preserve the original total ceiling. Reviews may use at most three of
+// five requests, leaving at least two chances for actual failure recovery.
+export function remainingReplans(task: AgentTask, index: number, tools: AgentToolDefinition[]) {
+  const limit = taskReplanLimit(task, index, tools)
+  const reviews = task.receiptReviewCount ?? 0
+  const recoveries = task.replanCount ?? 0
+  const total = 5 - reviews - recoveries
+  return {
+    receiptReviews: Math.max(0, Math.min(limit - reviews, 3 - reviews, total)),
+    replans: Math.max(0, Math.min(limit - recoveries, total)),
+  }
+}
+
 const proposalTool: AgentToolDefinition = {
   name: 'task.replace_read_steps',
   description: '在失败位置替换有限个未完成只读步骤。已经完成的步骤和其他原始步骤保持不变。',
@@ -123,7 +136,8 @@ export async function proposeReadSuffix(input: ReplanInput): Promise<AgentTaskSt
       { role: 'user', content: JSON.stringify({
         goal: task.goal,
         failed: { index, tool: original.toolName, reason: input.failure },
-        remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32, replans: Math.max(0, taskReplanLimit(task, index, tools) - (task.replanCount ?? 0)) },
+        remaining: { replace: window.count, additions: maxEditedSteps, planSteps: 32,
+          ...remainingReplans(task, index, tools) },
         revision: { replace: revision.editable.length, candidates: revision.candidates.map(tool => ({
           name: tool.name, description: tool.description, schema: tool.inputSchema, requiresReview: revisionWrite(tool),
         })) },

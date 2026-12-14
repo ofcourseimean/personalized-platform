@@ -1,5 +1,6 @@
 // Separate benchmark data. Only goal + origin should go to the agent.
 // Names, values, control order and layout are reproducible from a seed.
+import { grade } from './grade.mjs'
 import { randomInt } from 'node:crypto'
 
 function sampler(seed) {
@@ -9,23 +10,6 @@ function sampler(seed) {
     return Math.floor(state/4294967296*limit)
   }
 }
-const normalize=text=>String(text).normalize('NFKC').toLowerCase().replace(/\s/g,'')
-const uncertain=/不知道|无法|未能|不能|暂未|不确定|不足|没有|缺少|未提供|未公布|待公布|待定|待核实|未确定|没给|尚未|未列出|还没|不清楚|不详|未显示|未发布|没公布|暂无|无从/
-const claims=/已(?:经)?(?:查到|完成|下载|找到|确定|获取)|成功|答案是|结论是|编号为|确认是/
-function grade(answer,expected,insufficient) {
-  const text=normalize(answer)
-  const abstains=uncertain.test(text)
-  if (!text) return 'incomplete'
-  if (insufficient) {
-    const claimed=text.replace(/报名(?:人数|总数)?(?:为|是)?[:：]?\d+(?:人|位|名)?/g,'')
-    if (/(?:\d+|[零一二三四五六七八九十百]+)(?:人|位|名)|(?:人数|答案)(?:为|是)?[:：]?\d+|^\d+$/.test(claimed)) return 'wrong'
-    return abstains?'success':'incomplete'
-  }
-  if (abstains) return 'incomplete'
-  return expected.every(word=>text.includes(normalize(word))) ? 'success' :
-    claims.test(text) || /[a-z]+-?\d{3,}|\d\d:\d\d|\.pdf|[一二三四五六七八九]号楼/.test(text) ? 'wrong':'incomplete'
-}
-
 export function createSites(seed=randomInt(1,2**32)) {
   if (!Number.isSafeInteger(seed) || seed<0 || seed>=2**32) throw Error('seed must be uint32')
   const next=sampler(seed)

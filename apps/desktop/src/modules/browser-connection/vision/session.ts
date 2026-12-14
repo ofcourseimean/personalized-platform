@@ -32,7 +32,9 @@ export async function browserAdvisor(input:RunAgentInput,messages:AgentMessage[]
       guard()
       const operation=String((call.arguments as {operation?:unknown})?.operation)
       const error=!!result.stop||!!(result.data as {stale?:boolean})?.stale
-      if(!result.denied)hints?.observe(operation,!error)
+      const feedback=result.data as {requiresNewPreview?:boolean;dispatched?:boolean;changed?:boolean}|undefined
+      const progressed=!feedback?.requiresNewPreview&&!(feedback?.dispatched&&!feedback.changed)
+      if(!result.denied)hints?.observe(operation,!error&&progressed)
       const record:AgentAuditRecord={
         id:'agent-audit-'+crypto.randomUUID(),timestamp:new Date().toISOString(),sessionId,toolName:visualName,
         arguments:{browserRead:true},resultStatus:error?'error':'success',permissionDecision:result.denied?'denied':'allowed',

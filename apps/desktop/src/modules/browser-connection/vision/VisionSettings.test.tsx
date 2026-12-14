@@ -3,7 +3,7 @@ import { cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react'
 import { createSeedLibrary } from '../../../domain/seed'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { VisionSettings } from './VisionSettings'
-import { defaultConfig,endpoints,loadVision,validConfig } from './config'
+import { defaultConfig,endpoints,loadVision,saveVision,validConfig } from './config'
 const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}))
 vi.mock('@tauri-apps/api/core',()=>({invoke}))
 vi.mock('../../../infrastructure/companionProvider',()=>({hasCompanionKey:async()=>true}))
@@ -37,4 +37,14 @@ it('switches accounts without copying the conversation key and tests only a synt
   expect(screen.queryByLabelText(/使用当前 DeepSeek/)).toBeNull()
   expect(validConfig({...defaultConfig,endpoint:endpoints.OpenAI,reuseCompanionKey:true})).toBe(false)
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith('managed_browser_vision_key',{endpoint:endpoints.OpenAI,action:'has'}))
+})
+
+it.each(['off','local'])('can switch to %s despite an invalid hidden draft',mode=>{
+  saveVision({...defaultConfig,mode:'model'})
+  render(<VisionSettings/>)
+  fireEvent.change(screen.getByLabelText('模型 ID'),{target:{value:'invalid id'}})
+  fireEvent.change(screen.getByLabelText('网页视觉辅助'),{target:{value:mode}})
+  expect(screen.queryByLabelText('模型 ID')).toBeNull()
+  fireEvent.click(screen.getByText('保存设置'))
+  expect(loadVision()).toMatchObject({mode,model:defaultConfig.model})
 })

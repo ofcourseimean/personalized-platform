@@ -74,16 +74,46 @@ async function dispatch(engine,request) {
     }
     guard()
     await protectLoginRedirects(page,origin)
+    const review=request.action==='review'
     fresh=await captureFrame(page,origin,prior.info.clip,observed)
     if (fresh.hash!==prior.hash || !await sameFrame(prior.frame,fresh.frame)) stale()
-    const gesture=await visualGesture(page,fresh,request,observed)
+    guard()
+    if (review) {
+      if (['key','targetId','x','y','toX','toY'].some(k=>request[k]!=null)) throw Error('BROWSER_ARGUMENT')
+      return {actionStatus:'reviewed',changed:false}
+    }
+    // Sample the drawing before the full approved preview is revalidated.
+    // Its clipped rectangle excludes unrelated hover styles elsewhere.
+    const watchDrawing=async rect=>{
+      const digest=async()=>{
+        guard()
+        const sample=await captureFrame(page,origin,rect,observed)
+        try { return sample.hash }
+        finally { await sample.frame.dispose().catch(()=>{}) }
+      }
+      const baseline=await digest()
+      const bound=await captureFrame(page,origin,prior.info.clip,observed)
+      try {
+        if (bound.hash!==prior.hash || !await sameFrame(prior.frame,bound.frame)) stale()
+      } finally { await bound.frame.dispose().catch(()=>{}) }
+      return async()=>{
+        if (await digest()!==baseline) return false
+        await new Promise(resolve=>setTimeout(resolve,50))
+        return await digest()===baseline
+      }
+    }
+    const gesture=await visualGesture(page,fresh,request,observed,guard,watchDrawing)
     guard()
     page.on('popup',capturePopup)
     reads=trackPageReads(page,origin)
     engine.readOnlyAction=true
     engine.readOnlyPages.add(page)
     started=true
-    await gesture()
+    if (await gesture()==='moved') {
+      guard()
+      if (popups.size) throw Error('BROWSER_ACTION_UNKNOWN')
+      return {actionStatus:'moved',changed:true}
+    }
     await settlePage(page,{minimum:350,timeout:4500,quiet:reads.quiet})
     if (popups.size || !await permittedDocument(page,origin)) throw Error('BROWSER_ACTION_UNKNOWN')
     const moved=page.url()!==observed.url || observed.navigation.revision!==engine.navigation.revision(page)

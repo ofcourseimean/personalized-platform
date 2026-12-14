@@ -27,7 +27,10 @@ export function VisionSettings(){
   },[endpoint,mode,reuseCompanionKey])
   function change(patch:Partial<typeof value>){
     tell('');askTest(false)
-    edit({...value,...patch})
+    const next={...value,...patch}
+    // Hidden drafts must never prevent revoking model access.
+    if(next.mode!=='model'&&!validConfig(next))edit({...loadVision(),mode:next.mode,learn:next.learn})
+    else edit(next)
     if(patch.endpoint!==undefined||patch.mode!==undefined||patch.reuseCompanionKey!==undefined){setSecret('');mark(false)}
   }
   async function probe(){

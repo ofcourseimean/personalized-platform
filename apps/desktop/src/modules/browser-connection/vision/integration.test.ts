@@ -31,6 +31,7 @@ beforeEach(()=>{
       imageBase64:'PRIVATE-IMAGE',masked:1,changed:clicked,candidates:[]}
     if(cmd==='managed_browser_vision')return {targets:[{label:'PRIVATE-LABEL',x:.44,y:.62}],evidence:clicked?'区域编号 Z128':'蓝色区域'}
     if(cmd==='managed_browser_workflow'&&r.kind==='visual_act'){
+      if(r.action==='review')return {actionStatus:'reviewed',changed:false}
       clicked=true
       return {actionStatus:'dispatched',changed:true}
     }

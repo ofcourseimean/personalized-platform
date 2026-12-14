@@ -11,6 +11,7 @@
     "hub:test": "pnpm --filter @yiyu/sync-hub test",
     "tauri:dev": "pnpm --filter @yiyu/desktop tauri:dev",
     "agent:unseen": "node scripts/unseen/run.mjs",
+    "agent:unseen:desktop": "node scripts/unseen/desktop.mjs",
     "agent:benchmark": "node scripts/agent-benchmark.mjs",
     "test": "pnpm --filter @yiyu/desktop test",
     "verify:quick": "node scripts/project-gates.mjs quick",

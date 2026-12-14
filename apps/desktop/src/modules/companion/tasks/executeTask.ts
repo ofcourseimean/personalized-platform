@@ -175,11 +175,6 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
         const available = createTaskActions().definitions()
         const producer = available.find(tool => tool.name === prior.toolName)
         if (prior.action === 'wait_until' || producer && (taskReadCanPlan(producer) || ['device.run', 'device.task_status'].includes(producer.name))) {
-          // Persist the review boundary before asking. A restored task cannot
-          // reissue the completed call while awaiting a proposal.
-          await run.commit({
-            currentStep: index, steps: latest.steps.map(item => item === prior ? { ...item, receiptReviewed: true } : item),
-          })
           if (await tryReplanningTask(run, index, available, currentPermissionEnvironment, { receipt: true })) {
             index--
             continue

@@ -87,6 +87,9 @@ impl Action {
         };
         let no_end = self.to_x.is_none() && self.to_y.is_none();
         match self.action.as_str() {
+            "review" => {
+                no_end && self.target_id.is_none() && self.x.is_none() && self.y.is_none() && self.key.is_none()
+            }
             "hover" | "click" => target && no_end && self.key.is_none(),
             "drag" => {
                 target
@@ -226,10 +229,15 @@ impl<'a> Screenshot<'a> {
     }
 }
 
-pub fn valid_action_result(data: &Value) -> bool {
-    data.as_object().is_some_and(|v| v.len() == 2)
-        && data["actionStatus"] == "dispatched"
-        && data["changed"].is_boolean()
+pub fn valid_action_result(request: &Action, data: &Value) -> bool {
+    if !data.as_object().is_some_and(|v| v.len() == 2) || !data["changed"].is_boolean() {
+        return false;
+    }
+    match (request.action.as_str(), data["actionStatus"].as_str()) {
+        ("review", status) => status == Some("reviewed") && data["changed"] == false,
+        ("click" | "drag", Some("moved")) => data["changed"] == true,
+        (_, status) => status == Some("dispatched"),
+    }
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]

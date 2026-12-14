@@ -150,7 +150,7 @@ pub async fn managed_browser_workflow(
             expected_epoch,
             json!({"kind":"workflow","request":request}),
         )?;
-        if matches!(request, Workflow::VisualAct(_)) && !visual::valid_action_result(&data) {
+        if matches!(&request, Workflow::VisualAct(action) if !visual::valid_action_result(action, &data)) {
             return Err("BROWSER_ACTION_UNKNOWN:".into());
         }
         if !data.is_object()
@@ -188,8 +188,17 @@ mod tests {
         req.as_object_mut().unwrap().remove("clip");
         req["kind"] = json!("visual_act");
         req["ticket"] = json!("11111111-1111-1111-1111-111111111111");
-        req["action"] = json!("drag");
+        req["action"] = json!("review");
         req["confirmed"] = json!(true);
+        assert!(allowed(&req, &config));
+        let Workflow::VisualAct(review) = serde_json::from_value(req.clone()).unwrap() else {
+            panic!("expected visual review");
+        };
+        assert!(visual::valid_action_result(&review, &json!({"actionStatus":"reviewed","changed":false})));
+        assert!(!visual::valid_action_result(&review, &json!({"actionStatus":"dispatched","changed":false})));
+        req["targetId"] = json!(1);
+        assert!(!allowed(&req, &config));
+        req["action"] = json!("drag");
         req["targetId"] = json!(1);
         assert!(!allowed(&req, &config));
         req["toX"] = json!(0.5);

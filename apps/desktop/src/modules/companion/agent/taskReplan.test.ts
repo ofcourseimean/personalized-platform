@@ -4,7 +4,7 @@ import type { AgentTaskStep } from '../../../domain/models'
 import { buildAgentAccess, buildAgentContext } from './context'
 import { AgentPermissionEngine } from './permission'
 import { createAgentTaskFromDraft, type AgentTaskStepDraft } from './taskPlan'
-import { proposeReadSuffix, taskReplanLimit } from './taskReplan'
+import { proposeReadSuffix, remainingReplans, taskReplanLimit } from './taskReplan'
 import { taskReadFingerprint } from './taskArguments'
 import { createCompanionToolRegistry } from './tools'
 import type { AgentModelRequest, AgentModelResponse } from './types'
@@ -87,6 +87,10 @@ it('earns bounded replans only from completed reads with results', () => {
   task.steps[1].dispatchPending = true
   expect(taskReplanLimit(task, 3, tools)).toBe(2)
   expect(taskReplanLimit(task, 12, tools)).toBe(5)
+  task.receiptReviewCount = 3
+  expect(remainingReplans(task, 12, tools)).toEqual({ receiptReviews: 0, replans: 2 })
+  task.replanCount = 2
+  expect(remainingReplans(task, 12, tools)).toEqual({ receiptReviews: 0, replans: 0 })
 })
 
 it('cannot borrow a scope from a later step outside the actual replacement',async()=>{

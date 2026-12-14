@@ -18,6 +18,7 @@ export class VisualTurn {
   private current?:Active
   private sequence=0
   private attempts=0
+  private moved=false
   private models=0
   private readonly config:VisionConfig
   private readonly invoke:VisionInvoke
@@ -76,7 +77,7 @@ export class VisualTurn {
     this.current=active
     return {data:{frame:++this.sequence,changed:image.changed,masked:image.masked,
       ...(operation==='inspect'?{accessibility:image.structure??[]}:{}),
-      targets:active.targets.map((t,i)=>publicTarget(t,i,this.goal)),canReview:!!active.evidence}}
+      targets:active.targets.map((t,i)=>publicTarget(t,i,this.goal,active.targets)),canReview:!!active.evidence}}
   }
   async run(view:View,call:AgentToolCall):Promise<Outcome>{
     const tool=this.tool(view)
@@ -102,9 +103,11 @@ export class VisualTurn {
         const confirmed=await this.approve(active,{title:'图中信息符合本次查询吗？',accept:'我已核对',
           detail:this.goal+'\n'+view.origin+' · 图中候选内容\n'+active.evidence})
         if(!confirmed)return declined
-        const fresh=await this.invoke<Capture>(view,{kind:'visual_capture',...(active.clip?{clip:active.clip}:{})})
+        const fresh=await this.invoke<{actionStatus:string;changed:boolean}>(view,{
+          kind:'visual_act',action:'review',ticket:active.image.ticket,confirmed:true,
+        })
         this.check()
-        if(fresh.observationId!==view.observationId||fresh.imageBase64!==active.image.imageBase64)return obsolete
+        if(fresh.actionStatus!=='reviewed'||fresh.changed!==false)return obsolete
         return {verified:'你已核对本次图像。识别内容为「'+active.evidence+'」'}
       }
       const start=active.targets[Number(args.target)-1],end=active.targets[Number(args.to)-1]
@@ -117,6 +120,11 @@ export class VisualTurn {
       sent=true
       const result=await this.invoke<{actionStatus:string;changed:boolean}>(view,proposal)
       this.check()
+      if(result.actionStatus==='moved'){
+        if(this.moved)return {stop:'图形在鼠标移入后持续变化，未按下鼠标。请接手核对。'}
+        this.moved=true
+        return {data:{hovered:true,dispatched:false,requiresNewPreview:true},next}
+      }
       if(result.actionStatus!=='dispatched')return {stop:'网页动作结果待核对，没有重发。',uncertain:true}
       return {data:{dispatched:true,changed:result.changed,requiresVerification:true},next}
     }catch(error){

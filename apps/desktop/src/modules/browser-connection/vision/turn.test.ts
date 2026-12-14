@@ -7,7 +7,7 @@ import { AdaptiveTurn } from '../../companion/agent/adaptiveTurn'
 
 const view={origin:'https://unfamiliar.example.org',tabId:3,observationId:'o1'}
 const frame={ticket:'one-use',observationId:'o1',mime:'image/png',imageBase64:'FAKEPRIVATESCREEN',width:800,height:600,
-  changed:false,masked:1,candidates:[{id:7,name:'私人标题',x:.1,y:.2,width:.2,height:.2}]}
+  changed:false,masked:1,candidates:[{id:7,role:'canvas',name:'私人标题',x:.1,y:.2,width:.2,height:.2}]}
 const analysis={targets:[{label:'私人定位',x:.35,y:.47},{label:'图上终点',x:.75,y:.7}],evidence:'内部数字 27'}
 const config={...defaultConfig,mode:'model' as const,model:'vision-test',learn:true}
 const call=(operation:string,args={})=>({id:crypto.randomUUID(),name:'browser.visual',arguments:{operation,...args}})
@@ -133,4 +133,32 @@ it('credits navigation only after observation, excludes raw labels and respects 
   clearHints()
   hints.finish(true)
   expect(hintCount()).toBe(0)
+})
+
+it('exposes only ranked geometry, safe roles and an unambiguous enclosing control',async()=>{
+  const {turn,native}=setup()
+  native.mockResolvedValueOnce({...frame,candidates:[{...frame.candidates[0],role:'canvas',width:.5,height:.5}]})
+  const result=await turn.run(view,call('model'))
+  expect(result.data).toMatchObject({targets:[{rank:1,grid:[5,7],within:3},{rank:2},{role:'canvas'}]})
+  expect(JSON.stringify(result.data)).not.toMatch(/私人|内部|FAKEPRIVATE|one-use|终点/)
+})
+it('requires a new approval after pointer movement changes a drawing and bounds retries',async()=>{
+  const {turn,native,ask}=setup()
+  for(const id of [1,2]){
+    await turn.run(view,call('inspect'))
+    native.mockResolvedValueOnce({actionStatus:'moved',changed:true})
+    const result=await turn.run(view,call('click',{frame:id,target:1}))
+    if(id===1)expect(result).toMatchObject({data:{requiresNewPreview:true,dispatched:false},next:{name:'browser.observe'}})
+    else expect(result.stop).toContain('接手')
+    expect((await turn.run(view,call('click',{frame:id,target:1}))).stop).toBeTruthy()
+  }
+  expect(ask).toHaveBeenCalledTimes(2)
+})
+it('only accepts a verified image receipt bound to the original ticket',async()=>{
+  const {turn,native}=setup()
+  await turn.run(view,call('model'))
+  const result=await turn.run(view,call('review',{frame:1}))
+  expect(native.mock.calls[2][1]).toEqual({kind:'visual_act',action:'review',confirmed:true,ticket:'one-use'})
+  expect(result.verified).toBeUndefined()
+  expect(result.stop).toBeTruthy()
 })

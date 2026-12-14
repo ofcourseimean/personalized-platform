@@ -154,3 +154,12 @@ describe('generic read-only current-page flow',()=>{
     expect(flow.advance(tabs,{success:true,data:{data:[{tabId:42}]}})?.reply).toContain('无法核验')
   })
 })
+
+it('routes explicit gestures to a granted site without inferring a site or granting interaction',()=>{
+  const origin='https://diagram.example.org'
+  const data=companion([origin])
+  expect(resolveBrowserTask('在 '+origin+' 点击左边的区块',data)).toMatchObject({origins:[origin],interactionAllowed:false})
+  for(const text of ['在 '+origin+' 不要点击','为什么点击 '+origin+' 会变色','点击左边的区块',
+    '在 https://other.example.org 点击区块',origin+'/click'])
+    expect(resolveBrowserTask(text,data)).toBeUndefined()
+})
