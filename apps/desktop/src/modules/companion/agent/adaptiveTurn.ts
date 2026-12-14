@@ -47,7 +47,7 @@ export class AdaptiveTurn {
   private requests = 0
   private refreshes = 0
   private failures = 0
-  private failed?:AgentToolDefinition
+  private readonly failed = new Map<string,AgentToolDefinition>()
   private readonly attempted = new Set<string>()
   private readonly scopes = new Set<string>()
   private readonly candidates:AgentToolDefinition[]
@@ -95,13 +95,13 @@ export class AdaptiveTurn {
     if (!taskReadCanPlan(tool) && !externalRead && !fileLookup) return false
     if (!externalRead && !fileLookup) this.scopes.add(tool.scope)
     if (result.success) {
-      if (this.failed?.name === tool.name) this.failed = undefined
+      this.failed.delete(tool.name)
       return false
     }
     if (result.error?.code !== 'ExecutionFailed' || /拒绝|取消|权限|授权|禁用|未开启|未启用|隐私|未允许|已关闭/u.test(result.error.message)
-      || this.failures >= 2 || this.failed && this.failed.name !== tool.name) return false
+      || this.failures >= 2) return false
     this.attempted.add(taskReadFingerprint(call.name,call.arguments))
-    this.failed = tool
+    this.failed.set(tool.name,tool)
     this.failures++
     return true
   }
@@ -115,8 +115,9 @@ export class AdaptiveTurn {
       for(const tool of current)if(['browser.verify','browser.extract','browser.verify_collection'].includes(tool.name))choices.push('verify:'+tool.name)
       if (this.refreshes < 2) choices.push('rescan','wait','wait:content','wait:controls')
     }
+    const pending = [...this.failed.values()]
     const extra = this.candidates.filter(t => this.scopes.has(t.scope) && !current.some(x=>x.name===t.name)
-      && (!this.failed || this.failed.scope===t.scope))
+      && (!pending.length || pending.filter(f=>f.scope===t.scope).length===1))
     choices.push(...extra.map(t=>'read:'+t.name))
     return {
       name:requestName, capability:'read',scope:'none',risk:'read_only',
@@ -135,8 +136,8 @@ export class AdaptiveTurn {
     let data:unknown
     if (need.startsWith('read:')) {
       decision.add = this.candidates.find(t=>t.name===need.slice(5))!
-      decision.replace = this.failed?.name
-      this.failed = undefined
+      decision.replace = [...this.failed.values()].find(t=>t.scope===decision.add!.scope)?.name
+      if(decision.replace)this.failed.delete(decision.replace)
       data = {available:decision.add.name,executed:false}
     } else if(need==='diff') {
       data={changed:this.changed,verified:false}

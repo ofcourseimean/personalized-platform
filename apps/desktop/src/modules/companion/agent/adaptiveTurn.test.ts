@@ -32,13 +32,13 @@ beforeEach(()=>{
 })
 afterEach(()=>{clearBrowserSessions();vi.unstubAllGlobals()})
 
-function reads() {
+function reads(tools=['character.search']) {
   const {data}=useLibraryStore.getState()
   const access=buildAgentAccess(data,[])
   const registry=createCompanionToolRegistry()
   const permissions=new AgentPermissionEngine({policy:{autoAllow:['read']},resourcePermissions:data.companion.permissions,access})
   const run=()=>runAgent({context:buildAgentContext(data,access),services:createAgentApplicationServices(data,access),
-    permissions,registry,provider,history:[],message:'查一下和外婆有关的人物和地点',intent:{mode:'read',tools:['character.search']}})
+    permissions,registry,provider,history:[],message:'查一下和外婆有关的人物和地点',intent:{mode:'read',tools}})
   return {registry,run,data}
 }
 it('recovers a failed read with a model-selected same-scope lookup and requires actual results',async()=>{
@@ -72,14 +72,28 @@ it('can request specific missing information after an empty result',async()=>{
   generate.mockResolvedValueOnce(call('character.search',{query:'未知名字'})).mockResolvedValueOnce(request('filter'))
   expect(await run()).toMatchObject({execution:{phase:'clarifying'},text:expect.stringContaining('筛选条件')})
 })
-function installMail() {
+it('keeps both failed reads pending while the model corrects distinct queries',async()=>{
+  const names=['character.search','place.search']
+  const {registry,run}=reads(names)
+  for(const name of names) {
+    vi.spyOn(registry.lookup(name)!,'execute').mockImplementationOnce(()=>{throw Error('暂不可用')})
+    generate.mockResolvedValueOnce(call(name,{query:'外婆'}))
+  }
+  for(const name of names)generate.mockResolvedValueOnce(call(name,{query:'故乡'}))
+  generate.mockResolvedValueOnce(answer)
+  const result=await run()
+  expect(result.audit.map(e=>[e.toolName,e.resultStatus])).toEqual([
+    ['character.search','error'],['place.search','error'],['character.search','success'],['place.search','success'],
+  ])
+})
+function installMail(pending=0) {
   let moved=false,revision=0
   const actions:string[]=[]
   invoke.mockImplementation(async(command,{request:r})=>{
     if(command==='managed_browser_configure')return {enabled:true,epoch:4,mode:'background'}
     if(command==='managed_browser_workflow')return {rows:moved?[{title:'内部模拟主题',sender:'测试发件人',unread:true}]:[]}
     if(r.kind==='act'){actions.push(r.interaction.elementId);moved=true}
-    const page=()=>({url:mail,tabId:3,observationId:'view'+(++revision),text:'未读 59 收件箱\n私人信息',
+    const page=()=>({url:mail,tabId:3,observationId:'view'+(++revision),loading:revision<=pending,text:'未读 59 收件箱\n私人信息',
       controls:[{id:'inbox',name:'邮件中心',operation:'invoke',region:'sidebar',cell:1},{id:'item',name:'私人信息',operation:'invoke'}]})
     return {verified:true,privateBrowser:true,origin:mail,data:['ensure','tabs'].includes(r.kind)?[{tabId:3}]:
       r.kind==='act'?{actionStatus:'dispatched'}:page()}
@@ -110,4 +124,24 @@ it('refuses a fabricated proof of mail or a click on a message',async()=>{
 it('preserves diagnostic codes but never prints arbitrary exception messages',()=>{
   for(const code of ['BROWSER_PAGE_PENDING','BROWSER_PAGE_OPEN'])expect(localBrowserFailure(browserNativeError(code+':'))).toContain(code)
   expect(localBrowserFailure(Error('登录 private password'))).not.toContain('password')
+})
+
+it('asks once for a bounded fresh observation, then requires a real row',async()=>{
+  const actions=installMail(3)
+  generate.mockResolvedValueOnce(request('rescan'))
+    .mockResolvedValueOnce(call('browser.act',{origin:mail,tabId:3,observationId:'view4',elementId:'inbox',operation:'invoke'}))
+  const result=await sendCompanionTurn('查一下我邮箱里第一封未读邮件是什么')
+  expect(result).toContain('测试发件人 · 内部模拟主题')
+  expect(actions).toEqual(['inbox'])
+  expect(generate.mock.calls[0][0].tools.map((t:{name:string})=>t.name)).toEqual(['agent.request'])
+  expect(JSON.stringify(generate.mock.calls[0][0])).not.toContain('私人信息')
+})
+it('cannot act, switch targets or loop from the recovery decision',async()=>{
+  for(const next of [request('rescan'),request('handoff'),call('browser.act',{origin:mail,tabId:3}),request('read:place.search')]) {
+    const actions=installMail(12)
+    generate.mockClear().mockResolvedValueOnce(next)
+    expect(await sendCompanionTurn('查一下我邮箱里第一封未读邮件是什么')).toContain('仍在加载')
+    expect(actions).toHaveLength(0)
+    expect(generate).toHaveBeenCalledOnce()
+  }
 })

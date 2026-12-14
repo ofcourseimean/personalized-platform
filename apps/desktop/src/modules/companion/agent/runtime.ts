@@ -1,3 +1,4 @@
+import { reconsiderObservation } from './reconsiderObservation'
 import { browserAdvisor } from '../../browser-connection/vision/session'
 import { controlDecision } from './decisionControl'
 import { requireEvidence } from '../../browser-connection/requiredEvidence'
@@ -26,7 +27,7 @@ import { browserTaskPrompt } from '../../browser-connection/taskGoal'
 import { isBrowserConnectionCheck } from '../../browser-connection/taskIntent'
 import { BrowserQueryFlow, browserPurposeBlock, unboundBrowserToolBlock } from '../../browser-connection/queryFlow'
 import { BrowserJourneyFlow, type BrowserOutcome } from '../../browser-connection/journeyFlow'
-import type { BrowserInterruption } from '../../browser-connection/taskInterruption'
+import { browserToolInterruption, type BrowserInterruption } from '../../browser-connection/taskInterruption'
 import { PublicSiteFlow } from '../../browser-connection/publicSiteFlow'
 import { librarySeatOrigin, prepareLibrarySeatQuery } from '../../browser-connection/librarySeats'
 import { AttachmentFlow } from '../../browser-connection/attachmentFlow'
@@ -456,11 +457,19 @@ export async function runAgent(input: RunAgentInput) {
     if (purposeBlock) return finishLocal(purposeBlock, Boolean(browserBlock(call.name)))
     const browserNext = browserFlow?.advance(call, result)
     if (browserNext?.reply) {
+      if (browserNext.reconsider && !formTurn && !input.operation && input.localBrowserReview && toolSteps+1<maxToolSteps) {
+        const retry=await reconsiderObservation(call,browserNext.interruption==='page_pending',messages,generate,input.signal)
+        guard()
+        if(retry){toolSteps++;directAction=browserNext.reconsider;continue}
+      }
       browserInterruption = browserNext.interruption
       return finishLocal(browserNext.reply)
     }
     if (browserNext?.nextCall) {
-      messages.push({ role: 'assistant', content: '', toolCallId: call.id, toolName: call.name, toolCall: call }, toolResultMessage(call, result))
+      // Never carry a loading snapshot into a later model decision.
+      const pending=browserToolInterruption(result)==='page_pending'
+      messages.push({ role: 'assistant', content: '', toolCallId: call.id, toolName: call.name, toolCall: call },
+        toolResultMessage(call,pending ? {success:false,data:{verified:false,loading:true}} : result))
       if (browserNext.instruction) messages.push({ role: 'system', content: browserNext.instruction })
       directAction = browserNext.nextCall
       continue

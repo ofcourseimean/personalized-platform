@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { describeElement, pageText } from './dom.mjs'
+import { describeElement, pageText, peripheralProgress } from './dom.mjs'
 
 const controlLimit = 59 // The engine can add one return control to the bridge's 60-control result.
 const textLimit = 12000
@@ -46,7 +46,7 @@ export async function observe(page, tabId, site, allowActions) {
       owned.add(document)
       if (!await currentDocument(document, site)) continue
       if (frame === frames[0]) mainDocument = document
-      const result = await document.evaluate(pageText)
+      const result = await document.evaluate(pageText,peripheralProgress)
       texts.push(result)
       login ||= result.login
       truncated ||= result.truncated

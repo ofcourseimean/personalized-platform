@@ -1,11 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
-function readiness() {
+import { peripheralProgress } from './dom.mjs'
+
+function readiness(peripheral) {
   const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden' && !node.closest('[hidden],[inert],[aria-hidden="true"]')
   const body = document.body
   if (!body || document.readyState === 'loading' || !visible(body)) return null
   const main = body.querySelector('main,[role="main"]') ?? body
-  const busy = Array.from(body.querySelectorAll('[aria-busy="true"]')).slice(0, 60).some(visible)
+  const busy = Array.from(document.querySelectorAll('[aria-busy="true"]')).some(node=>visible(node) &&
+    (main===body || !visible(main) || !node.matches(peripheral)))
   if (busy) return null
   const marker = node => {
     const text = node.innerText?.trim() ?? ''
@@ -24,7 +27,7 @@ function readiness() {
 }
 
 export async function pageReadiness(page) {
-  return page.evaluate(readiness).catch(() => null)
+  return page.evaluate(readiness,peripheralProgress).catch(() => null)
 }
 
 export async function settlePage(page, { before, grace = 0, minimum = 0, interrupted, quiet, timeout = 8000 } = {}) {

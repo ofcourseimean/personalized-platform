@@ -226,6 +226,25 @@ describe('website purpose choices through companion chat', () => {
 
 describe('finite routing and playback authority', () => {
   const localTime = {timeZone:'Asia/Shanghai',date:'2026-12-12',time:'12:00',weekday:'星期六',period:'中午'} as const
+  it('can classify unfamiliar wording for one granted URL without disclosing or redirecting it',async()=>{
+    const data=setup([courses,rain])
+    const text='在 '+courses+'/private/syllabus 辨认红蓝两组的差异'
+    expect(routeBrowserTurn(text,data,localTime)).toBeUndefined()
+    calls.generate.mockResolvedValueOnce(response({site:1,intent:'read'}))
+    expect(await routeBrowserTurn(text,data,localTime,{localPageIntent:true})).toMatchObject({objective:'page',origins:[courses],explicitPage:true})
+    const outgoing=JSON.stringify(calls.generate.mock.calls[0][0])
+    expect(outgoing).toContain('指定站点:1')
+    expect(outgoing).not.toMatch(/private|syllabus|tsinghua|yuketang/)
+    for(const plan of [{site:2,intent:'read'},{site:1,intent:'review_form'},{site:1},{site:null}]) {
+      calls.generate.mockResolvedValueOnce(response(plan))
+      expect(await routeBrowserTurn(text,data,localTime,{localPageIntent:true})).toBeUndefined()
+    }
+    for(const blocked of ['不要'+text,text+' '+rain,text.replace(courses,hltv),text+' '+courses+'/other']) {
+      expect(routeBrowserTurn(blocked,data,localTime,{localPageIntent:true})).toBeUndefined()
+    }
+    expect(calls.generate).toHaveBeenCalledTimes(5)
+  })
+
   it.each([{route:{mode:'read',tools:['course.list']}},{site:null,route:{mode:'read',tools:['course.list']}}])('publishes a separately validated route without opening any site (%j)', async value => {
     const data=setup([courses])
     calls.generate.mockImplementationOnce(async (request:AgentModelRequest) => {

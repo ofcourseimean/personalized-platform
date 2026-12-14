@@ -1,3 +1,5 @@
+import { pageReadiness } from '../apps/desktop/browser-runtime/page-readiness.mjs'
+import { inspectLogin } from '../apps/desktop/browser-runtime/login-dom.mjs'
 // Isolated synthetic pages only. No browser profile, network or external model.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -141,5 +143,25 @@ try {
   engine.interactions=[site]
   await page.evaluate(()=>document.body.innerHTML='<input type="password">')
   await assert.rejects(()=>capture(before),/ACTION_BLOCKED|STALE/)
+  await page.setContent('<main>本月公告</main><aside><div aria-busy="true" role="progressbar">旧条目</div></aside>')
+  assert.notEqual(await pageReadiness(page),null)
+  const stable=await engine.request({kind:'observe',origin:site,tabId})
+  assert.equal(stable.loading,false)
+  assert.doesNotMatch(stable.text,/旧条目/)
+  for(const html of ['<main aria-busy="true">旧条目</main>','<main>公告</main><dialog open aria-busy="true">旧条目</dialog>',
+    '<main>公告<header><div aria-busy="true" role="progressbar">加载</div></header></main>']){
+    await page.setContent(html)
+    assert.equal(await pageReadiness(page),null)
+  }
+  for (const [fields,status] of [
+    ['<input name="postalCode"><input name="product_code">','none'],
+    ['<input name="postalCode" autocomplete="one-time-code">','needs_user'],
+    ['<input name="productCode" placeholder="验证码">','needs_user'],
+    ['<input name="securityCode">','needs_user'],
+    ['<input type="password"><input name="zipCode">','needs_user'],
+  ]) {
+    await page.setContent(fields)
+    assert.equal((await page.evaluate(inspectLogin)).status,status)
+  }
   console.log('BROWSER_VISUAL_FIXTURE_OK')
 } finally { await engine.close(); await browser.close() }

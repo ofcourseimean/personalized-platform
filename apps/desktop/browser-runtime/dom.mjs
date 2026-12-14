@@ -1,12 +1,17 @@
 export { describeElement } from './control-dom.mjs'
 
-export function pageText() {
+// Both browser-side probes receive this selector explicitly since Playwright
+// serializes their functions without module scope. Only passive peripheral
+// progress indicators can be ignored when there is a separate, visible main.
+export const peripheralProgress=':is(aside,header,footer,[role=complementary]) [role=progressbar]:not(:is(main,[role=main],dialog,[role=dialog],form) *):not(:has(*))'
+
+export function pageText(_root, peripheral=peripheralProgress) {
   const body = document.body
   if (!body) return { text: '', visibleText: '', otherText: '', truncated: false, login: false, loading: true }
   const limit = 12000
   const offscreen = { parts: [], size: 0 }, visible = { parts: [], size: 0 }
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-  const excluded = 'script,style,noscript,template,input,textarea,select,[contenteditable],[hidden],[inert],[aria-hidden="true"]'
+  const excluded = '[aria-busy=true],script,style,noscript,template,input,textarea,select,[contenteditable],[hidden],[inert],[aria-hidden="true"]'
   const sampled = new WeakMap()
   const render = parent => {
     if (sampled.has(parent)) return sampled.get(parent)
@@ -56,7 +61,9 @@ export function pageText() {
     && !item.closest('[hidden],[inert],[aria-hidden="true"]')
     && !['hidden', 'collapse'].includes(getComputedStyle(item).visibility)
   const password = [...document.querySelectorAll('input[type="password"]')].some(rendered)
-  const busy = [...document.querySelectorAll('[aria-busy="true"]')].slice(0, 60).some(rendered)
+  const main=body.querySelector('main,[role=main]')
+  const busy = [...document.querySelectorAll('[aria-busy="true"]')].some(node=>rendered(node) &&
+    (!main || !rendered(main) || !node.matches(peripheral)))
   const visibleText = visible.parts.join('\n'), otherText = offscreen.parts.join('\n')
   const text = [visibleText, otherText].filter(Boolean).join('\n')
   const count = selector => [...body.querySelectorAll(selector)].slice(0,100).filter(node=>render(node)===visible).length

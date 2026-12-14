@@ -1,5 +1,6 @@
 import { browserLoginReply } from './loginReply'
 export { browserLoginReply } from './loginReply'
+import { explicitBrowserTargets } from './targets'
 import { BrowserRecovery } from './taskRecovery'
 import type { AgentToolCall, AgentToolResult } from '../companion/agent/types'
 import type { BrowserTaskGoal } from './taskGoal'
@@ -11,7 +12,7 @@ const observeOnlyInstruction = '先前操作的结果未知。只可读取并核
 const noProgressInstruction = '当前页面没有出现可确认的变化。请根据现场换用其他控件或筛选条件，或核验已有证据。不要再次尝试相同操作。'
 const parameterInstruction = '本次参数未通过现场控件或用户原话核对。按当前控件和用户原话调整参数，或使用已有证据核验。'
 const budgetInstruction = '本轮页面操作预算已用完。请核验现有证据，证据不足时说明结果仍待核对。'
-type BrowserFlowStep = { nextCall?: AgentToolCall; reply?: string; instruction?: string; interruption?: BrowserInterruption }
+type BrowserFlowStep = { nextCall?: AgentToolCall; reconsider?: AgentToolCall; reply?: string; instruction?: string; interruption?: BrowserInterruption }
 
 export function unboundBrowserToolBlock(message: string, name: string) {
   if (!name.startsWith('browser.')) return
@@ -32,6 +33,7 @@ export class BrowserQueryFlow {
   readonly task: BrowserTaskGoal
   private readonly message: string
   private prepared=false
+  private reconsidered=false
   requiresVerification=false
   private readonly recovery=new BrowserRecovery()
   constructor(task: BrowserTaskGoal, message: string) { this.task = task; this.message = message }
@@ -45,6 +47,9 @@ export class BrowserQueryFlow {
     if (call.name === 'browser.ensure_page') this.prepared = true
     const envelope = result.data as { data?: unknown; verified?: boolean; pageProgress?: string } | undefined
     const receipt = call.name === 'browser.act' ? envelope?.data as { actionStatus?: string; nextTabId?: number } | undefined : undefined
+    if (!result.success && result.error?.code === 'PermissionDenied') {
+      return {reply:browserInterruptionMessages.permission,interruption:'permission'}
+    }
     let code = result.error?.browserCode
     if (envelope?.verified === true && receipt?.actionStatus === 'stale') code = 'BROWSER_STALE'
     if (envelope?.verified === true && receipt?.actionStatus === 'blocked') code = 'BROWSER_ACTION_BLOCKED'
@@ -58,7 +63,7 @@ export class BrowserQueryFlow {
       if (nextCall && this.recovery.refresh()) return {
         nextCall, instruction: '旧引用已失效。根据新页面重新判断目标是否已完成，再选择新控件，不可复用旧引用。',
       }
-      return { reply: '网页控件反复变化，暂时无法确认本次结果。现有操作引用已失效。', interruption: 'page_changed' }
+      return { reconsider:this.offerObservation(nextCall), reply: '网页控件反复变化，暂时无法确认本次结果。现有操作引用已失效。', interruption: 'page_changed' }
     }
     if (code === 'BROWSER_PAGE_PENDING' && ['browser.read_page', 'browser.observe', 'browser.extract', 'browser.locate', 'browser.verify', 'browser.read_content'].includes(call.name)) {
       return this.waitForPage(call)
@@ -115,14 +120,28 @@ export class BrowserQueryFlow {
     }
     let selected = tabs.length === 1 ? tabs[0] : undefined
     if (!selected) {
+      const origin = this.task.origins[0]
+      const targets = explicitBrowserTargets(this.message)
+      const requested = targets.pages.get(origin)
+      const adjacent:typeof tabs = []
       const matching = tabs.filter(tab => {
         if (typeof tab.url !== 'string') return false
         try {
           const url = new URL(tab.url)
-          return this.message.includes(tab.url) || (this.task.objective === 'updates' && /\/dynamic(?:\/|$)/u.test(url.pathname))
+          if (url.origin !== origin || targets.invalid || targets.multipleEntries.has(origin)) return false
+          if (requested) {
+            if(url.href===requested)return true
+            // Chinese prose can immediately follow a path without a space.
+            // Prefer an exact URL and never accept a partial ASCII path.
+            if(url.pathname!=='/' && requested.startsWith(url.href) &&
+              /^\p{Script=Han}+$/u.test(decodeURIComponent(requested.slice(url.href.length))))adjacent.push(tab)
+            return false
+          }
+          return this.task.objective === 'updates' && /\/dynamic(?:\/|$)/u.test(url.pathname)
         } catch { return false }
       })
       if (matching.length === 1) selected = matching[0]
+      else if (!matching.length && adjacent.length===1) selected=adjacent[0]
     }
     if (!selected || !Number.isSafeInteger(selected.tabId) || selected.tabId! < 0) return { reply: '这个网站打开了多个页面或账号，暂时不能确定目标。请提供要查看的页面链接，或只保留目标页面后重试；不会任选一个账号读取。', interruption: 'target' }
     return { nextCall: this.call('browser.read_page', { origin: this.task.origins[0], tabId: selected.tabId! }) }
@@ -130,7 +149,13 @@ export class BrowserQueryFlow {
   private waitForPage(call: AgentToolCall): BrowserFlowStep {
     const nextCall = this.observe(call)
     if (nextCall && this.recovery.wait()) return { nextCall }
-    return { reply: '目标页面仍在加载，暂时无法核对本次结果。已发出的操作仍待页面确认。', interruption: 'page_pending' }
+    return { reconsider:this.offerObservation(nextCall), reply: '目标页面仍在加载，暂时无法核对本次结果。已发出的操作仍待页面确认。', interruption: 'page_pending' }
+  }
+  private offerObservation(next?:AgentToolCall) {
+    if(!next||this.reconsidered||this.observationOnly)return
+    this.reconsidered=true
+    this.requiresVerification=true
+    return next
   }
   private observe(call: AgentToolCall, nextTabId?: number) {
     const tabId = nextTabId ?? (call.arguments as { tabId?: number } | undefined)?.tabId

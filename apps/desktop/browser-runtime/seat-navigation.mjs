@@ -1,3 +1,4 @@
+import { accountEvidence } from './account-evidence.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { graphicTarget } from './seat-graphics.mjs'
 
@@ -6,7 +7,6 @@ export const compact = text => text.normalize('NFKC')
   .replace(/(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?/g,(_,year,month,day)=>year+'-'+month.padStart(2,'0')+'-'+day.padStart(2,'0'))
   .replace(/\s+/gu,'')
 export const onSite = (page,site) => !page.isClosed() && new URL(page.url()).origin===site
-export const loggedIn = text => /退出登录|注销登录|我的中心/.test(text)
 export const levelPattern = floor => '(?:F'+floor+'|'+floor+'F|['+floor+'零一二三四五六七八九'[floor]+'][层楼])'
 
 // Re-observe just the missing business evidence. A pointer action is never
@@ -21,6 +21,7 @@ export async function waitEvidence(observe,timeout=3200) {
 }
 
 export async function pageFacts(page,site) {
+  const url=page.url()
   const view=await page.evaluate(origin=>{
     if (self.origin!==origin) return
     const visible=node=>node?.getClientRects().length && node.checkVisibility({opacityProperty:true,visibilityProperty:true})
@@ -36,7 +37,9 @@ export async function pageFacts(page,site) {
     }
   },site)
   if (!view) throw Error('BROWSER_TAB_CHANGED')
-  return {text:compact(view.text),name:compact(view.location??view.text),date:compact(view.day || view.time || (view.day===null?view.text:'')),
+  const account=await accountEvidence(page,site)
+  if(page.url()!==url)throw Error('BROWSER_TAB_CHANGED')
+  return {account,heading:!!view.location,text:compact(view.text),name:compact(view.location??view.text),date:compact(view.day || view.time || (view.day===null?view.text:'')),
     time:compact(view.time??view.text),graphic:view.graphic}
 }
 
@@ -94,6 +97,7 @@ export async function navigate(page,site,stage,request) {
       if (!await check.evaluate((fresh,prior)=>fresh.node===prior.node && fresh.id===prior.id && fresh.zone===prior.zone &&
           fresh.position?.x===prior.position?.x && fresh.position?.y===prior.position?.y,handle)) return blocked(stage,'changed')
     } finally { await check.dispose() }
+    if(await accountEvidence(page,site)!=='active'||page.url()!==before)return blocked(stage,'account_changed')
     await node.click({position:info.position,timeout:2600})
     await page.waitForLoadState('domcontentloaded',{timeout:3500})
     if (!onSite(page,site)) return blocked(stage,'changed')

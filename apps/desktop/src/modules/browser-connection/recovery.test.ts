@@ -32,7 +32,10 @@ it('only waits and reobserves while a page is loading, then resets the recovery 
   const loading = { success: true, data: { verified: true, data: { loading: true } } }
   expect(flow.advance(observe, loading)?.nextCall?.name).toBe('browser.observe')
   expect(flow.advance(observe, failure('BROWSER_PAGE_PENDING'))?.nextCall?.name).toBe('browser.observe')
-  expect(flow.advance(observe, loading)?.reply).toContain('仍在加载')
+  const step=flow.advance(observe, loading)
+  expect(step?.reply).toContain('仍在加载')
+  expect(step?.reconsider).toMatchObject({name:'browser.observe',arguments:{origin,tabId:1}})
+  expect(flow.advance(observe, loading)?.reconsider).toBeUndefined()
   flow.advance(observe, { success: true, data: { verified: true, data: { observationId: 'ready' } } })
   expect(flow.advance(observe, loading)?.nextCall?.name).toBe('browser.observe')
 })
@@ -73,4 +76,20 @@ it('stops repeated entry redirects without replaying the action or guessing anot
   const entry={id:'entry',name:'browser.ensure_page',arguments:{origin}}
   expect(flow.advance(entry,failure('BROWSER_PAGE_PENDING'))?.nextCall?.name).toBe('browser.tabs')
   expect(flow.advance(entry,failure('BROWSER_PAGE_PENDING'))).toMatchObject({interruption:'page_pending'})
+})
+
+it('never offers a model retry after a permission denial or uncertain dispatch',()=>{
+  const observe={...call,name:'browser.observe'}
+  const flow=new BrowserQueryFlow(task,'查看状态')
+  expect(flow.advance(observe,{success:false,error:{code:'PermissionDenied',message:'拒绝',browserCode:'BROWSER_PAGE_PENDING'}}))
+    .toMatchObject({interruption:'permission'})
+  flow.advance(call,failure('BROWSER_ACTION_UNKNOWN'))
+  for(let i=0;i<4;i++)expect(flow.advance(observe,failure('BROWSER_PAGE_PENDING'))?.reconsider).toBeUndefined()
+})
+it('resolves a single explicit tab without prefix matches and abstains for duplicate targets',()=>{
+  const flow=new BrowserQueryFlow(task,'查看 '+origin+'/catalog')
+  const find=(urls:string[])=>flow.advance(flow.initialCall!,{success:true,data:{verified:true,data:urls.map((url,i)=>({url,tabId:i+1}))}})
+  expect(find([origin+'/cat',origin+'/catalog',origin+'/'])?.nextCall?.arguments).toEqual({origin,tabId:2})
+  expect(find([origin+'/catalog',origin+'/catalog'])?.interruption).toBe('target')
+  expect(find([origin+'/cat',origin+'/other'])?.interruption).toBe('target')
 })

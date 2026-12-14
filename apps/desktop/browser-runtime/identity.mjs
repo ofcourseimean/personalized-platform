@@ -1,5 +1,6 @@
 // A provider is not a browsable site. Only a fresh, short-lived page may
 // follow this pair. The agent never gets a tab, response body or callback URL.
+import { loginEntry, waitForAccount } from './account-evidence.mjs'
 import { networkPolicy } from './policy.mjs'
 import { protectLoginRedirects } from './login-redirects.mjs'
 import { continueLogin } from './login.mjs'
@@ -38,7 +39,10 @@ export async function identityLogin(engine, site, entry) {
     await page.goto(entry,{waitUntil:'domcontentloaded',timeout:8000})
     // The service may expose a login link instead of redirecting directly.
     if (new URL(page.url()).origin===site) {
-      const link=page.getByRole('link',{name:/^登\s*录$/}).or(page.getByRole('button',{name:/^登\s*录$/}))
+      const evidence=await waitForAccount(page,site)
+      if(evidence==='active')return 'continued'
+      if(evidence!=='entry')return 'managed_needs_user'
+      const link=loginEntry(page)
       if (await link.count()!==1 || !await link.isVisible())return 'managed_needs_user'
       const href=await link.getAttribute('href')
       if(href && !/^(?:#|javascript:void\(0\);?)$/i.test(href)) {
@@ -48,7 +52,8 @@ export async function identityLogin(engine, site, entry) {
         await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:8000})
       } else {
         // JS-only login entry. Only a safe navigation can leave the site.
-        if(await link.evaluate(node=>!!node.closest('form')))return 'managed_needs_user'
+        if(await link.evaluate(node=>!!node.closest('form')) ||
+          !await link.and(page.getByRole('button',{name:/^登\s*录$/}).or(page.getByRole('link',{name:/^登\s*录$/}))).count())return 'managed_needs_user'
         await link.click({timeout:2500})
         await page.waitForURL(url=>url.origin===provider.origin || url.href!==entry,{timeout:3500})
       }

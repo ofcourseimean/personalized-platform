@@ -20,6 +20,11 @@ const server=createServer({key:await readFile(process.argv[2]),cert:await readFi
   if(host===site && req.method==='POST'){blocked++;return res.end('error')}
   if(host===site && req.url==='/callback'){signed=true;return res.end('我的中心')}
   if(host===site && signed)return res.end('退出登录 '+day+' 文科图书馆')
+  if(host===site && ['variant','multiple','unsupported'].includes(mode)){
+    const href=mode==='unsupported'?'/other':id+'/do/off/ui/auth/login/form/fixture'
+    const link='<a aria-label="Sign in" href="'+href+'">进入个人空间</a>'
+    return res.end(mode==='multiple'?link+link:link)
+  }
   if(host===site && (mode==='link'||mode==='denied'))return res.end('<a href="'+id+'/do/off/ui/auth/login/form/fixture">登录</a>')
   if(host===site){res.writeHead(302,{Location:id+'/do/off/ui/auth/login/form/fixture'});return res.end()}
   if(host!==id){blocked++;return res.end('unexpected')}
@@ -47,12 +52,12 @@ try{
   assert.equal((await preview()).state,'login')
   assert.equal(visits,0)
   await engine.configure({...config,identities:[site]})
-  for(mode of ['other','challenge','link','redirect','redirect307']){
+  for(mode of ['other','challenge','multiple','unsupported','variant','link','redirect','redirect307']){
     signed=false
     const before=posts
     const result=await preview()
-    assert.equal(result.state,['link','redirect'].includes(mode)?'floor':'login',mode+JSON.stringify(result))
-    assert.equal(posts-before,['other','challenge'].includes(mode)?0:1)
+    assert.equal(result.state,['variant','link','redirect'].includes(mode)?'floor':'login',mode+JSON.stringify(result))
+    assert.equal(posts-before,['other','challenge','multiple','unsupported'].includes(mode)?0:1)
     if(mode==='redirect307'){
       assert.equal((await preview()).state,'login')
       assert.equal(posts-before,1)

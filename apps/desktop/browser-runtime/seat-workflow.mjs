@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { accountEvidence } from './account-evidence.mjs'
 import { requireAccount } from './authentication.mjs'
 import { settlePage } from './page-readiness.mjs'
 import { seatMap, rankSeats } from './seat-map.mjs'
 import { watchFloorLayout } from './seat-graphics.mjs'
-import { blocked, compact, levelPattern, loggedIn, navigate, onSite, pageFacts, waitEvidence } from './seat-navigation.mjs'
+import { blocked, compact, levelPattern, navigate, onSite, pageFacts, waitEvidence } from './seat-navigation.mjs'
 
 const venueNames = new Map([[35,'北馆'],[64,'西馆'],[89,'文科图书馆'],[6,'法律图书馆'],[19,'美术图书馆'],[29,'金融图书馆']])
 const body=async page=>compact(await page.locator('body').innerText({timeout:1800})).slice(0,16000)
@@ -60,7 +61,7 @@ function validMap(page,site,view,req) {
   const url=new URL(page.url())
   return onSite(page,site) && /^\/(?:home\/)?web\/seat3\/?$/.test(url.pathname) &&
     (!url.searchParams.has('day') || compact(url.searchParams.get('day'))===req.day) &&
-    loggedIn(view.text) && view.date.includes(req.day) && view.name.includes(venueNames.get(req.venue))
+    view.account==='active' && view.date.includes(req.day) && view.name.includes(venueNames.get(req.venue))
     && new RegExp(levelPattern(req.floor)+'[-－]?'+req.zone+'区','i').test(view.name)
     && !/已有预约|已预约成功|已有有效预约/.test(view.text)
 }
@@ -72,16 +73,18 @@ export async function prepareSeats(engine,site,req) {
   let stage='entry'
   try {
     await page.addInitScript(watchFloorLayout,site)
-    const reason=await requireAccount(engine,page,site,site+'/home/web/seat/area/'+req.venue,
-      async()=>onSite(page,site) && loggedIn(await body(page)))
+    const reason=await requireAccount(engine,page,site,site+'/home/web/seat/area/'+req.venue)
+    if(reason==='account_unknown')return blocked('entry',reason)
     if(reason)return {state:'login',reason}
     stage='venue'
     const ready=async match=>{
       const view=await pageFacts(page,site)
+      if (view.account==='challenge')return {state:'login',reason:'account_verification'}
+      if (view.account!=='active')return
       if (/已有预约|已有有效预约/.test(view.text)) return {state:'existing'}
-      if (loggedIn(view.text) && view.name.includes(venue) && match(view)) return view
+      if (view.name.includes(venue) && match(view)) return view
     }
-    const entry=await waitEvidence(()=>ready(view=>/\d{4}-\d{2}-\d{2}/.test(view.date)))
+    let entry=await waitEvidence(()=>ready(view=>/\d{4}-\d{2}-\d{2}/.test(view.date)))
     if (!entry) return blocked(stage)
     if (entry.state) return entry
     if (!entry.date.includes(req.day)) {
@@ -90,18 +93,28 @@ export async function prepareSeats(engine,site,req) {
       if (picked.state) return picked
       const updated=await waitEvidence(()=>ready(view=>view.date.includes(req.day)))
       if (!updated || updated.state) return updated??blocked(stage)
+      entry=updated
     }
     stage='floor'
     if (req.floor==null) return {state:'floor'}
-    const floor=await navigate(page,site,stage,req)
-    if (floor.state) return floor
-    const afterFloor=await waitEvidence(()=>ready(view=>view.date.includes(req.day) &&
-      new RegExp(levelPattern(req.floor),'i').test(view.name)))
-    if (!afterFloor || afterFloor.state) return afterFloor??blocked(stage)
+    // A saved selection may already open at a floor or map. Only a dedicated
+    // heading can establish that state, never a list of possible destinations.
+    const selected=new RegExp('^'+venue+'[-－]?'+levelPattern(req.floor)+'(?:[-－]?[A-Z]区)?$','i')
+    let afterFloor=entry
+    if(!entry.heading || !selected.test(entry.name)) {
+      const floor=await navigate(page,site,stage,req)
+      if (floor.state) return floor
+      afterFloor=await waitEvidence(()=>ready(view=>view.date.includes(req.day) &&
+        new RegExp(levelPattern(req.floor),'i').test(view.name)))
+      if (!afterFloor || afterFloor.state) return afterFloor??blocked(stage)
+    }
     stage='zone'
-    const target=await navigate(page,site,stage,req)
-    if (target.state) return target
-    const zone=target.zone
+    let zone=req.zone
+    if(!zone || !afterFloor.heading || !selected.test(afterFloor.name) || !validMap(page,site,afterFloor,req)) {
+      const target=await navigate(page,site,stage,req)
+      if (target.state) return target
+      zone=target.zone
+    }
     if (!/^[A-Z]$/.test(zone) || req.zone && zone!==req.zone) return blocked(stage)
     req={...req,zone}
     const view=await waitEvidence(()=>ready(current=>validMap(page,site,current,req)))
@@ -148,7 +161,7 @@ export async function submitSeat(engine) {
     if (!await row.evaluate(item=>Boolean(item))) return {state:'stale'}
     const node=(await row.getProperty('node')).asElement()
     const position=await row.evaluate(item=>item.absolute ? {x:item.x,y:item.y} : undefined)
-    if (!node || page.url()!==url || Date.now()>=expiry) return {state:'stale'}
+    if (!node || await accountEvidence(page,site)!=='active' || page.url()!==url || Date.now()>=expiry) return {state:'stale'}
     clicked=true
     await node.click({position,timeout:2800})
     const dialog=page.locator('dialog[open]:visible,[role=dialog]:visible,.modal:visible,.layui-layer:visible,.sweet-alert:visible,.ui-dialog:visible:not([role=dialog] .ui-dialog)')
@@ -161,6 +174,7 @@ export async function submitSeat(engine) {
       if (!matchesSelection(confirmation,code,req.day,time) || success.test(confirmation) || Date.now()>=expiry || page.url()!==url
         || binding && (!confirmation.includes(venueNames.get(req.venue)) || !confirmation.includes(req.zone+'区'))
         || !/预约|预订/.test(confirmation) || /取消预约|支付|验证码|失败/.test(confirmation) || await ok.count()!==1) return {state:'unknown'}
+      if(await accountEvidence(page,site)!=='active' || page.url()!==url || Date.now()>=expiry)return {state:'unknown'}
       await ok.click({timeout:2500})
     }
     for (let i=0;i<12 && onSite(page,site);i++) {

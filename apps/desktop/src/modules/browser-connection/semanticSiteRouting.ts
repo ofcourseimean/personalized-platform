@@ -9,7 +9,8 @@ import { createPrivacyProtectedProvider, type PrivacyReviewRequest } from '../pr
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
 import { browserAccessEnabled } from './authority'
 import { normalizeSiteName, siteDirectory, type BrowserSiteCardData } from './siteDirectory'
-import { bindBrowserSite, hasExplicitBrowserTarget, resolveBrowserTask, type BrowserTaskGoal } from './taskGoal'
+import { explicitBrowserTargets } from './targets'
+import { bindBrowserSite, resolveBrowserTask, type BrowserTaskGoal } from './taskGoal'
 import { isBrowserConnectionCheck } from './taskIntent'
 import { classifyFormIntent } from './forms/intent'
 import { buildBrowserJourney, explicitlyRequestsJourney, namedBrowserCards } from './journeyPlan'
@@ -57,6 +58,7 @@ interface RoutingOptions {
   signal?: AbortSignal
   requestPrivacyReview?: (request: PrivacyReviewRequest) => Promise<boolean>
   onStart?: () => void
+  localPageIntent?: boolean
   routeInstruction?: string
   onRoute?: (value: unknown) => void
 }
@@ -66,8 +68,14 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
   if (!browser?.semanticRouting || !browserAccessEnabled() || data.companion.provider.providerId === 'mock') return
   const command = stripCompanionAddress(message, data.companion.name).normalize('NFKC')
   if (!command || nonBrowsingPrefix.test(command) || isBrowserConnectionCheck(command)
-    || interpretLiveStatus(command) || parseLiveRoomIntent(command) || hasExplicitBrowserTarget(command)) return
+    || interpretLiveStatus(command) || parseLiveRoomIntent(command)) return
+  const explicit = explicitBrowserTargets(command)
   const existing = resolveBrowserTask(command, data.companion)
+  // A URL pins the destination. For unfamiliar wording only ask whether the
+  // user intends to read it. No other site, action plan or URL goes to routing.
+  const pinned = explicit.sites[0]
+  if (explicit.invalid || explicit.sites.length > 1 || pinned && (!options.localPageIntent || existing || !explicit.pages.has(pinned) || !browser.sites.includes(pinned)
+    || explicit.multipleEntries.size || !explicit.namesOnly.replaceAll('\0','').trim())) return
   // Keep deterministic live/dynamics and unambiguous established mail routing.
   if (existing && (existing.stages || existing.creator || existing.objective === 'followed_live' || existing.objective === 'updates'
     || existing.clarification && existing.candidates.length > 1 && explicitlyRequestsJourney(command)
@@ -77,9 +85,12 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
   const exact = namedBrowserCards(command, directory, browser.sites)
   const namedOrigins = new Set(exact.map(({ card }) => card.origin))
   // Alias comparison restricts candidates. The model still decides whether an action was requested.
-  const candidates = namedOrigins.size ? directory.filter(card => namedOrigins.has(card.origin)) : directory
+  const candidates: BrowserSiteCardData[] = pinned ? [{ origin:pinned, label:'指定站点', role:'general',
+    purpose:'用户明确指定的已授权网站', abilities:['观察指定页面并核验结果'] }]
+    : namedOrigins.size ? directory.filter(card => namedOrigins.has(card.origin)) : directory
   if (!candidates.length) return
-  const userText = namedOrigins.size ? anonymizeNamedSites(command, candidates) : command
+  const userText = pinned ? '[指定站点:1] ' + explicit.namesOnly.replaceAll('\0',' ').replace(/\s+/gu,' ').trim() :
+    namedOrigins.size ? anonymizeNamedSites(command, candidates) : command
   const payload = candidates.map((card, index) => ({
     id: index + 1,
     purpose: abstractDescription(card.purpose),
@@ -119,15 +130,20 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
   return protectedProvider.generate({
     context: { page: 'site-routing', companion: { name: '小鱼' }, localTime },
     messages: [
-      { role: 'system', content: `${instruction}${options.routeInstruction ? `\n${options.routeInstruction}` : ''}\n候选：${JSON.stringify(payload)}` },
+      { role: 'system', content: `${instruction}${!pinned && options.routeInstruction ? `\n${options.routeInstruction}` : ''}\n候选：${JSON.stringify(payload)}` },
       { role: 'user', content: userText.slice(0, 2000) },
     ],
     tools: [],
   }, { signal }).then<BrowserTaskGoal | undefined>(response => {
     if (response.type !== 'text') return
     assertAllowed()
-    const plan = parseBrowserDecision(response.text, candidates.length, Boolean(options.onRoute))
+    const plan = parseBrowserDecision(response.text, candidates.length, !pinned && Boolean(options.onRoute))
     if (!plan) return
+    if (pinned) {
+      if (plan.site!==1 || plan.intent!=='read') return
+      return { objective:directory.some(card=>card.origin===pinned && card.role==='mail')?'mail':'page', origins:[pinned], candidates:[pinned], interactionAllowed:browser.interactionSites?.includes(pinned)===true,
+        explicitPage:explicit.paths.has(pinned) }
+    }
     const publishRoute = () => { if (Object.hasOwn(plan, 'route')) options.onRoute?.(plan.route) }
     if (plan.sites) {
       if (namedOrigins.size < 2 || plan.sites.length !== namedOrigins.size || !plan.sites.every(id => namedOrigins.has(candidates[id - 1].origin))) return

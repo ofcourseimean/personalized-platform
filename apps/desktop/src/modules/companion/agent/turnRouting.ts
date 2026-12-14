@@ -37,7 +37,7 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   let intent:IntentPlan|undefined
   const pending=routeBrowserTurn(message,data,localTime,{
     signal:options.signal,requestPrivacyReview:options.requestPrivacyReview,onStart:options.onStart,
-    routeInstruction:instruction,onRoute:value=>{intent=checkedPlan(value,message,tools)},
+    localPageIntent:true,routeInstruction:instruction,onRoute:value=>{intent=checkedPlan(value,message,tools)},
   })
   if (pending) {
     return pending.then(site=>({site,intent:site ? undefined : intent,provider:undefined}))

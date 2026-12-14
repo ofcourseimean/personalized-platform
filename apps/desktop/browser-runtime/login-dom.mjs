@@ -3,9 +3,17 @@
 export function inspectLogin() {
   const state = status => ({ status, button:null })
   const visible = node => Boolean(node?.isConnected && !node.closest('[hidden],[inert],[aria-hidden="true"]') && node.getClientRects().length && getComputedStyle(node).visibility!=='hidden')
-  const challenges = document.querySelectorAll('input[autocomplete="one-time-code"],input[name*="captcha" i],input[name*="otp" i],input[name*="code" i],input[name*="verify" i],iframe[src*="captcha" i],img[src*="captcha" i],[id*="captcha" i],[class*="second-auth"]')
+  const challenges = document.querySelectorAll('input[autocomplete="one-time-code"],input[name*="captcha" i],input[name*="otp" i],input[name*="verify" i],iframe[src*="captcha" i],img[src*="captcha" i],[id*="captcha" i],[class*="second-auth"]')
   if([...challenges].some(visible))return state('needs_user')
   const passwords=[...document.querySelectorAll('input[type="password"]')].filter(visible)
+  // A business code alone (postalCode, productCode, …) is not a challenge.
+  // Retain conservative treatment on password forms and ambiguous code fields.
+  for(const field of document.querySelectorAll('input[name*="code" i]')) {
+    if(!visible(field))continue
+    const hint=[field.id,field.placeholder,field.getAttribute('aria-label'),...[...field.labels??[]].map(l=>l.textContent)].join(' ')
+    if(passwords.length || !/^(?:postal|zip|product|coupon|country|item|area)[_-]?code$/i.test(field.name)
+      || /验证|校验|动态码|captcha|otp|verif|security|authentication|one.time/i.test(hint))return state('needs_user')
+  }
   if(!passwords.length)return state('none')
   if(passwords.length!==1)return state('needs_user')
   const password=passwords[0],form=password.form

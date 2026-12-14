@@ -1,3 +1,4 @@
+import { loginEntry, waitForAccount } from './account-evidence.mjs'
 import { continueLogin } from './login.mjs'
 import { identityLogin, identityProvider } from './identity.mjs'
 import { openEntry } from './login-redirects.mjs'
@@ -9,7 +10,12 @@ export async function authenticatePage(engine,page,site,requested,requiresAccoun
   const allowed=requested && engine.logins?.includes(site)===true
   const state=await continueLogin(page,site,allowed,engine.loginAttempts)
   if (state || !identityProvider(site)) return state
-  if(!requiresAccount && !await page.getByRole('link',{name:/^登\s*录$/}).or(page.getByRole('button',{name:/^登\s*录$/})).count())return
+  if(!requiresAccount) {
+    if(!await loginEntry(page).count())return
+    const evidence=await waitForAccount(page,site)
+    if(evidence==='active'||evidence==='unknown')return
+    if(evidence!=='entry')return 'managed_needs_user'
+  }
   if(!allowed || !engine.identities?.includes(site))return 'managed_login'
   const url=new URL(page.url())
   if(url.origin!==site || url.search || url.hash)return 'managed_needs_user'
@@ -28,16 +34,22 @@ export async function openTaskEntry(engine,page,site,target,timeout) {
   }
 }
 
-export async function requireAccount(engine,page,site,target,verified) {
+export async function requireAccount(engine,page,site,target) {
   const blocked=await openTaskEntry(engine,page,site,target,10000).catch(error=>{
     if(error.message==='BROWSER_MANAGED_LOGIN')return 'managed_login'
     throw error
   })
   if(blocked)return blocked
   await settlePage(page)
-  if(await verified())return
-  const state=await authenticatePage(engine,page,site,true,true)
-  if(state!=='continued')return state??'managed_needs_user'
+  const evidence=await waitForAccount(page,site)
+  if(evidence==='active')return
+  if(evidence==='challenge')return 'account_verification'
+  if(evidence==='unknown'||evidence==='conflict')return 'account_'+evidence
+  const state=await authenticatePage(engine,page,site,true,evidence==='entry')
+  if(state && state!=='continued')return state
   await settlePage(page)
-  if(!await verified())return 'managed_pending'
+  const after=await waitForAccount(page,site)
+  if(after==='active')return
+  if(after==='challenge')return 'account_verification'
+  return state==='continued'?'managed_pending':'account_unknown'
 }

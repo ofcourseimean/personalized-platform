@@ -71,6 +71,8 @@ const stepNames = new Map(Object.entries({
   entry:'打开分馆页面',venue:'核实分馆',day:'核实日期',floor:'选择楼层',zone:'选择区域',time:'核实时段',map:'识别座位图',
 }))
 const recovery = new Map(Object.entries({
+  account_unknown:'已重新观察，仍没有可靠的账号状态或登录入口。请在专用浏览器确认页面是否已进入个人账号。',
+  account_changed:'操作前账号状态发生变化，请先核对当前登录状态。',
   open:'座位系统入口没有打开，请检查该网站能否正常访问。',
   pending:'页面仍在加载，请稍后重新发起预约。',
   unsupported:'无法把图上的位置和可用标记一一对应，请在座位系统手动选择。',
