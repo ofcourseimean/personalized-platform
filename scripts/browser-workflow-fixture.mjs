@@ -1,0 +1,63 @@
+// Always fulfil or abort requests in-memory. Never talk to a real account.
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {workflow} from '../apps/desktop/browser-runtime/workflow.mjs'
+import {observe,release} from '../apps/desktop/browser-runtime/observe.mjs'
+import {seatMap} from '../apps/desktop/browser-runtime/seat-map.mjs'
+const {chromium}=createRequire(new URL('../apps/desktop/package.json',import.meta.url))('playwright-core')
+const browser=await chromium.launch({executablePath:process.env.YIYU_UI_BROWSER_PATH, channel:process.env.YIYU_UI_BROWSER_PATH?undefined:'msedge'})
+try {
+  const context=await browser.newContext({serviceWorkers:'block'})
+  const site='https://seat.lib.tsinghua.edu.cn',day='2026-12-14',mail='https://mail.example.org'
+  const time='10:56-22:00'
+  const header='我的中心 退出登录 '+day+' 文科图书馆'
+  let mode='preview',clicks=0
+  await context.exposeFunction('notifyTest',()=>{clicks++})
+  await context.route('**/*',async route=>{
+    const url=new URL(route.request().url())
+    let page
+    if(url.origin===mail) page='<table><tr style="display:none" class="unread"><td>隐藏</td></tr><tr><td class="sender"><span data-unread="true">未读标志</span>甲</td><td class="subject">通知</td><td><input value="private"></td></tr><tr><td>乙</td><td>另一封信</td></tr></table>'
+    else if(url.origin!==site) return route.abort()
+    else if(mode==='loggedOut') page='登录'
+    else if(url.pathname.endsWith('/89')) page=header+'<button onclick="location.href=\'/web/seat2/area/91\'">F2 空闲:11</button>'
+    else if(url.pathname.endsWith('/91')) page=header+'二层<button onclick="location.href=\'/web/seat3?startTime=10:56&endTime=22:00\'">C区 空座:2</button>'
+    else if(url.pathname==='/web/seat3') page=header+'-二层-C区 '+time+
+      '<button data-seat="F2C001" data-status="occupied">F2C001</button>'+
+      '<button class="available" data-seat="F2C002">F2C002</button>'+
+      '<button id="best" data-seat="F2C076" data-status="available" onclick="notifyTest();document.body.innerText=window.result">F2C076 靠窗</button>'+
+      '<script>window.result="'+(mode==='uncertain'?'已提交':mode==='wrong'?day+' '+time+' F2C076 F2C002 预约成功':day+' '+time+' F2C076 预约成功')+'"</script>'
+    else return route.abort()
+    return route.fulfill({contentType:'text/html;charset=utf-8',body:'<!doctype html><meta charset="utf-8"><body>'+page+'</body>'})
+  })
+  const engine={context,mode:'background',taskSite:mail,sites:[site,mail],interactions:[site],launch:async()=>{}}
+  const inbox=await context.newPage()
+  await inbox.goto(mail)
+  const obs=await observe(inbox,3,mail,true)
+  engine.pages=new Map([[3,inbox]]);engine.observations=new Map([[3,obs]])
+  const rows=await workflow(engine,{kind:'rows',tabId:3,origin:mail,observationId:obs.observationId})
+  assert.equal(rows.rows[0].title,'通知')
+  assert.equal(rows.rows[0].unread,true)
+  assert.equal(rows.rows.length,2)
+  assert(!JSON.stringify(rows).includes('private'))
+  await release(obs)
+  const request={kind:'seats',venue:89,day,zone:'C',floor:2,seats:[],preferences:['window']}
+  const reserve=preview=>workflow(engine,{kind:'reserve',ticket:preview.ticket,confirmed:true})
+  for (mode of ['loggedOut','stale','uncertain','wrong','success']) {
+    const preview=await workflow(engine,request)
+    if(mode==='loggedOut'){assert.equal(preview.state,'login');continue}
+    assert.equal(preview.state,'preview')
+    assert.equal(preview.code,'F2C076')
+    if(mode==='stale') {
+      assert.equal(clicks,0)
+      await engine.booking.page.locator('#best').evaluate(el=>el.dataset.status='occupied')
+    }
+    assert.equal((await reserve(preview)).state,mode==='success'?'verified':mode==='stale'?'stale':'unknown')
+    await assert.rejects(()=>reserve(preview),/STALE/)
+  }
+  assert.equal(clicks,3)
+  await inbox.setContent('<canvas width="100" height="100"><button data-seat="F2C001" data-x="30" data-y="30"></button></canvas><svg><g aria-label="F2C002"><rect fill="green" width="30" height="30"/></g></svg>')
+  await inbox.evaluate(()=>{const ctx=document.querySelector('canvas').getContext('2d');ctx.fillStyle='green';ctx.fillRect(10,10,40,40)})
+  const map=await inbox.evaluateHandle(seatMap,{site:mail,floor:2,zone:'C'})
+  assert.deepEqual(await map.evaluate(rows=>rows.map(r=>r.code)),['F2C001','F2C002'])
+  console.log('BROWSER_WORKFLOW_FIXTURE_OK')
+} finally { await browser.close() }

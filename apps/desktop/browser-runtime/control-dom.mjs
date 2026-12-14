@@ -62,7 +62,7 @@ export function describeElement(element, options) {
 
   async function discover() {
     if (self.origin !== options.site || element !== document.documentElement) return null
-    const selector = 'a[href],button,input,select,[role="button"],[role="tab"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="combobox"],[role="option"],[role="checkbox"],[role="radio"],[role="gridcell"]'
+    const selector = 'a[href],a[onclick],span[onclick],div[onclick],li[onclick],[tabindex="0"],button,input,select,[role="button"],[role="tab"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="combobox"],[role="option"],[role="checkbox"],[role="radio"],[role="gridcell"]'
     const controls = [[], [], [], [], []], regions = []
     const page = document.scrollingElement
     const directions = scrollDirections(page, true)
@@ -121,6 +121,9 @@ export function describeElement(element, options) {
     if(/账号|账户|切换用户|选择用户|切换身份|account|username|credential|current-password|new-password|profile/i.test(hint))return null
     if (/password|passwd|密码|验证码|otp|one-time|credit|银行卡|身份证|token|secret|登录|登入|sign.?in|log.?in|发送|提交|保存|删除|清空|购买|支付|转账|授权|同意|退出|注销|订阅|退订|修改|编辑|上传|转发|回复|标为|标记|subscribe|send|submit|save|delete|remove|purchase|pay|logout|sign.?out|upload|reply|forward|mark.?as|edit/i.test(hint) || element.closest('[contenteditable="true"]')) return null
     const download = /下载|download/i.test(hint)
+    if (inReadForm && !form && !element.hasAttribute('href') && ['a','span','div','li'].includes(tag)
+      && /^(?:收件箱|只看未读|仅看未读|未读(?:邮件)?|(?:[0-9]+\\s*封)?未读邮件|下一页|上一页|inbox|unread)(?:[ (（]*[0-9]+[)）]?)?$/iu.test(name)
+      && (element.hasAttribute('onclick') || element.tabIndex===0)) return {name,operation:'invoke'}
     if (tag==='a') {
       try {const url=new URL(element.href);if(url.origin!==location.origin || url.protocol!=='https:' || url.username || url.password || /logout|delete|remove|unsubscribe|purchase|payment|transfer|switch[_/-]?(?:account|user)|impersonat|reset[_/-]?password|支付|删除|转账/i.test(url.href))return null
         if (download || element.hasAttribute('download') || /\.(?:pdf|docx|xlsx|pptx)$/i.test(url.pathname)) return {name:name||'下载附件',operation:'download',href:url.href}

@@ -1,9 +1,10 @@
+import { configureEdge, usesManaged } from './backend'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { browserOrigin, bilibiliBrowserSites,bilibiliCreatorSites,browserPageUrl } from '../../domain/browser'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
 import { browserAccessEnabled } from './authority'
 import { resolveBrowserTask, type BrowserTaskGoal } from './taskGoal'
-import { browserNative, configureBrowser, type BrowserConnectionStatus, type BrowserSnapshot, type BrowserReadRequest } from './native'
+import { browserNative, type BrowserConnectionStatus, type BrowserSnapshot, type BrowserReadRequest } from './native'
 import { BrowserExecution,type BrowserEvidenceRequest } from './execution'
 import { configureManagedBrowser,stopManagedBrowser } from './managed/native'
 import { BrowserCollection,type CollectionRequest,type CollectionEvidence } from './collection'
@@ -36,12 +37,13 @@ export interface BrowserServices {
 }
 export function createBrowserServices(goal: string, signal?: AbortSignal, chosenTask?: BrowserTaskGoal): BrowserServices {
   const initial = useLibraryStore.getState().data
-  const managed=initial.companion.browser?.backend==='managed'
   const identity = JSON.stringify([initial.companion.browser, initial.companion.provider, initial.settings.trust, initial.companion.permissions.fullAccess, initial.companion.permissions.internet])
   const task = chosenTask ?? resolveBrowserTask(goal, initial.companion)
   const attachmentDestination = task?.downloadAllowed ? requestedAttachmentDestination(goal, initial.companion.computer) : undefined
   let attachmentReceipt: string | undefined
   const requested = task?.origins ?? []
+  const managed = usesManaged(initial.companion.browser, requested[0])
+  const mixed = requested.some(site => usesManaged(initial.companion.browser, site) !== managed)
   const entries = explicitBrowserTargets(goal).pages
   const stages = task?.stages ?? []
   let stageIndex = 0, stageVerified = false
@@ -54,6 +56,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
   const collection=new BrowserCollection(request=>services.browserRead!(request),goal,task)
   const guard = () => {
     if (signal?.aborted) throw new DOMException('浏览器读取已取消', 'AbortError')
+    if (mixed) throw new Error('这些网站使用不同浏览器，请分开查询，以免混用账号。')
     if (!browserAccessEnabled()) throw new Error('浏览器连接、联网权限或外部模型处理未开启；请在AI伙伴设置中核对')
     const live = useLibraryStore.getState().data
     if (chosenTask && requested.some(origin => !live.companion.browser?.sites.includes(origin))) {
@@ -287,7 +290,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       const cachedLogin = !uncertainAction && !loginUsed && ['page','observe'].includes(request.kind) && initial.companion.browser?.cachedLoginSites?.includes(origin) === true
       if (cachedLogin) loginUsed = true
       const nativeRequest = { ...readRequest, ...(request.kind!=='followed_live'?{queryMode:initial.companion.browser?.foregroundQueries===true?'foreground':'background'}:{}), ...(cachedLogin ? { cachedLogin: true } : {}) }
-      const status = await configureBrowser(true, initial.companion.browser?.sites ?? [], false, initial.companion.browser?.cachedLoginSites ?? [],initial.companion.browser?.interactionSites??[]); guard()
+      const status = await configureEdge(initial.companion.browser,true); guard()
       const cancel = () => { void browserNative('browser_bridge_cancel').catch(() => undefined) }
       signal?.addEventListener('abort', cancel, { once: true })
       try { guard(); return await invokeRead('browser_bridge_request', { request: nativeRequest, expectedEpoch: status.epoch }) }

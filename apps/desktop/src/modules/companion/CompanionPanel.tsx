@@ -1,3 +1,4 @@
+import { clearBrowserSessions } from '../browser-connection/taskSession'
 import { clearTransferTurn } from './agent/transferChoices'
 import { selectCompanionTask } from './feedback/taskFeedback'
 import { BookmarkPlus, CircleStop, LockKeyhole, Send, Sparkles, Trash2 } from 'lucide-react'
@@ -109,6 +110,7 @@ export function CompanionPanel() {
           if (!privateSession && !window.confirm('清空普通会话？删除会同步到已配对设备；仅本机会话保留。')) return
           clearLiveStatusTarget(privateSession ? 'main:private' : 'main:ordinary')
           clearTransferTurn()
+          clearBrowserSessions()
           clearCompanionMessages(privateSession ? 'local' : 'ordinary')
           setTransientMessages([])
         }}><Trash2 size={13} /></button>}

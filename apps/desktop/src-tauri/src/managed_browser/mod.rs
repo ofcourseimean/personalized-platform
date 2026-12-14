@@ -4,6 +4,7 @@ mod creator_activity;
 pub(crate) mod forms;
 mod job;
 mod worker;
+pub(crate) mod workflow;
 mod policy;
 pub(crate) mod recording;
 #[cfg(test)]mod integration_tests;

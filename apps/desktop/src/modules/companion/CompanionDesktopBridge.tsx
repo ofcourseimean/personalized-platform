@@ -1,3 +1,4 @@
+import { clearBrowserSessions } from '../browser-connection/taskSession'
 import { clearTransferTurn } from './agent/transferChoices'
 import { occupiesExecutor } from '../../domain/taskSchedule'
 import { useChatPresentationBridge } from './useChatPresentationBridge'
@@ -38,7 +39,7 @@ import { clearLiveStatusTarget } from './liveStatusSession'
 const isTauri = () => '__TAURI_INTERNALS__' in window
 
 export function CompanionDesktopBridge() {
-  useEffect(() => subscribeConversationPrivacy(() => clearTransferTurn()), [])
+  useEffect(() => subscribeConversationPrivacy(() => { clearTransferTurn(); clearBrowserSessions() }), [])
   const { companion, activeView, currentTrackId, assets, externalAiProcessing, playing, setCompanionDesktop, setCompanionPersonality, clearCompanionMessages } = useLibraryStore(useShallow(state => ({
     companion: state.data.companion, activeView: state.data.session.activeView, currentTrackId: state.data.session.currentTrackId,
     assets: state.data.assets, externalAiProcessing: state.data.settings.trust.externalAiProcessing, playing: state.playback.playing,
@@ -353,6 +354,7 @@ export function CompanionDesktopBridge() {
       if (event.payload?.scope !== scope && !(scope === 'local' && !event.payload?.scope)) return
       clearLiveStatusTarget(scope === 'local' ? 'desktop:private' : 'desktop:ordinary')
       clearTransferTurn()
+      clearBrowserSessions()
       clearCompanionMessages(scope)
       void emitTo('companion-chat', 'companion:transient-clear')
       setAgentStatus(undefined)

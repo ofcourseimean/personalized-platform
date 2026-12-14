@@ -1,3 +1,4 @@
+import { bindPrevious, listFollowup, position } from './workflows/requests'
 import type { CompanionData } from '../../domain/models'
 import { bindBrowserSite,browserObjective,requestsAttachment,type BrowserTaskGoal } from './taskGoal'
 import { normalizeSiteName, siteDirectory, type BrowserSiteCardData } from './siteDirectory'
@@ -11,7 +12,7 @@ const siteAliases: Record<string,string[]> = {
   'https://www.bilibili.com':['B站主页','B站首页'],
 }
 
-type Pending={goal:string;origin?:string;choices?:string[];signature:string;expires:number}
+type Pending={goal:string;kind?:'booking'|'mail'|'page';origin?:string;choices?:string[];signature:string;expires:number}
 const pending=new Map<string,Pending>()
 const timers=new Map<string,ReturnType<typeof setTimeout>>()
 const signature=(companion:CompanionData)=>JSON.stringify([companion.browser,companion.provider,companion.permissions.fullAccess,companion.permissions.internet])
@@ -20,6 +21,24 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
   const previous=pending.get(channel),current=signature(companion)
   const currentObjective=previous?browserObjective(message,companion.name):undefined
   forgetBrowserTurn(channel)
+  if (previous?.origin && previous.expires>Date.now() && previous.signature===current &&
+      companion.browser?.sites.includes(previous.origin)) {
+    const detail=message.trim()
+    if(previous.kind==='booking' && /^(?:今天|明天|[A-Z]区|[一二三四五六七八九\d][楼层]|F\d|文科|北馆|西馆|法律|金融|美术|[上下]午|\d{1,2}[:点])/iu.test(detail)
+      && !/https?:|密码|登录|取消|删除|发给|换账号|不要|不用/u.test(detail) && detail.length<=45) {
+      return {message:previous.goal+'，'+detail,resolvedFromClarification:false,booking:true}
+    }
+    if ((previous.kind==='mail'||previous.kind==='page') && listFollowup(detail) &&
+        (previous.kind==='mail' || /通知|公告|列表|表格/u.test(previous.goal))) {
+      const n=position(detail,position(previous.goal))
+      const label=previous.kind==='mail' ? '封'+(/未读/u.test(previous.goal+detail)?'未读':'')+'邮件' :
+        '条'+(previous.goal.match(/通知|公告|列表|表格/u)?.[0]??'列表')
+      const next='查看第'+Math.max(1,n)+label+(/内容/u.test(detail)?'的内容':'')
+      const chosenTask=bindPrevious(next,companion,previous.origin)
+      if(chosenTask?.origins.length===1 && chosenTask.origins[0]===previous.origin)
+        return {message:next,resolvedFromClarification:false,chosenTask}
+    }
+  }
   if (previous?.choices && companion.browser && previous.expires > Date.now() && previous.signature === current) {
     const name = normalizeSiteName(message.replace(/^(?:就用|就是|使用|选择|用|选|去)\s*/u, '').replace(/[。！!？?]+$/u, ''))
       .replace(/^[「『“"\x60]+|[」』”"\x60]+$/gu,'')
@@ -42,13 +61,17 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
   const effective=`${cue}，${message}${!explicit&&previous.origin?` ${previous.origin}`:''}`
   return {message:effective,resolvedFromClarification:explicit}
 }
-export function rememberBrowserTurn(task:BrowserTaskGoal|undefined,companion:CompanionData,channel='main',goal=''){
+export function rememberBrowserTurn(task:BrowserTaskGoal|undefined,companion:CompanionData,channel='main',goal='',kind?:'booking'){
   if(!task||/密码|password|Bearer\s|token\s*[:=]/iu.test(goal))return
   if(pending.size>=4&&!pending.has(channel))pending.delete(pending.keys().next().value!)
   // Replace the old URL on clarification; mail and mails are not aliases.
   const safeGoal=goal.replace(/https?:\/\/[^\s，。；;]+/gu,'').trim().slice(0,800)||'读取我的授权网站页面'
   forgetBrowserTurn(channel)
-  pending.set(channel,{goal:safeGoal,origin:task.origins.length===1?task.origins[0]:undefined,...(task.siteChoice?{choices:task.candidates}:{}),signature:signature(companion),expires:Date.now()+300000})
+  pending.set(channel,{kind:kind??(task.objective==="mail"||task.objective==="page"?task.objective:undefined),goal:safeGoal,origin:task.origins.length===1?task.origins[0]:undefined,...(task.siteChoice?{choices:task.candidates}:{}),signature:signature(companion),expires:Date.now()+300000})
   timers.set(channel,setTimeout(()=>forgetBrowserTurn(channel),300000))
 }
 export function forgetBrowserTurn(channel='main'){pending.delete(channel);clearTimeout(timers.get(channel));timers.delete(channel)}
+
+export function clearBrowserSessions() {
+  for (const key of pending.keys()) forgetBrowserTurn(key)
+}

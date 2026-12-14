@@ -1,3 +1,5 @@
+import { usesManaged } from '../browser-connection/backend'
+import { localBrowserTurn } from '../browser-connection/workflows/turn'
 import { createFormTool } from '../browser-connection/forms/tool'
 import { classifyFormIntent } from '../browser-connection/forms/intent'
 import type { CompanionMessage, CompanionVideoState } from '../../domain/models'
@@ -85,6 +87,28 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   let folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
   const resolvedText = operation || scheduled ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
   const prepared=operation||scheduled||resuming?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
+  if (operation || scheduled || folderFlow) forgetBrowserTurn(taskChannel)
+  const localBrowser = !operation && !scheduled && !folderFlow
+    ? localBrowserTurn(prepared?.booking ? prepared.message : directText,taskChannel,prepared,options) : undefined
+  if (localBrowser) {
+    clearLiveStatusTarget(taskChannel)
+    displayTransient('user',userText)
+    try {
+      options.onStatus?.({phase:'thinking'})
+      const reply = await localBrowser()
+      displayTransient('companion',reply)
+      return reply
+    } catch(error) {
+      options.signal?.throwIfAborted()
+      const reply = error instanceof Error && /登录|授权|权限|专用浏览器|未开启/u.test(error.message)
+        ? error.message : '当前网页未能稳定加载或核验，请检查该网站的登录和页面操作权限。'
+      displayTransient('companion',reply)
+      return reply
+    } finally {
+      if(options.signal?.aborted) forgetBrowserTurn(taskChannel)
+      options.onStatus?.(undefined)
+    }
+  }
   const clean=prepared?.message??userText
   if (!privateSession && !folderFlow) new PrivacySession([]).sanitize(clean)
   const requestedDelivery = !operation && !scheduled && !folderFlow && !options.resumeBrowserTask ? parseBrowserDelivery(clean) : undefined
@@ -123,7 +147,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   if (formTurn && !services.browserTaskGoal?.clarification) {
     const {browser,permissions} = data.companion
     const task = services.browserTaskGoal!
-    if (browser?.backend === 'managed' && task.origins.length === 1 && task.interactionAllowed
+    if (usesManaged(browser,task.origins[0]) && task.origins.length === 1 && task.interactionAllowed
         && (permissions.fullAccess || permissions.writeActions) && !task.downloadAllowed) registry.register(createFormTool(formGoal))
     else services.browserTaskGoal = {...task,clarification:'请指定一个已允许页面操作的网站，使用小鱼专用浏览器并开启写入权限。下载和提交请分两次进行。'}
   }

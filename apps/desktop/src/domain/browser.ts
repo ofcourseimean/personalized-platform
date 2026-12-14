@@ -2,6 +2,7 @@ export type BrowserSiteRole = 'general' | 'mail' | 'portal'
 export interface BrowserSiteProfile {
   origin: string
   role: BrowserSiteRole
+  useEdge?: boolean
   label?: string
   entryUrl?: string
   purpose?: string
@@ -41,6 +42,7 @@ export function normalizeBrowser(value?: Partial<BrowserSettings>): BrowserSetti
       return [{
         origin: profile.origin,
         role: profile.role,
+        ...(profile.useEdge === true ? { useEdge: true } : {}),
         label: typeof profile.label === 'string' ? profile.label.trim().slice(0, 60) : undefined,
         entryUrl: profile.entryUrl ? browserPageUrl(profile.entryUrl, profile.origin) : undefined,
         ...(purpose ? { purpose } : {}),

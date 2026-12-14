@@ -1,3 +1,4 @@
+import { disposeSeat } from './seat-workflow.mjs'
 import { chromium } from 'playwright-core'
 import { origin, pageUrl, networkPolicy } from './policy.mjs'
 import { observe, release, safePageUrl } from './observe.mjs'
@@ -24,6 +25,7 @@ export class BrowserEngine {
     this.forms = new BrowserForms()
   }
   async close() {
+    await disposeSeat(this)
     await this.forms.clear()
     await this.recorder?.stop();this.recorder=undefined
     const context=this.context;this.context=null;this.mode='idle';this.taskSite=null

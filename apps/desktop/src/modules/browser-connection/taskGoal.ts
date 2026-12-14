@@ -1,3 +1,4 @@
+import { usesManaged } from './backend'
 import { bilibiliBrowserSites, bilibiliCreatorSites, bilibiliSetupSites } from '../../domain/browser'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { creatorActivityTarget, type CreatorActivityTarget } from '../../domain/creatorActivityIntent'
@@ -51,7 +52,7 @@ export function bindBrowserSite(message: string, companion: CompanionData, card:
     return { objective, origins: [], candidates: [origin], clarification: `这项任务适合在「${label}」处理。请到浏览器连接添加并授权 ${new URL(origin).hostname}。` }
   }
   const interactionAllowed = browser.interactionSites?.includes(origin) === true
-  const downloadAllowed = interactionAllowed && browser.backend === 'managed' && requestsAttachment(message)
+  const downloadAllowed = interactionAllowed && usesManaged(browser, origin) && requestsAttachment(message)
   // An account request retains the configured browser even on a site with an anonymous search preset.
   const publicSearch = card.publicSearch && !/(?:我的|我关注|账号|账户|我们公司|内部|专用浏览器|内置浏览器|已授权|Edge|收藏|登录|历史|未读|私信)/iu.test(message)
     && !requestsAttachment(message) && !['review','possible'].includes(classifyFormIntent(message))
@@ -150,7 +151,7 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
     ? '你想在 B 站查什么？可以说「查看 B 站直播首页」或「查看 B 站动态」，也可以给我具体页面链接。'
     : `本次有多个目标网站：${origins.map(site => new URL(site).hostname).join('、')}。${objective === 'mail' ? '你想检查哪一个邮箱？' : '请指定一个网站。'}不会自动遍历所有账号。`
   const interactionAllowed=origins.length===1&&companion.browser?.interactionSites?.includes(origins[0])===true
-  const downloadAllowed=interactionAllowed&&companion.browser?.backend==='managed'&&requestsAttachment(message)
+  const downloadAllowed=interactionAllowed&&usesManaged(companion.browser, origins[0])&&requestsAttachment(message)
   const explicitPage=origins.length===1&&parsed.paths.has(origins[0])
   const siteChoice = origins.length > 1 && !multiple && !explicit.length && objective !== 'followed_live'
   return { objective, origins: clarification ? [] : origins, candidates, interactionAllowed, ...(downloadAllowed?{downloadAllowed}:{}), ...(explicitPage?{explicitPage}:{}), ...(siteChoice?{siteChoice:true}:{}), ...(clarification ? { clarification } : {}) }

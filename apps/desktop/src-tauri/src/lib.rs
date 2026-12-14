@@ -161,6 +161,7 @@ pub fn run() {
             managed_browser::managed_browser_status,
             managed_browser::managed_browser_cancel,
             managed_browser::managed_browser_request,
+            managed_browser::workflow::managed_browser_workflow,
             managed_browser::forms::managed_browser_form,
             managed_browser::managed_browser_deliver_attachment,
             managed_browser::managed_browser_creator_activity,

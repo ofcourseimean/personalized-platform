@@ -12,7 +12,7 @@ const venues = [
   { name: '金融图书馆', aliases: ['金融图书馆', '金融馆'], id: 29 },
 ]
 
-function venueFor(message: string) {
+export function venueFor(message: string) {
   const matches = venues.filter(venue => venue.aliases.some(alias => message.includes(alias)))
   return matches.length === 1 ? matches[0] : undefined
 }
@@ -27,7 +27,7 @@ export function prepareLibrarySeatQuery(message: string) {
     return { call, summarize(result: AgentToolResult) {
       const receipt = result.data as { opened?: boolean; target?: string; status?: string } | undefined
       const submitted = result.success && receipt?.opened && receipt.target === link && receipt.status === 'submitted_to_default_handler'
-      return `${submitted ? `已把${label}交给默认浏览器打开` : `[打开${label}](${link})`}。请在页面选定日期、时段和座位后提交。`
+      return `${submitted ? `已把${label}交给默认浏览器打开` : `[打开${label}](${link})`}。请在页面选定日期、时段和座位后提交。自动选座需要在专用浏览器登录，允许该站页面导航与检索，并开启伙伴写入权限。`
     } }
   }
   if (/(?:明天|后天|昨[天晚]|明晚|今晚|上[午周]|下[午周]|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,2}[:：]\d{2}|\d{1,2}点|\d{1,2}月\d{1,2}[日号])/u.test(message)) {

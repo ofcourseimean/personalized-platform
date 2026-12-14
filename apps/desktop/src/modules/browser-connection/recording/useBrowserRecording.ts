@@ -1,7 +1,8 @@
+import { configureEdge, usesManaged } from '../backend'
 import { useCallback,useEffect,useRef,useState } from 'react'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { browserConnectionEnabled } from '../authority'
-import { browserNative,configureBrowser,type BrowserSnapshot } from '../native'
+import { browserNative,type BrowserSnapshot } from '../native'
 import type { BrowserRecording,RecordingTab } from './types'
 import { isBrowserRecording } from './validation'
 import { recordingStatus,recordingControl } from './native'
@@ -27,8 +28,8 @@ export function useBrowserRecording() {
   const findPages=(origin:string)=>run(async()=>{
     if(!browserConnectionEnabled())throw new Error('请先开启并连接浏览器，在两侧授权这个网站。')
     const config=useLibraryStore.getState().data.companion.browser!
-    if(!config.sites.includes(origin))throw new Error('请先添加并授权这个网站。')
-    const identity=JSON.stringify(config),status=await configureBrowser(true,config.sites,false,config.cachedLoginSites??[],config.interactionSites??[])
+    if(usesManaged(config,origin)||!config.sites.includes(origin))throw new Error('请先添加并授权这个网站。')
+    const identity=JSON.stringify(config),status=await configureEdge(config,true)
     const result=await browserNative<BrowserSnapshot>('browser_bridge_request',{request:{kind:'tabs',origin},expectedEpoch:status.epoch})
     if(!mounted.current)return
     if(!browserConnectionEnabled()||identity!==JSON.stringify(useLibraryStore.getState().data.companion.browser))throw new Error('网站设置已变化，请重新选择。')

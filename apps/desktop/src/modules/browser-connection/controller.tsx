@@ -1,9 +1,10 @@
+import { configureEdge } from './backend'
 import { useEffect, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { browserConnectionEnabled } from './authority'
-import { browserNative, configureBrowser } from './native'
-import { forgetBrowserTurn } from './taskSession'
+import { browserNative } from './native'
+import { clearBrowserSessions } from './taskSession'
 import { configureManagedBrowser,stopManagedBrowser } from './managed/native'
 import { cancelBrowserHandoff } from './managed/handoff'
 export function BrowserConnectionController() {
@@ -18,9 +19,9 @@ export function BrowserConnectionController() {
     // Native configure cancels changed sites/enabled itself. Avoid a duplicate
     // late cancel erasing a setup request just issued by the settings UI.
     const browser = useLibraryStore.getState().data.companion.browser
-    forgetBrowserTurn('main');forgetBrowserTurn('desktop')
+    clearBrowserSessions()
     cancelBrowserHandoff()
-    void configureBrowser(browserConnectionEnabled()&&browser?.backend!=='managed', browser?.sites ?? [], invalidate, browser?.cachedLoginSites ?? [],browser?.interactionSites??[]).catch(() => undefined)
+    void configureEdge(browser,browserConnectionEnabled(),invalidate).catch(() => undefined)
     void configureManagedBrowser(invalidate).catch(()=>undefined)
   }, [ready, signature, authority])
   useEffect(() => {

@@ -114,7 +114,8 @@ function ManagedSiteRow({ origin, settings, busy, onLogin, onRemove }: {
     <div className="browser-site-top">
       <span className="browser-site-icon"><Globe2 size={17} /></span>
       <span className="browser-site-name"><strong>{name || host}</strong>{name && <small>{host}</small>}</span>
-      <button type="button" disabled={busy} onClick={onLogin}><LogIn size={13} />登录</button>
+      {settings.profiles?.some(p=>p.origin===origin && p.useEdge) ? <small>日常 Edge</small> :
+        <button type="button" disabled={busy} onClick={onLogin}><LogIn size={13} />登录</button>}
       <button type="button" className="browser-site-remove" aria-label={`撤销 ${origin}`} onClick={onRemove}><X size={16} /></button>
     </div>
     <details className="browser-site-options"><summary>网站选项</summary>

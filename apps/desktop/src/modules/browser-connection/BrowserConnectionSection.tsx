@@ -1,9 +1,10 @@
+import { configureEdge, browserScope } from './backend'
 import { useEffect, useState } from 'react'
 import { Globe2, Link2, Square, ShieldCheck } from 'lucide-react'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { browserOrigin } from '../../domain/browser'
 import { browserConnectionEnabled } from './authority'
-import { browserNative, configureBrowser, type BrowserConnectionStatus } from './native'
+import { browserNative, type BrowserConnectionStatus } from './native'
 import { connectBrowserSites } from './setup'
 import { BrowserSiteCard } from './BrowserSiteCard'
 import { TrustedClickInstallation } from './TrustedClickInstallation'
@@ -13,6 +14,7 @@ import { BrowserSiteRoutingSettings } from './BrowserSiteRoutingSettings'
 import './browser.css'
 import { ManagedBrowserSection } from './managed/ManagedBrowserSection'
 export function BrowserConnectionSection() {
+  const overrides=useLibraryStore(state=>state.data.companion.browser?.profiles?.some(p=>p.useEdge))
   const backend=useLibraryStore(state=>state.data.companion.browser?.backend)
   return <section className="settings-section browser-settings-page">
     <label className="browser-backend-select">
@@ -24,6 +26,7 @@ export function BrowserConnectionSection() {
       </select>
     </label>
     {backend === 'managed' ? <ManagedBrowserSection /> : <EdgeConnectionSection />}
+    {backend === 'managed' && overrides && <details><summary>连接指定网站的 Edge 扩展</summary><EdgeConnectionSection /></details>}
   </section>
 }
 function EdgeConnectionSection() {
@@ -32,7 +35,7 @@ function EdgeConnectionSection() {
   const [status, setStatus] = useState<BrowserConnectionStatus>()
   const [code, setCode] = useState(''), [path, setPath] = useState(''), [site, setSite] = useState(''), [error, setError] = useState('')
   const [busy,setBusy]=useState(false),[openSite,setOpenSite]=useState(true)
-  const enabled = settings?.enabled ?? false, sites = settings?.sites ?? []
+  const enabled = settings?.enabled ?? false, sites = browserScope(settings,false).sites
   const waiting = sites.filter(value => !status?.browserSites.includes(value))
   const blocked = busy || status?.setupPending === true
   useEffect(() => {
@@ -45,14 +48,16 @@ function EdgeConnectionSection() {
   const run = async (action: () => Promise<void>) => { if(busy)return;setBusy(true);setError(''); try { await action() } catch (reason) { setError(reason instanceof Error ? reason.message : '浏览器连接失败') } finally{setBusy(false)} }
   const queue = async(next:string[],target?:string)=>{setStatus(await connectBrowserSites(next,openSite?target:undefined))}
   const addSites = async(next: string[],target?:string) => {
-    const current=useLibraryStore.getState().data.companion.browser?.sites??[]
+    const configured=useLibraryStore.getState().data.companion.browser
+    if(configured?.backend==='managed') throw Error('请在常用网站的「网站选项」中指定使用日常 Edge。')
+    const current=configured?.sites??[]
     useLibraryStore.getState().setCompanionBrowser({ sites: [...new Set([...current, ...next])] });setSite('')
     if(status?.paired)await queue(next,target)
     else setError('网站已保存。完成首次扩展安装和配对后，点击网站旁的连接即可在Edge确认，不必重复填写域名。')
   }
   const connect = async () => {
     const current = useLibraryStore.getState().data.companion.browser
-    await configureBrowser(browserConnectionEnabled(), current?.sites ?? [], false, current?.cachedLoginSites ?? [],current?.interactionSites??[])
+    await configureEdge(current,browserConnectionEnabled())
     const value = await browserNative<{code:string}>('browser_bridge_connect'); setCode(value.code)
   }
   return <div className="browser-connection-body browser-direct">
@@ -73,7 +78,7 @@ function EdgeConnectionSection() {
         <div className="browser-sites-heading"><strong>已添加的网站 <small>{sites.length}</small></strong>{sites.length > 0 && <button type="button" disabled={blocked} onClick={() => void run(async()=>{if(!status?.paired)throw new Error('请先完成上方Edge扩展连接，已添加的网站会保留。');const targets=waiting.length?waiting:sites;await queue(targets,targets.length===1?targets[0]:undefined)})}><Link2 size={13}/>连接已添加网站</button>}</div>
         <div className="browser-sites">{sites.map(value => <BrowserSiteCard key={value} site={value} connected={status?.browserSites.includes(value)??false} updateRequired={status?.updateRequired} busy={blocked} onConnect={()=>void run(()=>queue([value],value))}/>)}</div>
         {!sites.length && <div className="browser-sites-empty"><Globe2 size={22}/><span>添加一个常用网站<small>邮箱、学校门户或其他已登录网站</small></span></div>}
-        <form className="browser-add-site" onSubmit={event=>{event.preventDefault();void run(async()=>{const value=site.trim();const origin=browserOrigin(/^https?:\/\//u.test(value)?value:`https://${value}`);await addSites([origin],origin)})}}><input aria-label="授权网站域名" value={site} onChange={event => setSite(event.target.value)} placeholder="网站域名，如 mails.tsinghua.edu.cn" autoComplete="off" spellCheck={false}/><button type="submit" disabled={blocked||!site.trim()}>添加并连接</button></form>
+        {settings?.backend!=='managed'&&<form className="browser-add-site" onSubmit={event=>{event.preventDefault();void run(async()=>{const value=site.trim();const origin=browserOrigin(/^https?:\/\//u.test(value)?value:`https://${value}`);await addSites([origin],origin)})}}><input aria-label="授权网站域名" value={site} onChange={event => setSite(event.target.value)} placeholder="网站域名，如 mails.tsinghua.edu.cn" autoComplete="off" spellCheck={false}/><button type="submit" disabled={blocked||!site.trim()}>添加并连接</button></form>}
         <label className="browser-open-site"><input type="checkbox" checked={openSite} onChange={event=>setOpenSite(event.target.checked)}/>连接后打开目标网站</label>
         <BrowserRecordingCard/>
         {status?.setupPending&&<p className="browser-note" role="status">已发起本次连接，Edge将打开确认页。点击确认即可，不必重复输入域名；取消或超时后可重试。</p>}

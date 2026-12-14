@@ -1,3 +1,4 @@
+import { browserScope } from '../backend'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { browserConnectionEnabled } from '../authority'
 import { browserNative,type BrowserConnectionStatus } from '../native'
@@ -8,7 +9,7 @@ export function configureManagedBrowser(invalidate=false):Promise<ManagedBrowser
   const next=queue.catch(()=>undefined).then(async()=>{
     if(invalidate)await browserNative('managed_browser_cancel')
     const settings=useLibraryStore.getState().data.companion.browser
-    return browserNative<ManagedBrowserStatus>('managed_browser_configure',{enabled:settings?.backend==='managed'&&browserConnectionEnabled(),sites:settings?.sites??[],interactionSites:settings?.interactionSites??[],cachedLoginSites:settings?.cachedLoginSites??[]})
+    return browserNative<ManagedBrowserStatus>('managed_browser_configure',{enabled:settings?.backend==='managed'&&browserConnectionEnabled(),...browserScope(settings,true)})
   })
   queue=next.then(()=>undefined,()=>undefined);return next
 }

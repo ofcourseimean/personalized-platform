@@ -1,3 +1,4 @@
+import { workflow } from './workflow.mjs'
 import { createInterface } from 'node:readline'
 import { resolve } from 'node:path'
 import { BrowserEngine } from './engine.mjs'
@@ -25,6 +26,7 @@ reader.on('line',line=>{
       else if(command.kind==='record')data=await engine.record(command)
       else if(command.kind==='creatorActivity')data=await engine.creatorActivity(command.name,command.uid)
       else if(command.kind==='request')data=await engine.request(command.request)
+      else if(command.kind==='workflow')data=await workflow(engine,command.request)
       else if(command.kind==='form')data=await engine.form(command.request)
       else throw new Error('BROWSER_ARGUMENT')
       process.stdout.write(`${JSON.stringify({id,ok:true,data})}\n`)
