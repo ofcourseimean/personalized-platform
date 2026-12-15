@@ -155,7 +155,7 @@ export function createDeviceLinkTools(): AgentTool[] {
     {
       definition: {
         name: 'device.run',
-        description: '让另一台已配对设备执行跨端操作。find_file 在已授权目录找文件并传回，open_app 请求打开应用，open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。多个文件匹配时请让用户选择，再用 device.choose_file 续接。',
+        description: '让另一台已配对设备执行跨端操作。find_file 按名称查找文件，goal 只填原文文件名，指定目录时用 目录名/文件名。受信任工作站搜索固定盘，唯一精确匹配自动回传，open_app 请求打开应用，open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。有候选项时请让用户选择，再用 device.choose_file 续接。',
         inputSchema: {
           type: 'object',
           properties: {

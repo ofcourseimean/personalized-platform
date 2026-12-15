@@ -159,6 +159,7 @@ pub fn run() {
             device_link::device_link_open_saved_file,
             device_link::device_link_read_file_chunk,
             transfer_directory::choose_transfer_directory,
+            computer::trusted_search::search_fixed_files,
             device_link_set_background,
             config_handoff::device_config_native,
             managed_browser::managed_browser_configure,

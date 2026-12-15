@@ -3,6 +3,7 @@ import { moduleStatus } from '../../../domain/moduleAvailability'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { getActiveDeviceLink } from '../../device-link/runtime'
 import { matchDevice, refreshedPeers } from '../../device-link/presence'
+import { isExactFileName } from '../../device-link/fileRequest'
 import type { NativeFileEntry } from '../../device-link/authorizedFiles'
 import type { AgentPermissionRequest } from './types'
 import { clearTransferTurn, pending, timers, type Target, type Pending } from './transferChoices'
@@ -84,7 +85,7 @@ async function execute(channel: string, options: Options, target: Target, previo
   const client = getActiveDeviceLink()
   if (!client) return '设备联动还没连接，请先在设置里连接云中枢。'
   const signature = policy()
-  if (!signature) return '请先开启小鱼的电脑能力，并授权读取文件所在目录。'
+  if (!signature) return '请先开启小鱼的电脑能力。'
   const signal = options.signal ?? new AbortController().signal
   let offered = false
   let locating = false
@@ -116,7 +117,7 @@ async function execute(channel: string, options: Options, target: Target, previo
     check()
     const { findAuthorizedFiles, readAuthorizedFileAsFile } = await import('../../device-link/authorizedFiles')
     locating = true
-    const { hits, complete, directory, cancelled } = await findAuthorizedFiles(target.query, check, target.folder,
+    const { hits, complete, directory, cancelled, trusted } = await findAuthorizedFiles(target.query, check, target.folder,
       { interactive:!!options.requestPermission, directory:previous?.directory })
     locating = false
     if (cancelled) return '已取消选择文件夹，没有读取或发送文件。'
@@ -127,12 +128,12 @@ async function execute(channel: string, options: Options, target: Target, previo
     }
     const files = hits.filter(file => inFolder(file, target.folder)).map(file => ({ ...file }))
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-    if (!files.length) return complete ? '在已授权的指定范围内没找到「'+target.query+'」。' : '部分授权目录未能查完，暂未找到文件。'
+    if (!files.length) return complete ? (trusted ? '在本机固定盘' : '在已授权的指定范围内')+'没找到「'+target.query+'」。' : '部分目录未能查完，暂未找到文件。'
     if (files.length > 8 && !previous?.files) return '匹配文件超过八份，请补充完整文件名或更具体的目录。'
-    if (!previous?.files && (files.length > 1 || !complete)) return prompt(channel,{...state,devices:[peer],files,directory})
+    if (!previous?.files && (files.length > 1 || (trusted ? !isExactFileName(files[0].name, target.query) : !complete))) return prompt(channel,{...state,devices:[peer],files,directory})
     const selected = previous?.files ? previous.files[index] : files[0]
     if (!selected && previous) return prompt(channel, previous)
-    if (!files.some(file => file.path === selected.path && file.size === selected.size && file.name === selected.name))
+    if (!files.some(file => file.path === selected.path && file.size === selected.size && file.name === selected.name && file.modified === selected.modified))
       return '之前选的文件已经变化，请重新选择。没有发送。'
     if (selected.size > FILE_LIMIT) return '文件超过 64 MiB 的联动传输上限。'
     check()
@@ -143,7 +144,7 @@ async function execute(channel: string, options: Options, target: Target, previo
     })
     if (!allowed) return '未确认发送，文件仍在本机。'
     check()
-    const file = await readAuthorizedFileAsFile(selected.path, selected.name, check, directory)
+    const file = await readAuthorizedFileAsFile(selected.path, selected.name, check, directory, selected)
     check()
     if (file.size !== selected.size) return '文件大小已变化，请重新选择。没有发送。'
     const id = await client.offer(peer.id, file, undefined, { id:crypto.randomUUID(), signal, assertAllowed:check })
@@ -157,7 +158,7 @@ async function execute(channel: string, options: Options, target: Target, previo
     return '传输尚未完成，请在设备联动中查看进度或续传。'
   } catch {
     signal.throwIfAborted()
-    if (locating) return '没能完成文件查找。请检查目录的读取权限和接收设备，重试时选择文件所在的具体文件夹。文件未发送。'
+    if (locating) return '没能完成文件查找。请检查电脑权限和接收设备后重试。文件未发送。'
     return offered ? '传输结果待核对，请先查看设备联动里的原记录。' : '未能完成发送，请检查电脑目录授权和设备联动连接。'
   }
 }

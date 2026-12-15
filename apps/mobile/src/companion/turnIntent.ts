@@ -38,6 +38,16 @@ export function readTurnIntent(raw: string, current: string, restore: (value: st
   const action = actions.find(item => item === value?.action)
   const goal = text('goal', 1800)
   if (mode === 'device_run' && action && goal && goal.length <= 1800 && current.includes(goal) && !protectedOperation.test(goal)) {
+    if (action === 'find_file') {
+      const folder = text('folder', 255)
+      const valid = (name: string) => !!name && name.length <= 255 && name !== '.' && name !== '..'
+        && !/[\\/:*?"<>|\p{C}]/u.test(name) && current.includes(name)
+      if (!valid(goal)) return ordinary
+      if (value?.folder !== undefined || /文件夹|目录/u.test(current)) {
+        if (!valid(folder)) return { mode: 'need_capability', capability: 'find_file' }
+        return { mode, action, goal: folder + '/' + goal }
+      }
+    }
     if (action === 'open_url') {
       const url = new URL(goal)
       if (url.protocol !== 'https:' || url.username || url.password || [...url.searchParams.keys()].some(key => /token|secret|auth|session|key|signature/i.test(key))) return ordinary

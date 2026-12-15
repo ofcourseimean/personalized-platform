@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { FILE_CHUNK, FILE_LIMIT, type DeviceLinkRow, type DeviceTaskOutcome, type LinkAction } from '@yiyu/sync'
 import { findAuthorizedFiles, readAuthorizedFileAsFile, type NativeFileEntry } from './authorizedFiles'
+import { useLibraryStore } from '../../state/useLibraryStore'
+import { bestMatches, choiceDirectory, isExactFileName, parseFileRequest } from './fileRequest'
 import { loadDeviceLinkSettings } from './settings'
 import { getActiveDeviceLink, type DeviceExecutor } from './runtime'
 
@@ -22,9 +24,13 @@ async function sendLocalFileBack(
   if (entry.size > FILE_LIMIT) {
     return { phase: 'failed', answer: `找到了《${entry.name}》，但文件超过 64 MiB 传输上限。` }
   }
-  const file = await readAuthorizedFileAsFile(entry.path, entry.name, guard)
+  const file = await readAuthorizedFileAsFile(entry.path, entry.name, guard, undefined, entry)
   guard()
-  const fileId = await client.offer(from, file, taskId)
+  if (entry.size !== file.size) throw Error('文件大小已变化，请重新查找。')
+  const fileId = await client.offer(from, file, taskId, {
+    id: crypto.randomUUID(), signal: signal ?? new AbortController().signal, assertAllowed: guard,
+  })
+  guard()
   await client.files.transfer(fileId, signal)
   guard()
   const transferred = await client.row(fileId)
@@ -63,24 +69,48 @@ async function runDesktopAction(
     }
     if (action === 'find_file') {
       if (!meta) return { phase: 'failed', answer: '缺少发送方路由信息。' }
+      const client = getActiveDeviceLink()
+      const key = () => client?.getSnapshot().peers.find(peer => peer.id === meta.from)?.identity?.publicKey
+      const original = key()
+      const policy = () => useLibraryStore.getState().data.companion.computer
+      const signature = JSON.stringify(policy())
+      const check = () => {
+        guard()
+        if (!original || key() !== original || getActiveDeviceLink() !== client || JSON.stringify(policy()) !== signature)
+          throw Error('配对设备或权限已变化，请重新查找。')
+      }
+      check()
+      const send = (entry: NativeFileEntry) => sendLocalFileBack(meta.from, meta.taskId, entry, check, meta.signal)
       const exact = meta.selectedFilePath
       if (exact) {
+        // Only the local, single-use choice map can supply this snapshot.
+        // Native code revalidates the path, policy, size and timestamp at read time.
+        if (exact.startsWith('{')) {
+          const selected = JSON.parse(exact) as NativeFileEntry
+          if (!selected.modified || !policy().enabled || policy().profile !== 'trusted_workstation')
+            throw Error('文件授权已变化，请重新查找。')
+          return await send(selected)
+        }
         const name = exact.split(/[/\\]/).pop() || 'file'
-        const { hits, complete } = await findAuthorizedFiles(name, guard)
+        const { hits } = await findAuthorizedFiles(name, check)
         const target = hits.find(h => h.path === exact)
-        if (!target) return { phase: 'failed', answer: complete ? '未在已授权目录中找到该文件。' : '本次只搜索了部分目录，尚不能核对所选文件。' }
-        return await sendLocalFileBack(meta.from, meta.taskId, target, guard, meta.signal)
+        if (!target) return { phase: 'failed', answer: '所选文件已不可用，请重新查找。' }
+        return await send(target)
       }
-      const { hits, complete } = await findAuthorizedFiles(goal, guard)
+      const request = parseFileRequest(goal)
+      if (!request) return { phase: 'failed', answer: '请提供文件名，可注明所在文件夹名称。' }
+      const result = await findAuthorizedFiles(request.query, check, request.folder)
+      const { complete } = result
+      const hits = bestMatches(result.hits, request.query)
       if (!hits.length) return { phase: 'failed', answer: complete
-        ? `在目标电脑已授权目录中未找到包含「${goal}」的文件。`
+        ? '在目标电脑的可搜索范围内未找到「'+goal+'」。'
         : '本次只搜索了部分目录，尚不能判断是否有匹配文件。' }
-      if (complete && hits.length === 1) return await sendLocalFileBack(meta.from, meta.taskId, hits[0], guard, meta.signal)
+      if (complete && hits.length === 1 && isExactFileName(hits[0].name, request.query)) return await send(hits[0])
       const choices = hits.slice(0, 8).map(hit => ({
         id: crypto.randomUUID(),
-        label: hit.name,
-        detail: hit.path.split(/[/\\]/u).at(-2),
-        path: hit.path,
+        label: hit.name.slice(0, 200),
+        detail: choiceDirectory(hit, hits),
+        path: hit.modified ? JSON.stringify(hit) : hit.path,
       }))
       return {
         phase: 'waiting',

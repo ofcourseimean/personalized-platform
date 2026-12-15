@@ -13,10 +13,14 @@ vi.mock('./runtime', () => ({ getActiveDeviceLink: mocks.client }))
 
 beforeEach(() => {
   mocks.invoke.mockReset()
-  mocks.client.mockReset()
+  mocks.client.mockReset().mockReturnValue({
+    getSnapshot: () => ({ peers: [{ id:'peer-a', identity:{ publicKey:'fixture-key' } }] }),
+    offer: vi.fn(),
+  })
   mocks.remoteTurn.mockReset()
   const data = createSeedLibrary()
   data.companion.computer.enabled = true
+  data.companion.computer.profile = 'standard'
   data.companion.computer.grants = [{ id: 'fixture-grant', createdAt: '2026-12-12', capability: 'file_read', targetKind: 'directory', mode: 'allow', target: 'C:\\approved' }]
   useLibraryStore.setState({ data })
 })
@@ -41,7 +45,8 @@ it.each([{ entries: [entry], complete: false }, [entry]])('keeps a sole candidat
   const result = await desktopExecutor.run('find_file', 'fixture', request)
   expect(result).toMatchObject({ phase: 'waiting', choices: [{ label: entry.name }] })
   expect(result.answer).toContain('搜索范围有限')
-  expect(mocks.client).not.toHaveBeenCalled()
+  expect(mocks.client().offer).not.toHaveBeenCalled()
+  expect(mocks.invoke).toHaveBeenCalledOnce()
 })
 
 it('distinguishes a verified negative search from an incomplete search with no hits', async () => {

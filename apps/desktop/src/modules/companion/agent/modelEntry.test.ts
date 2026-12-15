@@ -143,3 +143,13 @@ it.each([true,false])('distinguishes an unusable response from a model service e
   expect(await sendCompanionTurn(text,options)).toContain('检查模型密钥')
   expect(client.tick).not.toHaveBeenCalled()
 })
+
+it('locates a file without any peer, content read or follow-up model request',async()=>{
+  active.mockReturnValue(undefined)
+  generate.mockResolvedValueOnce(route({mode:'file_lookup',query:'数学-3',folder:'家教'}))
+  expect(await sendCompanionTurn('帮我找家教文件夹里的数学-3',options)).toContain('D:/家教/数学-3.docx')
+  expect(search).toHaveBeenCalledWith('数学-3',expect.any(Function),'家教')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(read).not.toHaveBeenCalled()
+  expect(client.offer).not.toHaveBeenCalled()
+})

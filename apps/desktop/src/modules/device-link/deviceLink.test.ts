@@ -418,7 +418,7 @@ it('delivers a chat file selection through the encrypted hub when the phone poll
   const { createSeedLibrary } = await import('../../domain/seed')
   const data = createSeedLibrary()
   const grant = { capability: 'file_read', mode: 'allow', targetKind: 'directory', target: 'D:/家教' }
-  const computer = { ...data.companion.computer, enabled: true, grants: [grant] }
+  const computer = { ...data.companion.computer, enabled: true, profile: 'standard', grants: [grant] }
   const files = ['数学-3.docx', '数学-3-原卷逐题解答.pdf'].map(name => ({
     name, path: 'D:/家教/' + name, size: 3, isDirectory: false,
   }))

@@ -120,6 +120,16 @@ const notification = { payload: { type: 'notification', app: '微信', pkg: 'com
 const received = await invoke('今天有新的微信提醒吗', { notifications: [notification] })
 assert.match(received.reply, new RegExp(privateMarker))
 assert.doesNotMatch(received.spoken, new RegExp(privateMarker))
+resetTurnHistory(false)
+const sentBefore = calls.filter(row => row[0] === 'send').length
+outputPlan = { mode: 'device_run', action: 'find_file', goal: '数学-3', folder: '其他' }
+await invoke('请书房电脑把家教文件夹里的数学-3发给我')
+assert.equal(calls.filter(row => row[0] === 'send').length, sentBefore)
+outputPlan.folder = '家教'
+choices[0].detail = '一月'
+const scoped = await invoke('请书房电脑把家教文件夹里的数学-3发给我')
+assert.match(scoped.reply, /数学甲卷.pdf（一月）/)
+assert.equal(calls.filter(row => row[0] === 'send').at(-1)[2].goal, '家教/数学-3')
 const requests = JSON.stringify(plans)
 assert.doesNotMatch(requests, /fixture-peer-|FICTIONAL-PRIVATE-NOTIFICATION/)
 assert.match(requests, /期末复习/)

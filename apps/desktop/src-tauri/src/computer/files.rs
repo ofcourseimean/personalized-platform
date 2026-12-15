@@ -19,7 +19,7 @@ pub struct FileEntry {
     pub size: u64,
 }
 
-fn sensitive(path: &Path) -> bool {
+pub(super) fn sensitive(path: &Path) -> bool {
     let value = path.to_string_lossy().replace('/', "\\").to_lowercase();
     ["\\.ssh\\", "\\.aws\\", "\\.gnupg\\", "\\credentials\\", "\\user data\\default\\login data", "\\id_rsa", "\\id_ed25519", "\\.git-credentials"]
         .iter()

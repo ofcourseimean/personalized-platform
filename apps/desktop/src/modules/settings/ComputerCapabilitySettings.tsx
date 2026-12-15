@@ -92,7 +92,7 @@ export function ComputerCapabilitySettings() {
         {settings.enabled && <>
           <label className="permission-policy-row">
             <MonitorCog />
-            <span><strong>默认权限模式</strong><small>长期规则与高风险确认仍优先于默认模式</small></span>
+            <span><strong>默认权限模式</strong><small>{settings.profile === 'trusted_workstation' ? '本机和获准联动的配对设备可按名称搜索固定盘普通文件，跳过系统和敏感目录。远端唯一精确匹配可自动取回。' : '长期规则与高风险确认仍优先于默认模式'}</small></span>
             <select value={settings.profile} onChange={(event) => setCompanionComputer({ profile: event.target.value as typeof settings.profile })}><option value="trusted_workstation">受信任工作站</option><option value="standard">标准</option><option value="custom">仅按规则</option></select>
           </label>
           <div>
@@ -126,7 +126,7 @@ export function ComputerCapabilitySettings() {
               {(capability === 'file_read' || capability === 'file_write') && mode === 'allow' && <label className="computer-grant-target"><span>目录称呼（可选）</span><input value={alias} maxLength={40} onChange={event => setAlias(event.target.value)} placeholder="例如：家教资料" /></label>}
               <button className="ghost-button" onClick={addGrant}>添加规则</button>
             </div>
-            <div className="computer-grant-list">{settings.grants.map((grant) => <div key={grant.id}><span><strong>{capabilityName(grant.capability)}</strong><small>{grant.mode === 'allow' ? '允许' : grant.mode === 'deny' ? '禁止' : '询问'} · {grant.target}</small></span><button title="移除规则" onClick={() => setCompanionComputer({ grants: settings.grants.filter((item) => item.id !== grant.id) })}>移除</button></div>)}{!settings.grants.length && <p>还没有长期规则。文件、程序与 PowerShell 会在需要时逐次询问。</p>}</div>
+            <div className="computer-grant-list">{settings.grants.map((grant) => <div key={grant.id}><span><strong>{capabilityName(grant.capability)}</strong><small>{grant.mode === 'allow' ? '允许' : grant.mode === 'deny' ? '禁止' : '询问'} · {grant.target}</small></span><button title="移除规则" onClick={() => setCompanionComputer({ grants: settings.grants.filter((item) => item.id !== grant.id) })}>移除</button></div>)}{!settings.grants.length && <p>还没有长期规则。程序、PowerShell 和其他文件操作按当前权限模式处理。</p>}</div>
           </div>
         </details>
       </>}

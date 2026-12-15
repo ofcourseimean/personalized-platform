@@ -52,7 +52,7 @@ final class ChatBackend {
             + "用户明确要求取回上一任务列出的某一份文件 -> {\"mode\":\"choose_file\",\"choice\":序号}。仅提及、询问或比较文件都不是选择。"
             + "通读整句，避免只处理部分目标。用户明确希望执行但信息或能力不足时，主动请求补充 -> {\"mode\":\"need_capability\",\"capability\":\"goal|device|application|phone_task|notifications|browser_query|find_file|file_choice\"}，只选一个。"
             + "依次对应目标不清、需要指定设备、应用、本机代办、镜像通知、配对网页查询、配对文件查找、待选文件。请求不会执行操作。不得为绕过能力限制自行换设备或代办。"
-            + "找文件、取回文件都用 find_file。仅打开网址用 open_url。网页查询用 browser_query。需要对方应用内操作才用 assist。"
+            + "找文件、取回文件都用 find_file。goal 只摘录原文文件名，保留序号与扩展名，去掉动作和设备名。指定文件夹或目录时额外返回 folder 字段，仅摘录原文目录名。仅打开网址用 open_url。网页查询用 browser_query。需要对方应用内操作才用 assist。"
             + "本机和跨设备都不可自动处理密码、验证码、支付、删除或提交敏感内容。不要推测操作已经完成。";
         JSONArray messages = new JSONArray()
             .put(new JSONObject().put("role", "system").put("content", system))

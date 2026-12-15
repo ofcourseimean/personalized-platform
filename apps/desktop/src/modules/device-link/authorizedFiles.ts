@@ -7,6 +7,7 @@ export interface NativeFileEntry {
   name: string
   isDirectory: boolean
   size: number
+  modified?: string
 }
 
 function guessMime(name: string): string {
@@ -35,7 +36,7 @@ function transferPolicy(directory?:string) {
   return { ...policy, grants:[temporary,...policy.grants] }
 }
 
-export async function readAuthorizedFileAsFile(path: string, name: string, guard: () => void, directory?:string): Promise<File> {
+export async function readAuthorizedFileAsFile(path: string, name: string, guard: () => void, directory?:string, selected?: NativeFileEntry): Promise<File> {
   const parts: BlobPart[] = []
   let offset = 0
   for (;;) {
@@ -46,7 +47,12 @@ export async function readAuthorizedFileAsFile(path: string, name: string, guard
       offset,
       length: FILE_CHUNK,
       policy,
+      selection: selected?.modified ? { path: selected.path, size: selected.size, modified: selected.modified } : null,
     })
+    guard()
+    if (selected && (chunk.size !== selected.size || (!chunk.dataB64 && offset !== selected.size))) {
+      throw Error('文件已变化，请重新查找。')
+    }
     if (!chunk.dataB64) break
     const binary = atob(chunk.dataB64)
     const bytes = new Uint8Array(binary.length)
@@ -69,6 +75,17 @@ export async function findAuthorizedFiles(query: string, guard: () => void, fold
   // directory may be a descendant, so the caller also checks each result.
   const named = folder ? grants.filter(g => [g.alias, g.target.split(/[\\/]/).filter(Boolean).at(-1)]
     .some(name => name?.trim().toLowerCase() === folder.toLowerCase())) : []
+  const aliases = named.filter(g => g.alias?.trim().toLowerCase() === folder?.toLowerCase())
+  if (policy.profile === 'trusted_workstation' && !local?.directory) {
+    guard()
+    const result = await invoke<{ entries: NativeFileEntry[]; complete: boolean }>('search_fixed_files', {
+      policy, query, folder: folder ?? null, aliases: aliases.map(g => g.target),
+    })
+    guard()
+    if (!Array.isArray(result?.entries) || result.entries.some(entry => !entry.modified || entry.isDirectory))
+      throw Error('固定盘搜索返回格式无效。')
+    return { hits: result.entries, complete: result.complete === true, trusted: true }
+  }
   const roots = new Set((named.length ? named : grants).map(g => g.target))
   let directory = local?.directory
   if (!roots.size && local?.interactive && !directory) {
@@ -101,6 +118,7 @@ export async function findAuthorizedFiles(query: string, guard: () => void, fold
       searched++
       for (const entry of entries) {
         if (entry.isDirectory || seen.has(entry.path)) continue
+        if (folder && !named.length && !entry.path.toLowerCase().split(/[\\/]/u).slice(0,-1).includes(folder.toLowerCase())) continue
         seen.add(entry.path)
         hits.push(entry)
       }

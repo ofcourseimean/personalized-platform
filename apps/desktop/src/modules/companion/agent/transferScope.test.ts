@@ -19,6 +19,7 @@ beforeEach(()=>{
   vi.resetAllMocks()
   const data=createSeedLibrary()
   data.companion.computer.enabled=true
+  data.companion.computer.profile='standard'
   data.companion.computer.grants=[]
   useLibraryStore.setState({data})
   active.mockReturnValue(client)
@@ -68,4 +69,19 @@ it('honors existing deny rules after temporary scope and checks revocation on se
   expect(await pick()).toContain('失效')
   expect(permission).not.toHaveBeenCalled()
   expect(client.offer).not.toHaveBeenCalled()
+})
+
+it('searches fixed disks without a picker and still confirms an outgoing local send before reading',async()=>{
+  const computer=useLibraryStore.getState().data.companion.computer
+  computer.profile='trusted_workstation'
+  const file={...entries[0],modified:'101'}
+  invoke.mockImplementation(cmd=>cmd==='search_fixed_files'?{complete:true,entries:[file]}:{size:3,dataB64:'YWJj'})
+  permission.mockResolvedValueOnce(false)
+  expect(await start()).toContain('未确认发送')
+  expect(invoke.mock.calls.map(c=>c[0])).toEqual(['search_fixed_files'])
+  expect(client.offer).not.toHaveBeenCalled()
+  expect(await start()).toContain('已接收并校验')
+  expect(invoke.mock.calls.map(c=>c[0])).toEqual(['search_fixed_files','search_fixed_files','device_link_read_file_chunk'])
+  expect(invoke.mock.calls[2][1].selection).toEqual({path:file.path,size:3,modified:'101'})
+  expect(computer.grants).toEqual([])
 })

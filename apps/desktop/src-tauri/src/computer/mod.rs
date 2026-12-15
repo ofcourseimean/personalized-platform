@@ -1,4 +1,5 @@
 mod files;
+pub(crate) mod trusted_search;
 mod policy;
 mod processes;
 mod recording;

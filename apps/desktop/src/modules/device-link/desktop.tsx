@@ -58,7 +58,7 @@ function DesktopLinkSettings({ client }: Pick<ReturnType<typeof useDeviceLink>, 
   return (
     <>
       <label>
-        <span>允许其他已配对设备自动执行低风险操作（查文件/查网页/开应用）</span>
+        <span>允许已配对设备查文件、查网页和开应用。受信任工作站会搜索本机固定盘，唯一精确匹配的文件将自动加密回传，其他匹配需在发起端选择。</span>
         <input type="checkbox" checked={settings.allowRemoteControl} onChange={e => update({ allowRemoteControl: e.target.checked })} />
       </label>
       <label>

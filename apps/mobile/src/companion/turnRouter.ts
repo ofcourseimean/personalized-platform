@@ -41,12 +41,12 @@ function presentRemote(outcome: { task: DeviceLinkRow; file?: DeviceLinkRow }, p
   const reply = [task.answer || (task.phase === 'completed' ? `「${peerName}」已完成任务。`
     : task.phase === 'submitted' ? `「${peerName}」已交给系统处理。` : '暂时没有确认任务完成，请在设备联动查看。')]
   if (task.choices?.length && !task.continuedBy && task.phase === 'waiting') {
-    reply.push('有多个匹配文件：\n' + task.choices.map((item, index) => `${index + 1}. ${item.label}`).join('\n') + '\n回复序号或完整文件名即可续选。')
+    reply.push('请核对文件：\n' + task.choices.map((item, index) => `${index + 1}. ${item.label}${item.detail ? '（'+item.detail+'）' : ''}`).join('\n') + '\n回复序号或完整文件名即可续选。')
   }
   if (file?.payload.type === 'file' && file.transfer === 'verified' && file.savedPath) {
     reply.push(`「${file.payload.name}」已保存，可在设备联动中打开。`)
   }
-  const spoken = task.choices?.length && task.phase === 'waiting' ? '找到多个文件，请查看列表后告诉我序号。'
+  const spoken = task.choices?.length && task.phase === 'waiting' ? '请核对候选文件并告诉我序号。'
     : task.phase === 'completed' ? '跨端任务已确认，请在对话中查看结果。'
       : task.phase === 'submitted' ? '请求已交给目标设备处理。' : '当前回执已更新，请在对话中查看。'
   return { reply: reply.join('\n'), spoken }

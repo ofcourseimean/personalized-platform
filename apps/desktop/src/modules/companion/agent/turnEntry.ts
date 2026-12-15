@@ -6,6 +6,7 @@ import { localBrowserTurn } from '../../browser-connection/workflows/turn'
 import { parseBrowserDelivery } from '../../browser-connection/deliveryPlan'
 import { clearFolderChoice,prepareFolderFlow } from './folderFlow'
 import { clearTransferTurn } from './transferChoices'
+import { lookupLocalFile } from './localFileLookup'
 import { ordinalIndex,prepareTransferTurn } from './transferTurn'
 import { isScheduledRequest } from './scheduledIntent'
 import { decideTurn } from './turnRouting'
@@ -57,7 +58,7 @@ export function enterTurn({data,channel,resumeBooking,userText,directText,option
       ?{mode:'clarify' as const,question:'模型回复中缺少有效的任务信息，尚未执行操作。请重试。'}:undefined)
     const fallback=!plan && !routing?.site && !bound && !choice && !folderFlow && !ordinal
     const scheduled=plan?.mode==='schedule'||(fallback&&!continuing&&isScheduledRequest(userText))
-    const transfer=choice??(plan?.mode==='transfer'
+    const transfer=choice??(plan?.mode==='file_lookup' ? ()=>lookupLocalFile(plan,options.signal) : plan?.mode==='transfer'
       ?prepareTransferTurn(directText,channel,options,plan.target)
       :fallback&&!continuing&&!scheduled?prepareTransferTurn(directText,channel,options):undefined)
     if(transfer){
@@ -78,7 +79,7 @@ export function enterTurn({data,channel,resumeBooking,userText,directText,option
     let intent:IntentPlan|undefined
     if(ordinal)intent={mode:'chat'}
     else if(plan?.mode==='browser_status')intent={mode:'read',tools:['browser.status']}
-    else if(plan?.mode!=='transfer'&&plan?.mode!=='count'&&plan?.mode!=='seat')intent=plan
+    else if(plan?.mode!=='file_lookup'&&plan?.mode!=='transfer'&&plan?.mode!=='count'&&plan?.mode!=='seat')intent=plan
     return {transfer,scheduled,folderFlow,localBrowser,prepared,resolvedText,clean,requestedDelivery,
       intent,site:routing?.site,provider:routing?.provider}
   }

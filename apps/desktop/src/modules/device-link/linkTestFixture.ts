@@ -24,6 +24,8 @@ export const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { while (cleanups.length) await cleanups.pop()?.() })
 
 export async function setup(overrides?: {
+  onATask?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]["autoExecuteTask"]>
+  autoReceiveOnB?: boolean
   onBTask?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['autoExecuteTask']>
   onBReply?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['replyNotification']>
   onASave?: NonNullable<ConstructorParameters<typeof DeviceLinkClient>[0]['saveReceivedFile']>
@@ -56,6 +58,7 @@ export async function setup(overrides?: {
     platform: 'windows' as const,
     actions: ['open_app', 'open_url', 'find_file', 'browser_query', 'assist', 'request_file'] as const,
     autoReceiveFile: () => true,
+    autoExecuteTask: overrides?.onATask,
     saveReceivedFile: overrides?.onASave,
   }
   const bOpts = {
@@ -71,6 +74,7 @@ export async function setup(overrides?: {
     autoExecuteTask: overrides?.onBTask,
     replyNotification: overrides?.onBReply,
     saveReceivedFile: overrides?.onBSave,
+    autoReceiveFile: overrides?.autoReceiveOnB ? () => true : undefined,
   }
   const cOpts = {
     config: { ...other, url, key, name: '另一台电脑' } satisfies SyncConfig,

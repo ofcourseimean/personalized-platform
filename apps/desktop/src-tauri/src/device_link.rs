@@ -431,6 +431,7 @@ pub fn device_link_read_file_chunk(
     offset: u64,
     length: usize,
     policy: ComputerPolicy,
+    selection: Option<computer::trusted_search::SelectedFile>,
 ) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Err("仅限主窗口读取文件。".into());
@@ -441,7 +442,10 @@ pub fn device_link_read_file_chunk(
     if length == 0 || length > MAX_STAGE_CHUNK_BYTES {
         return Err("分片读取长度无效。".into());
     }
-    let target = computer::guard_file_read(&policy, &path)?;
+    let target = match &selection {
+        Some(selected) => computer::trusted_search::verify(&policy, &path, selected)?,
+        None => computer::guard_file_read(&policy, &path)?,
+    };
     let meta = fs::metadata(&target).map_err(|_| "无法读取文件信息。")?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
         return Err("仅支持读取不超过 64 MiB 的普通文件。".into());
@@ -451,6 +455,9 @@ pub fn device_link_read_file_chunk(
         return Ok(serde_json::json!({ "size": total, "dataB64": "" }));
     }
     let mut file = File::open(&target).map_err(|_| "无法打开目标文件。")?;
+    if let Some(selected) = selection {
+        selected.check(&file.metadata().map_err(|_| "无法核对所选文件。")?)?;
+    }
     file.seek(SeekFrom::Start(offset)).map_err(|_| "文件定位失败。")?;
     let to_read = (total - offset).min(length as u64) as usize;
     let mut buf = vec![0u8; to_read];
