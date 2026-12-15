@@ -1,3 +1,4 @@
+mod assignments;
 mod assets;
 mod attachment;
 mod creator_activity;
@@ -119,6 +120,19 @@ pub async fn managed_browser_deliver_attachment(window: WebviewWindow, runtime: 
             receipt.epoch == runtime.epoch.load(Ordering::SeqCst) && receipt.expires > Instant::now()
         })
     }).await.map_err(|_| "BROWSER_RUNTIME:".to_string())?
+}
+#[tauri::command]
+pub async fn managed_browser_assignments(app:AppHandle,window:WebviewWindow,runtime:State<'_,ManagedBrowserRuntime>,expected_epoch:u64)->Result<Value,String>{
+    main_only(&window)?;
+    {
+        let config = runtime.inner.config.lock().map_err(|_|"BROWSER_STATE:")?;
+        assignments::authorize(&config)?;
+    }
+    let runtime = runtime.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = execute(&app, &runtime, expected_epoch, json!({"kind":"assignments"}))?;
+        assignments::validate(data)
+    }).await.map_err(|_|"BROWSER_RUNTIME:".to_string())?
 }
 #[tauri::command]
 pub async fn managed_browser_creator_activity(app:AppHandle,window:WebviewWindow,runtime:State<'_,ManagedBrowserRuntime>,name:Option<String>,uid:Option<String>,expected_epoch:u64)->Result<Value,String>{

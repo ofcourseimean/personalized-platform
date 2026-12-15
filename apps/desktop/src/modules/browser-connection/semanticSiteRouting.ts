@@ -73,8 +73,8 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
     || interpretLiveStatus(command) || parseLiveRoomIntent(command)) return
   const explicit = explicitBrowserTargets(command)
   const existing = resolveBrowserTask(command, data.companion)
-  // A URL pins the destination. For unfamiliar wording only ask whether the
-  // user intends to read it. No other site, action plan or URL goes to routing.
+  // A URL pins the destination but does not establish an immediate read.
+  // The model sees the user's sentence with an opaque candidate in place of the URL.
   const pinned = explicit.sites[0]
   if (explicit.invalid || explicit.sites.length > 1 || pinned && (!options.localPageIntent || existing || !explicit.pages.has(pinned) || !browser.sites.includes(pinned)
     || explicit.multipleEntries.size || !explicit.namesOnly.replaceAll('\0','').trim())) return
@@ -132,24 +132,36 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
   options.onStart?.()
   const timeout = AbortSignal.timeout(15_000)
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  const routing = options.routeInstruction
+    ? '\n' + options.routeInstruction + '\n涉及网站的定时安排也按通用任务规则选 schedule、追问时间或续接，不能只返回网站编号，也不在本轮读取该网站。'
+    : ''
   return protectedProvider.generate({
     context: { page: 'site-routing', companion: { name: '小鱼' }, localTime },
     messages: [
-      { role: 'system', content: `${instruction}${!pinned && options.routeInstruction ? `\n${options.routeInstruction}` : ''}\n候选：${JSON.stringify(payload)}` },
+      { role: 'system', content: `${instruction}${routing}\n候选：${JSON.stringify(payload)}` },
       { role: 'user', content: userText.slice(0, 2000) },
     ],
     tools: [],
   }, { signal }).then<BrowserTaskGoal | undefined>(response => {
     if (response.type !== 'text') return
     assertAllowed()
-    const plan = parseBrowserDecision(response.text, candidates.length, !pinned && Boolean(options.onRoute))
+    const plan = parseBrowserDecision(response.text, candidates.length, Boolean(options.onRoute))
     if (!plan) return
+    const publishRoute = () => { if (Object.hasOwn(plan, 'route')) options.onRoute?.(plan.route) }
+    // The common router validates the complete proposal. These modes never
+    // open a page, even if the model also returned site candidates.
+    const mode = (plan.route as { mode?: unknown } | undefined)?.mode
+    if (mode === 'schedule' || mode === 'chat' || mode === 'clarify') {
+      publishRoute()
+      return
+    }
     if (pinned) {
+      if ('route' in plan && mode !== 'browser') return
       if (plan.site!==1 || plan.intent!=='read') return
+      publishRoute()
       return { objective:directory.some(card=>card.origin===pinned && card.role==='mail')?'mail':'page', origins:[pinned], candidates:[pinned], interactionAllowed:browser.interactionSites?.includes(pinned)===true,
         explicitPage:explicit.paths.has(pinned) }
     }
-    const publishRoute = () => { if (Object.hasOwn(plan, 'route')) options.onRoute?.(plan.route) }
     if (plan.sites) {
       if (namedOrigins.size < 2 || plan.sites.length !== namedOrigins.size || !plan.sites.every(id => namedOrigins.has(candidates[id - 1].origin))) return
       const origins = [...new Set(exact.sort((a,b) => a.index - b.index).map(item => item.card.origin))]

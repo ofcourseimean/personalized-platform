@@ -34,7 +34,7 @@ impl Worker {
         self.sequence+=1;command["id"]=json!(self.sequence);
         let mut bytes=serde_json::to_vec(&command).map_err(|_|"BROWSER_ARGUMENT:")?;
         if bytes.len()>if form_commit{MAX_FORM_COMMAND}else{16384}{return Err("BROWSER_ARGUMENT:".into())}bytes.push(b'\n');
-        let limit=if command["kind"]=="workflow" && command["request"]["kind"]=="visual_capture"{6*1024*1024}else{131072};
+        let limit=if command["kind"]=="workflow" && command["request"]["kind"]=="visual_capture"{6*1024*1024}else if command["kind"]=="assignments"{2*1024*1024}else{131072};
         self.limits.send(limit).map_err(|_|"BROWSER_RUNTIME:")?;
         self.input.write_all(&bytes).and_then(|_|self.input.flush()).map_err(|_|after_dispatch("BROWSER_RUNTIME:"))?;
         drop(bytes);

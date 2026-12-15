@@ -11,7 +11,7 @@ export function observeManagedRedirects(page, observer) {
   return () => { if (redirectObservers.get(page) === observer) redirectObservers.delete(page) }
 }
 
-export async function protectLoginRedirects(page,site,provider) {
+export async function protectLoginRedirects(page,site,provider,allowNavigation) {
   if(installed.has(page))return installed.get(page)
   const start=(async()=>{
     const session=await page.context().newCDPSession(page),policy=networkPolicy(provider?[site,provider]:[site])
@@ -25,6 +25,9 @@ export async function protectLoginRedirects(page,site,provider) {
             if(provider && !['GET','HEAD'].includes(event.request.method)
               && new URL(next).origin!==new URL(event.request.url).origin
               && ![302,303].includes(event.responseStatusCode))
+              return await session.send('Fetch.failRequest',{...params,errorReason:'BlockedByClient'})
+            if (allowNavigation && event.resourceType === 'Document' &&
+                !allowNavigation(new URL(next), [301,302,303].includes(event.responseStatusCode) ? 'GET' : event.request.method))
               return await session.send('Fetch.failRequest',{...params,errorReason:'BlockedByClient'})
             redirectObservers.get(page)?.({ main:event.resourceType==='Document', url: event.request.url, method: event.request.method, status: event.responseStatusCode, location: next })
             return await policy({

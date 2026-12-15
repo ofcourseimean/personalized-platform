@@ -1,6 +1,6 @@
 import { useEffect,useState } from 'react'
 import { useLibraryStore } from '../../state/useLibraryStore'
-import { browserPageUrl,type BrowserSiteProfile,type BrowserSiteRole } from '../../domain/browser'
+import { browserPageUrl,identityServices,type BrowserSiteProfile,type BrowserSiteRole } from '../../domain/browser'
 import { websiteRole } from './siteProfile'
 import { websitePresets } from './siteDirectory'
 export function BrowserSiteProfileFields({site}:{site:string}){
@@ -38,11 +38,15 @@ export function BrowserSiteProfileFields({site}:{site:string}){
   return <div className="browser-site-profile">
     {browser&&<label className="browser-cached-login"><input type="checkbox" aria-label={`允许 ${new URL(site).hostname} 用已填凭据登录`} checked={browser.cachedLoginSites?.includes(site)===true} onChange={event=>{const current=useLibraryStore.getState().data.companion.browser?.cachedLoginSites??[];useLibraryStore.getState().setCompanionBrowser({cachedLoginSites:event.target.checked?[...new Set([...current,site])]:current.filter(value=>value!==site)})}}/><span>允许用已填凭据登录<small>仅同网站登录按钮；每轮最多一次，不读取或填写密码</small></span></label>}
     <label className="browser-cached-login"><input type="checkbox" aria-label={`允许 ${new URL(site).hostname} 页面导航与检索`} checked={allowed} onChange={toggle}/><span>页面导航与检索<small>允许查看分组、翻页和站内搜索</small></span></label>
-    {site==='https://seat.lib.tsinghua.edu.cn' && browser && <label className="browser-cached-login">
-      <input type="checkbox" checked={browser.identitySites?.includes(site)===true}
+    {identityServices.has(site) && browser && <label className="browser-cached-login">
+      <input type="checkbox" aria-label={`允许 ${new URL(site).hostname} 使用清华统一认证`} checked={browser.identitySites?.includes(site)===true}
         disabled={!allowed || !browser.cachedLoginSites?.includes(site)}
-        onChange={event=>useLibraryStore.getState().setCompanionBrowser({identitySites:event.target.checked?[site]:[]})}/>
-      <span>允许清华统一认证<small>需先开启上面两项。仅为座位系统前往 id.tsinghua.edu.cn，已填好时尝试登录一次，验证码由你处理。</small></span>
+        onChange={event=>{
+          const store=useLibraryStore.getState()
+          const current=(store.data.companion.browser?.identitySites??[]).filter(origin=>origin!==site)
+          store.setCompanionBrowser({identitySites:event.target.checked?[...current,site]:current})
+        }}/>
+      <span>允许清华统一认证<small>需先开启上面两项。仅为{identityServices.get(site)}前往 id.tsinghua.edu.cn，复用登录状态或尝试一次已填登录。验证码由你处理。</small></span>
     </label>}
     <div className="browser-profile-fields"><label>网站类型<select aria-label={`${new URL(site).hostname} 网站用途`} value={siteRole} onChange={event=>save({role:event.target.value as BrowserSiteRole})}><option value="general">普通网站</option><option value="mail">邮箱</option><option value="portal">通知 / 门户</option></select></label><label>名称<input aria-label={`${new URL(site).hostname} 网站称呼`} value={label} placeholder="可不填" maxLength={60} onChange={event=>setLabel(event.target.value)} onBlur={()=>save({label:label.trim()})}/></label></div>
     {(siteRole==='mail'||siteRole==='portal'||preferenceRole)&&(multiple||preferenceRole)&&<label className="browser-cached-login"><input type="checkbox" aria-label={`${new URL(site).hostname} 默认查询网站`} checked={Boolean(preferenceRole)} onChange={event=>{const current={...useLibraryStore.getState().data.companion.browser?.preferredSites};if(event.target.checked)current[role]=site;else if(preferenceRole)delete current[preferenceRole];useLibraryStore.getState().setCompanionBrowser({preferredSites:current})}}/>{(preferenceRole??role)==='mail'?'默认邮箱':'默认通知 / 门户'}</label>}

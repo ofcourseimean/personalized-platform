@@ -16,6 +16,20 @@ export function isExecutableTurn(prompt: string) {
   return !protectedOperation.test(prompt) && !instructions.test(prompt.trim())
 }
 
+// A read-only query may include a separate exclusion ("查未交，不用查补交").
+// Keep it intact for the destination planner. Never infer a new goal from
+// part of a refusal, or extend the exception to sending, writes or resume.
+function filteredRead(prompt: string, goal: string) {
+  if (!goal || !prompt.includes(goal) || protectedOperation.test(prompt)) return false
+  const clauses = (text: string) => text.split(/[，,。；;！!？?\n]/u).map(part => part.trim()).filter(Boolean)
+  const parts = clauses(prompt)
+  const exclusions = parts.filter(part => /^(?:不用|不要|不必|无需|别)(?:查|看|搜).+/u.test(part))
+  if (!exclusions.length || !exclusions.every(part => goal.includes(part))) return false
+  const include = parts.filter(part => !exclusions.includes(part))
+  return include.every(isExecutableTurn) && clauses(goal).some(part =>
+    /查|看|搜|核对/u.test(part) && include.some(original => original.endsWith(part)))
+}
+
 export function readTurnIntent(raw: string, current: string, restore: (value: string) => string): TurnIntent {
   if (raw.length > 4200) return ordinary
   const value = JSON.parse(raw) as Record<string, unknown> | null
@@ -26,7 +40,13 @@ export function readTurnIntent(raw: string, current: string, restore: (value: st
   }
   // Forgetting is local only. It cannot revoke a running task on another device.
   if (mode === 'forget') return { mode }
-  if (!isExecutableTurn(current)) return ordinary
+  if (!isExecutableTurn(current)) {
+    if (mode === 'device_run' && value?.action === 'browser_query') {
+      const goal = text('goal', 1800)
+      if (goal.length <= 1800 && filteredRead(current, goal)) return { mode, action: 'browser_query', goal }
+    }
+    return ordinary
+  }
   if (mode === 'need_capability') {
     const capability = capabilityRequests.find(item => item === value?.capability)
     return capability ? { mode, capability } : ordinary

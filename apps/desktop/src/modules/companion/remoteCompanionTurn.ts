@@ -29,6 +29,16 @@ function remoteIntent(plan: TurnPlan | undefined, action: RemoteAction): IntentP
   }
 }
 
+function unsupportedRemoteRequest(mode: TurnPlan['mode']) {
+  switch (mode) {
+    case 'schedule': return '已识别为定时任务。远程代办不能创建定时任务，请在目标电脑的一隅中设置。本次没有立即执行。'
+    case 'plan': return '这项操作需要创建多步任务。请在目标电脑的一隅中确认计划。'
+    case 'file_lookup': case 'transfer': return '文件查找和传输需要使用设备联动的文件功能。本次没有发送文件。'
+    case 'continue': case 'cancel': return '远程代办无法接续或取消电脑本地对话中的任务。请在原会话中操作。'
+    case 'folder': case 'count': case 'seat': case 'live_room': return '本次跨设备请求不支持这项操作。请在目标电脑上发起。'
+  }
+}
+
 // No local conversation history, pending selections, training, or follow-up handlers.
 export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptions): Promise<ReturnType<typeof remoteReceipt>> {
   const { signal, action } = options
@@ -73,6 +83,8 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
   const intent = remoteIntent(plan, action)
   const chosen = routing?.site
   if (!chosen && !intent) {
+    const reason = plan && unsupportedRemoteRequest(plan.mode)
+    if (reason) return { phase: 'waiting', answer: reason }
     return { phase: 'waiting', browserInterruption: 'target', answer: '尚未识别出可在目标设备执行的操作，请补充具体目标。' }
   }
   // Never ask local browser matching to reinterpret an unrelated model decision.

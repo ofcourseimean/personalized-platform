@@ -1,3 +1,4 @@
+import { sourceInstructions } from '../../../domain/taskSources'
 import type { AgentApplicationServices } from './applicationServices'
 import type { CompanionVideoState } from '../../../domain/models'
 import { AgentToolRegistry } from './toolRegistry'
@@ -145,19 +146,19 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
     .register({
       definition: {
         name: 'task.create',
-        description: '创建持久的多步骤后台任务。普通 Tool 用 tool.call。条件等待用 wait_until 轮询本机只读工具。可用 {{last.id}} 或 {{steps.0.id}} 引用核验过的前序结果，或用 {{steps.0.artifact.path}} 引用本任务已保存的唯一产物。',
+        description: '创建持久的多步骤后台任务。普通 Tool 用 tool.call。条件等待用 wait_until 轮询本机只读工具。可用 {{last.id}} 或 {{steps.0.id}} 引用核验过的前序结果，或用 {{steps.0.artifact.path}} 引用本任务已保存的唯一产物。' + sourceInstructions,
         inputSchema: {
           type: 'object',
           properties: {
             title: { type: 'string', minLength: 1, description: '简短任务标题' },
             goal: { type: 'string', minLength: 1, description: '用户希望达成的最终结果' },
-            schedule: { type: 'object', description: '仅明确要求预约时提供。支持已授权网站 browser.query 只读核验（text 填简短目标，不含时间安排、隐私原文或凭据，不可下载，结果不传给其他步骤）、待办、作业、课程、日程的本机列表查询，或固定旁白提醒。应用运行时执行，错过多轮只补最近一次。', required: ['at', 'repeat'], additionalProperties: false,
+            schedule: { type: 'object', description: '仅明确要求预约时提供。支持已授权网站 browser.query 只读核验（text 填简短目标，不含时间安排、隐私原文或凭据，不可下载，结果不传给其他步骤）、本机只读工具、独立 source.sync 同步或固定旁白提醒。应用运行时执行，错过多轮只补最近一次。', required: ['at', 'repeat'], additionalProperties: false,
               properties: { at: { type: 'string', description: '首次执行北京时间，例如 2026-12-13T20:00:00+08:00' }, repeat: { type: 'string', enum: ['once', 'daily', 'weekly'] } } },
             steps: { type: 'array', items: { type: 'object', properties: {
-              title: { type: 'string', minLength: 1 }, action: { type: 'string', enum: ['browser.query', 'result.deliver', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'] },
+              title: { type: 'string', minLength: 1 }, action: { type: 'string', enum: ['source.sync', 'browser.query', 'result.deliver', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'] },
               failurePolicy: { type: 'string', enum: ['retry', 'replan', 'ask', 'stop'] }, destination: { type: 'string', description: 'app.open 用受支持的页面目标；result.deliver 可带用户所说的设备名称。' },
               deliveryKind: { type: 'string', enum: ['todo', 'device'], description: '仅 result.deliver 使用。source 为 {{steps.0.browserResult}}，内容和目标由用户在本机核对后交接。' },
-              text: { type: 'string' }, durationMs: { type: 'number', minimum: 250, maximum: 60000 }, source: { type: 'string', description: 'desktop 或 window:窗口标题' }, fps: { type: 'number', minimum: 5, maximum: 60, description: '仅录屏开始步骤使用，默认 30' }, toolName: { type: 'string', description: 'tool.call 要执行的现有 Tool 名称' }, arguments: { type: 'object', description: '符合目标 Tool schema 的参数；可引用先前步骤结果', additionalProperties: true },
+              text: { type: 'string' }, durationMs: { type: 'number', minimum: 250, maximum: 60000 }, source: { type: 'string', description: 'source.sync 使用登记的数据源标识。录屏使用 desktop 或 window:窗口标题' }, fps: { type: 'number', minimum: 5, maximum: 60, description: '仅录屏开始步骤使用，默认 30' }, toolName: { type: 'string', description: 'tool.call 要执行的现有 Tool 名称' }, arguments: { type: 'object', description: '符合目标 Tool schema 的参数；可引用先前步骤结果', additionalProperties: true },
               condition: { type: 'object', description: '仅 wait_until 使用。到期或失去权限时停止，仍不满足时重新排队。', required: ['toolName', 'arguments', 'operator'], additionalProperties: false, properties: {
                 toolName: { type: 'string', minLength: 1 }, arguments: { type: 'object', additionalProperties: true },
                 path: { type: 'string', description: '可选字段路径，如 0.status。省略时检查完整结果。' },
@@ -170,7 +171,12 @@ export function createCompanionToolRegistry(onVisualState?: (state: CompanionVid
         },
         capability: 'create', risk: 'medium', scope: 'none',
       },
-      execute: (args, services) => requireService(services.createTask, '自主任务')!(createAgentTaskFromDraft({ title: String(args.title), goal: String(args.goal), schedule: args.schedule, steps: args.steps as AgentTaskStepDraft[] }, new Date(), registry.definitions().filter(isTaskToolEligible))),
+      execute: (args, services, context) => {
+        const task = createAgentTaskFromDraft({ title: String(args.title), goal: String(args.goal), schedule: args.schedule,
+          steps: args.steps as AgentTaskStepDraft[] }, new Date(), registry.definitions().filter(isTaskToolEligible))
+        if (!context.confirmed && task.steps.some(step => step.action === 'source.sync')) throw new Error('请先确认同步范围和执行频率。')
+        return requireService(services.createTask, '自主任务')!(task)
+      },
     })
     .register({
       definition: { name: 'app.open', description: '打开一隅中的页面或具体视图；可携带日期、周/月范围、记录 ID、筛选或设置分区', inputSchema: { type: 'object', properties: { destination: { type: 'string', enum: agentDestinations, description: '受控页面目标' }, date: { type: 'string', description: '可选日期 YYYY-MM-DD' }, range: { type: 'string', enum: ['week', 'month'] }, targetId: { type: 'string' }, filter: { type: 'string' }, section: { type: 'string' } }, required: ['destination'], additionalProperties: false }, capability: 'presentation', risk: 'low', scope: 'none' },

@@ -79,7 +79,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const entering = enterTurn({data,channel:taskChannel,resuming,userText,directText,options,
     definitions:allTools.definitions(),localTime:fullContext.localTime})
   const entry = entering instanceof Promise ? await entering : entering
-  const { transfer,folderFlow,scheduled,localBrowser,resolvedText,prepared,clean,requestedDelivery }=entry
+  const { transfer,folderFlow,scheduled,scheduleTurn,localBrowser,resolvedText,prepared,clean,requestedDelivery }=entry
   if (transfer) {
     displayTransient('user', userText)
     try {
@@ -155,7 +155,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     }
   })
   const contextSummary = [context.activeWork?.title, context.activeChapter?.title].filter(Boolean).join('、') || '未授权作品或章节'
-  const history = scheduled || operation || folderFlow || privateBrowserQuery ? [] : applyHistoryPrivacy(data.companion.messages.filter((item) => !item.localOnly && (privateSession ? inConversationLane(item, true) : item.syncScope === 'shared')).slice(-8).map((item) => ({
+  const history = scheduled || scheduleTurn || operation || folderFlow || privateBrowserQuery ? [] : applyHistoryPrivacy(data.companion.messages.filter((item) => !item.localOnly && (privateSession ? inConversationLane(item, true) : item.syncScope === 'shared')).slice(-8).map((item) => ({
     role: item.role === 'companion' ? 'assistant' as const : 'user' as const,
     content: item.content,
   })), data.settings.trust)
@@ -176,7 +176,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     }
     options.onStatus?.(status)
   }
-  const pendingUser: CompanionMessage = { id: `message-${crypto.randomUUID()}`, role: 'user', content: resolvedText === userText ? clean : userText, createdAt: new Date().toISOString(), contextSummary, syncScope: privateSession ? 'local' : 'ordinary-local', localOnly: Boolean(localAction && localRitualTools.has(localAction.name)) }
+  const pendingUser: CompanionMessage = { id: `message-${crypto.randomUUID()}`, role: 'user', content: resolvedText === userText ? clean : userText, createdAt: new Date().toISOString(), contextSummary, syncScope: privateSession ? 'local' : 'ordinary-local', localOnly: Boolean(scheduleTurn || localAction && localRitualTools.has(localAction.name)) }
   if (!operation && !folderFlow && !privateBrowserQuery && data.settings.trust.retainConversationHistory) store.addCompanionMessage(pendingUser)
   try {
     const result = await runAgent({
@@ -184,14 +184,14 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       intent,
       history,
       context,
-      provider: (!privateBrowserQuery && entry.provider) || createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
-        trust: { ...data.settings.trust, outboundProtection: !privateSession || data.settings.trust.outboundProtection || Boolean(data.companion.browser?.enabled) },
+      provider: (!privateBrowserQuery && !scheduleTurn && entry.provider) || createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
+        trust: { ...data.settings.trust, outboundProtection: !!scheduleTurn || !privateSession || data.settings.trust.outboundProtection || Boolean(data.companion.browser?.enabled) },
         destination: data.companion.provider.providerId === 'deepseek' ? 'DeepSeek' : data.companion.provider.providerId,
         purpose: 'AI 伙伴对话',
         requestReview: options.requestPrivacyReview,
-        assertAllowed: assertBrowserAllowed,
+        assertAllowed: scheduleTurn?.assertAllowed ?? assertBrowserAllowed,
         authorizeSanitizedQuery: authorizeBrowserSend,
-        reviewEachRequest: Boolean(assertBrowserAllowed && data.companion.browser?.confirmQueryEgress),
+        reviewEachRequest: Boolean((assertBrowserAllowed || scheduleTurn) && data.companion.browser?.confirmQueryEgress),
       }),
       registry,
       permissions,
@@ -217,12 +217,14 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       responseMode: options.inputMode ?? 'text',
       voiceReplyLength: options.voiceReplyLength,
       signal: options.signal,
-      assertAllowed: assertBrowserAllowed,
+      assertAllowed: scheduleTurn?.assertAllowed ?? assertBrowserAllowed,
       operation,
       folderFlow,
       browserDelivery,
       mail,
     })
+    if (scheduleTurn && result.execution.phase==='clarifying' && !result.audit.length && !options.signal?.aborted)
+      scheduleTurn.remember(pendingUser.id)
     if (operation) finishOperationTurn(result, options.onOperationReceipt)
     else if (!formTurn && !scheduled && !folderFlow && !browserDelivery && !services.browserTaskGoal?.stages && !result.browserActionUncertain) offerOperationTraining(clean, result)
     const askingForStreamer = result.execution.phase === 'clarifying' && needsLiveStatusTarget(stripCompanionAddress(clean, data.companion.name))
@@ -241,10 +243,10 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       let shared = !privateSession && !result.audit.length && !pendingUser.localOnly
       if (shared) { try { new PrivacySession([]).sanitize(result.text) } catch { shared = false } }
       if (shared) useLibraryStore.getState().addCompanionMessage({ ...pendingUser, syncScope: 'shared' })
-      useLibraryStore.getState().addCompanionMessage({ id: `message-${crypto.randomUUID()}`, role: 'companion', content: result.text, createdAt: new Date(Math.max(Date.now(), Date.parse(pendingUser.createdAt) + 1)).toISOString(), contextSummary, syncScope: shared ? 'shared' : privateSession ? 'local' : 'ordinary-local', localOnly: result.audit.some((entry) => localRitualTools.has(entry.toolName)) })
+      useLibraryStore.getState().addCompanionMessage({ id: `message-${crypto.randomUUID()}`, role: 'companion', content: result.text, createdAt: new Date(Math.max(Date.now(), Date.parse(pendingUser.createdAt) + 1)).toISOString(), contextSummary, syncScope: shared ? 'shared' : privateSession ? 'local' : 'ordinary-local', localOnly: !!scheduleTurn || result.audit.some((entry) => localRitualTools.has(entry.toolName)) })
     }
     const last = useLibraryStore.getState().data.companion.messages.at(-1)
-    if (!transientReply && last?.role==='companion' && !options.signal?.aborted && data.settings.trust.shareRecentConversation) {
+    if (!scheduleTurn && !transientReply && last?.role==='companion' && !options.signal?.aborted && data.settings.trust.shareRecentConversation) {
       rememberTurn(taskChannel,last.id,result.audit,registry.definitions(),
         result.execution.phase==='clarifying' && isCapabilityQuestion(result.text) ? {mode:'clarify',question:result.text} : intent)
     }

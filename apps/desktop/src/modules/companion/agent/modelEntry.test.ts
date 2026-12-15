@@ -158,6 +158,16 @@ it('locates a file without any peer, content read or follow-up model request',as
   expect(client.offer).not.toHaveBeenCalled()
 })
 
+it('treats model-grounded filenames as data without weakening refusal or transfer checks',()=>{
+  const query='翻译目录.docx'
+  const lookup={mode:'file_lookup',query}
+  expect(validateIntent(lookup,'帮我找'+query,definitions)).toEqual(lookup)
+  expect(validateIntent(lookup,'不用找'+query,definitions)).toBeUndefined()
+  expect(validateIntent(lookup,'查找家教文件夹里的'+query,definitions)).toBeUndefined()
+  expect(validateIntent(lookup,'请翻译'+query,definitions)).toBeUndefined()
+  expect(validateIntent({mode:'transfer',device:'手机',query},'不要发送'+query+'到手机',definitions)).toBeUndefined()
+})
+
 it('does not consume a candidate on chat and never sends the filename to routing',async()=>{
   search.mockResolvedValue({hits:[entry('数学-3.docx'),entry('数学-3-解析.pdf')],complete:true})
   generate.mockResolvedValueOnce(route(transfer)).mockResolvedValueOnce(route({mode:'chat'}))

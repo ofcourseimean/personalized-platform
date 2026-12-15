@@ -1,10 +1,12 @@
 import type { Assignment, AssignmentDraft, AssignmentPeriod } from '../domain/assignments/types'
 import { assignmentOccurrence, assignmentRuleChangeStart, shiftAssignmentDate, validAssignmentDate, validAssignmentTime } from '../domain/assignments/dates'
 import { validateAssignmentDraft } from '../domain/assignments/normalization'
+import { prepareAssignmentObservations, reconcileAssignments, type AssignmentChanges, type AssignmentObservation } from '../domain/assignments/reconcile'
 import type { LibraryStore } from './libraryStoreTypes'
 import { commitLibraryData, type LibraryStoreSetter } from './persistence'
 
 export interface AssignmentsActions {
+  reconcileAssignments: (source: string, rows: readonly AssignmentObservation[], assertAllowed: () => void) => Promise<AssignmentChanges>
   saveAssignment: (draft: AssignmentDraft, id?: string, replaceRule?: boolean) => string
   setAssignmentPeriod: (id: string, key: string, changes: AssignmentPeriod) => void
   removeAssignmentPeriod: (id: string, key: string) => void
@@ -14,9 +16,23 @@ const makeId = () => `assignment-${crypto.randomUUID()}`
 export function createAssignmentsSlice(get: () => LibraryStore, set: LibraryStoreSetter): AssignmentsActions {
   const commit = (assignments: Assignment[]) => {
     const data = get().data
-    commitLibraryData({ ...data, planner: { ...data.planner, assignments } }, set)
+    return commitLibraryData({ ...data, planner: { ...data.planner, assignments } }, set)
   }
   return {
+    reconcileAssignments: async (source, rows, assertAllowed) => {
+      assertAllowed()
+      const batch = await prepareAssignmentObservations(source, rows)
+      assertAllowed()
+      // Read the latest records after hashing, including edits from other devices.
+      const current = get().data.planner.assignments ?? []
+      const result = reconcileAssignments(current, batch)
+      // A prior attempt may have updated memory before persistence failed.
+      const retrySave = get().saveStatus === 'error' && result.changes.unchanged > 0
+      if ((result.assignments !== current || retrySave) && !await commit(result.assignments)) {
+        throw new Error('作业变更未确认保存成功，请核对后重试。')
+      }
+      return result.changes
+    },
     saveAssignment: (draft, id, replaceRule = false) => {
       validateAssignmentDraft(draft)
       const assignments = get().data.planner.assignments ?? []

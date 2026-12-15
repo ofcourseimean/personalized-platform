@@ -1,4 +1,5 @@
 import { CirclePause, CirclePlay, CircleStop, FileVideo, ListChecks } from 'lucide-react'
+import { syncSummary } from '../../../domain/taskSources'
 import type { AgentTask } from '../../../domain/models'
 
 interface AgentTaskCardProps {
@@ -39,6 +40,7 @@ export function AgentTaskCard({ task, compact = false, expanded = false, onPause
     </header>
     <progress max={100} value={progress} />
     <p>{task.error || (waiting ? `${new Date(current.waitUntil!).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} ${current.action === 'wait_until' ? '再次检查条件' : current.retryCount ? '重试只读步骤' : '继续执行'}` : current?.title) || task.goal}</p>
+    {task.status === 'completed' && task.steps[0]?.sync?.last && <p>{syncSummary(task.steps[0])}</p>}
     {task.schedule && task.status !== 'cancelled' && <p>
       {task.schedule.summary && <>{task.schedule.summary} · </>}
       {task.status === 'completed' ? '已执行' : '计划时间'} {new Date(task.schedule.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）

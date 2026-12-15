@@ -7,7 +7,12 @@ import './assignments.css'
 
 export function AssignmentLink({ item, now }: { item: AssignmentOccurrence; now: Date }) {
   const open = useLibraryStore(state => state.openAgentDestination)
-  return <button type="button" className={`today-assignment ${item.status}`} onClick={() => open({ destination: 'todos', section: 'assignments', targetId: item.assignment.id, date: item.originalDate })}><strong>{item.assignment.subject || item.assignment.title}</strong><small>{assignmentDeadlineLabel(item, now)}</small>{item.status === 'overdue' && <span>逾期未交</span>}</button>
+  const { subject, title } = item.assignment
+  return <button type="button" className={`today-assignment ${item.status}`} onClick={() => open({ destination: 'todos', section: 'assignments', targetId: item.assignment.id, date: item.originalDate })}>
+    <strong>{subject && subject !== title ? subject + ' · ' + title : title}</strong>
+    <small>{assignmentDeadlineLabel(item, now)}</small>
+    {item.status === 'overdue' && <span>逾期未交</span>}
+  </button>
 }
 export function UpcomingAssignments() {
   const assignments = useLibraryStore(state => state.data.planner.assignments)

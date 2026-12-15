@@ -21,6 +21,10 @@ export interface BrowserSettings {
   confirmQueryEgress?:boolean
   semanticRouting?:boolean
 }
+export const identityServices = new Map([
+  ['https://seat.lib.tsinghua.edu.cn','座位系统'],
+  ['https://learn.tsinghua.edu.cn','网络学堂'],
+])
 export const bilibiliBrowserSites = ['https://live.bilibili.com', 'https://api.bilibili.com', 'https://api.live.bilibili.com']
 export const bilibiliSetupSites = [...bilibiliBrowserSites, 'https://t.bilibili.com', 'https://www.bilibili.com']
 export const bilibiliCreatorSites = ['https://search.bilibili.com', 'https://space.bilibili.com'] as const
@@ -55,7 +59,7 @@ export function normalizeBrowser(value?: Partial<BrowserSettings>): BrowserSetti
     } catch { return [] }
   }).filter((profile,index,all)=>all.findIndex(item=>item.origin===profile.origin)===index) : []
   const preferredSites=Object.fromEntries((['mail','portal','general'] as const).flatMap(role=>{const site=value?.preferredSites?.[role];return typeof site==='string'&&known.includes(site)?[[role,site]]:[]}))
-  const identitySites = cachedLoginSites.filter(site => site === 'https://seat.lib.tsinghua.edu.cn' &&
+  const identitySites = cachedLoginSites.filter(site => identityServices.has(site) &&
     interactionSites.includes(site) && Array.isArray(value?.identitySites) && value.identitySites.includes(site))
   return { backend:'managed',...(identitySites.length?{identitySites}:{}),...(pendingSites.length?{pendingSites}:{}),enabled: value?.enabled === true, sites: [...new Set(sites)], ...(cachedLoginSites.length ? { cachedLoginSites } : {}),...(interactionSites.length?{interactionSites}:{}),...(profiles.length?{profiles}:{}),...(Object.keys(preferredSites).length?{preferredSites}:{}),...(value?.foregroundQueries===true?{foregroundQueries:true}:{}),...(value?.confirmQueryEgress===true?{confirmQueryEgress:true}:{}),...(value?.semanticRouting===true?{semanticRouting:true}:{}) }
 }

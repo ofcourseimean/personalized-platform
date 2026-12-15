@@ -1,3 +1,4 @@
+import { taskSource } from '../../../domain/taskSources'
 import type { AgentPermissionRequest } from './types'
 
 const value = (input: unknown) => typeof input === 'string' ? input : ''
@@ -45,8 +46,18 @@ export function describeAgentPermission(request: AgentPermissionRequest) {
     case 'device.send_file': return { title: '确认发送到「'+value(args.device)+'」？', subject: value(args.path), detail: '设备尾号 '+value(args.deviceId)+' · 加密上传，接收设备可稍后领取。' }
     case 'device.choose_file': return { title: '按这次选择接收文件？', subject: '跨设备文件传输', detail: '若需要核对同名文件所在目录，可取消并在设备联动里直接选择。' }
     case 'task.create': {
-      const queries = (Array.isArray(args.steps) ? args.steps : []).filter(step => step?.action === 'browser.query')
-        .map(step => '网页只读查询 · ' + value(step.text)).join('；')
+      const sync = Array.isArray(args.steps) && args.steps.find(step => step?.action === 'source.sync')
+      if (sync) {
+        const source = taskSource(sync)
+        const schedule = args.schedule as { at?: string; repeat?: string } | undefined
+        const frequency = schedule?.repeat === 'daily' ? '每天' : schedule?.repeat === 'weekly' ? '每周' : '仅这一次'
+        return { title: '允许' + frequency + '同步？', subject: source?.label ?? '未知的同步来源',
+          detail: [schedule ? '首次 ' + value(schedule.at) + '，一隅运行时执行' : '立即执行', source?.scope,
+            '绑定首次成功读取的账号。可在任务卡暂停或停止。'].join(' · ') }
+      }
+      const queries = (Array.isArray(args.steps) ? args.steps : []).flatMap(step =>
+        step?.action === 'browser.query' ? ['网页只读查询 · ' + value(step.text)] :
+        args.schedule && step?.action === 'tool.call' ? ['本机读取 · ' + value(step.toolName)] : []).join('；')
       if (args.schedule && typeof args.schedule === 'object') {
         const schedule = args.schedule as { at?: string; repeat?: string }
         const repeat = schedule.repeat === 'daily' ? '每天' : schedule.repeat === 'weekly' ? '每周' : '仅一次'

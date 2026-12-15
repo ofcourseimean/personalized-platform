@@ -7,6 +7,7 @@ import { observe, release, safePageUrl } from './observe.mjs'
 import { act } from './actions.mjs'
 import { followed } from './followed.mjs'
 import { authenticatePage, openTaskEntry } from './authentication.mjs'
+import { learningSite } from './learning-identity.mjs'
 import { identityProvider } from './identity.mjs'
 import { protectLoginRedirects } from './login-redirects.mjs'
 import { ManagedRecorder } from './recording.mjs'
@@ -43,7 +44,7 @@ export class BrowserEngine {
     const logins=value.logins??[]
     if(!Array.isArray(logins)||logins.some(site=>!sites.includes(site)))throw new Error('BROWSER_SITE')
     const identities=value.identities??[]
-    if(!Array.isArray(identities)||identities.some(site=>!logins.includes(site)||!value.interactions.includes(site)||!identityProvider(site)))throw new Error('BROWSER_SITE')
+    if(!Array.isArray(identities)||identities.some(site=>!logins.includes(site)||!value.interactions.includes(site)||!(identityProvider(site)||site===learningSite)))throw new Error('BROWSER_SITE')
     if(JSON.stringify(identities)!==JSON.stringify(this.identities??[]))await this.close()
     this.identities=identities
     if(JSON.stringify([sites,value.interactions,logins])!==JSON.stringify([this.sites,this.interactions,this.logins]))await this.close()

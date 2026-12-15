@@ -172,6 +172,7 @@ pub fn run() {
             managed_browser::visual::probe::managed_browser_vision_probe,
             managed_browser::forms::managed_browser_form,
             managed_browser::managed_browser_deliver_attachment,
+            managed_browser::managed_browser_assignments,
             managed_browser::managed_browser_creator_activity,
             managed_browser::managed_browser_login,
             managed_browser::managed_browser_finish_login,

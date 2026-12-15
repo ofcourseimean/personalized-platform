@@ -121,3 +121,21 @@ it.each([true,false])('checks the library account again after SSO without prepar
   expect(await screen.findByText(verified?/验证通过，已回到座位系统/:/返回分馆后仍显示登录入口/)).toBeVisible()
   expect(calls).toEqual(['seatLoginCheck','seatLogin','seatLoginCheck'])
 })
+
+it('requires separate opt-in for network learning and preserves library authorization on revoke',()=>{
+  const seat='https://seat.lib.tsinghua.edu.cn', learn='https://learn.tsinghua.edu.cn'
+  const {companion}=useLibraryStore.getState().data
+  Object.assign(companion.browser!,{sites:[learn,seat],interactionSites:[seat,learn],cachedLoginSites:[seat],identitySites:[seat]})
+  render(<BrowserConnectionSection/>)
+  fireEvent.click(screen.getAllByText('网站选项')[0])
+  const consent=screen.getByRole('checkbox',{name:'允许 learn.tsinghua.edu.cn 使用清华统一认证'})
+  expect(consent).toBeDisabled()
+  expect(consent).not.toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox',{name:'允许 learn.tsinghua.edu.cn 用已填凭据登录'}))
+  expect(consent).toBeEnabled()
+  expect(consent).not.toBeChecked()
+  fireEvent.click(consent)
+  expect(useLibraryStore.getState().data.companion.browser!.identitySites).toEqual([seat,learn])
+  fireEvent.click(screen.getByRole('checkbox',{name:'允许 learn.tsinghua.edu.cn 页面导航与检索'}))
+  expect(useLibraryStore.getState().data.companion.browser!.identitySites).toEqual([seat])
+})

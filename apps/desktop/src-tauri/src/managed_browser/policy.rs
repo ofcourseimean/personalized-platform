@@ -11,7 +11,8 @@ impl Config{
     }
     pub fn with_logins(mut self,sites:Vec<String>)->Result<Self,String>{self.logins=policy::sites(&sites)?;if self.logins.iter().any(|site|!self.sites.contains(site)){return Err("BROWSER_SITE_PERMISSION:".into())}Ok(self)}
     pub fn with_identities(mut self, sites: Vec<String>) -> Result<Self,String> {
-        if sites.len()>1 || sites.iter().any(|site| site!="https://seat.lib.tsinghua.edu.cn"
+        if sites.len()>2 || sites.iter().any(|site| !matches!(site.as_str(),
+            "https://seat.lib.tsinghua.edu.cn" | "https://learn.tsinghua.edu.cn")
             || !self.interactions.contains(site) || !self.logins.contains(site)) {
             return Err("BROWSER_SITE_PERMISSION:".into())
         }
@@ -54,6 +55,19 @@ impl Config{
         assert!(login.with_identities(sites.clone()).is_ok());
         let read=Config::new(true,sites.clone(),vec![]).unwrap().with_logins(sites.clone()).unwrap();
         assert!(read.with_identities(sites).is_err());
+    }
+    #[test]
+    fn student_portal_requires_its_own_identity_permission() {
+        let learn=String::from("https://learn.tsinghua.edu.cn");
+        let seat=String::from("https://seat.lib.tsinghua.edu.cn");
+        let sites=vec![seat.clone(),learn.clone()];
+        let config=Config::new(true,sites.clone(),sites.clone()).unwrap();
+        let seat_only=config.clone().with_logins(vec![seat.clone()]).unwrap();
+        assert!(seat_only.with_identities(sites.clone()).is_err());
+        let login=config.with_logins(sites.clone()).unwrap();
+        let seat_only=login.clone().with_identities(vec![seat]).unwrap();
+        assert!(!seat_only.identities.contains(&learn));
+        assert_eq!(login.with_identities(sites.clone()).unwrap().identities,sites);
     }
     #[test]fn login_requires_configured_site_and_page_request(){
         let site="https://example.com".to_string();let config=Config::new(true,vec![site.clone()],vec![]).unwrap();

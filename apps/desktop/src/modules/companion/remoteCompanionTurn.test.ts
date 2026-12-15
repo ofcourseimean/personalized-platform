@@ -71,7 +71,18 @@ it('keeps a remote assist from starting desktop-only transfers', async () => {
   generate.mockResolvedValueOnce(answer({ mode: 'transfer', device: '手机', query: '讲义' }))
   const receipt = await sendRemoteCompanionTurn('把讲义发给手机', { ...options, action: 'assist' })
   expect(receipt.phase).toBe('waiting')
+  expect(receipt.answer).toContain('设备联动')
   expect(invoke).not.toHaveBeenCalled()
+})
+
+it('reports a recognized but unsupported remote schedule without dispatching an immediate task', async () => {
+  generate.mockResolvedValueOnce(answer({ mode: 'schedule' }))
+  const receipt = await sendRemoteCompanionTurn('每天八点同步网络学堂未交作业', { ...options, action: 'assist' })
+  expect(receipt.phase).toBe('waiting')
+  expect(receipt.answer).toContain('目标电脑')
+  expect(receipt.answer).toContain('定时任务')
+  expect(invoke).not.toHaveBeenCalled()
+  expect(options.requestPermission).not.toHaveBeenCalled()
 })
 
 it('respects a selected task list read even when its search term names a mailbox', async () => {

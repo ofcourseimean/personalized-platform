@@ -3,7 +3,7 @@ import type { Target } from './transferChoices'
 // Routing may quote spans of this turn. It cannot supply a path, an identity,
 // browser origin, ticket, authorization, or a rewritten instruction.
 export type WorkflowIntent =
-  | { mode:'continue'; task:'browser'|'transfer'|'folder'|'live' }
+  | { mode:'continue'; task:'browser'|'transfer'|'folder'|'live'|'schedule' }
   | { mode:'cancel' }
   | { mode:'file_lookup'; query:string; folder?:string }
   | { mode:'transfer'; target:Target }
@@ -29,12 +29,16 @@ export function workflowIntent(raw:Record<string,unknown>,text:string):WorkflowI
   const {mode,device,query,folder,action,subject,prefix,documents}=raw
   const size=Object.keys(raw).length
   if(mode==='cancel' && size===1)return {mode}
-  if(mode==='continue' && size===2 && (raw.task==='browser'||raw.task==='transfer'||raw.task==='folder'||raw.task==='live'))return {mode,task:raw.task}
+  if(mode==='continue' && size===2 && (raw.task==='browser'||raw.task==='transfer'||raw.task==='folder'||raw.task==='live'||raw.task==='schedule'))return {mode,task:raw.task}
   if(mode==='browser_status' && size===1)return {mode}
   if(mode==='count' && size===4 && quotedName(subject,text) && quotedName(prefix,text,100) && typeof documents==='boolean')
     return {mode,subject,prefix,documents}
-  if(mode==='file_lookup' && quotedName(query,text) && !/不要|不用|别找|取消|举例|翻译/u.test(text)){
-    if(size===2 && !/文件夹|目录/u.test(text))return {mode,query}
+  if(mode==='file_lookup' && quotedName(query,text) && !/不要|不用|别找|取消/u.test(text)){
+    // A literal title such as 翻译清单.pdf or 目录.docx is data. Keep
+    // refusals in scope and still require an explicitly named parent folder.
+    const command=text.replace(query,'').replace(quotedName(folder,text)?folder:'','')
+    if(/举例|翻译/u.test(command))return
+    if(size===2 && !/文件夹|目录/u.test(command))return {mode,query}
     if(size===3 && quotedName(folder,text))return {mode,query,folder}
   }
   if(/不要|不用|不需要|不必|别(?:再|给|帮|发|传|订|约)|不发|不传|取消|如果|假如|怎么|如何|为什么|举例|解释/u.test(text))return

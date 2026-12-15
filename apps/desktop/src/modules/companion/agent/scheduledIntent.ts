@@ -1,3 +1,4 @@
+import { taskReadCanPlan } from './taskActionRegistry'
 import { AgentToolRegistry } from './toolRegistry'
 
 /** Defer an explicit future action, without turning questions about recurring events into jobs. */
@@ -13,8 +14,11 @@ export function scheduledRegistry(source: AgentToolRegistry) {
   const create = source.lookup('task.create')
   if (!create) throw new Error('当前无法安排定时任务。')
   const schema = create.definition.inputSchema
+  const reads = source.definitions().filter(taskReadCanPlan).map(tool => tool.name)
   return new AgentToolRegistry().register({
     ...create,
-    definition: { ...create.definition, inputSchema: { ...schema, required: [...(schema.required ?? []), 'schedule'] } },
+    definition: { ...create.definition,
+      description: create.definition.description + '。定时 tool.call 仅可选本机只读工具 ' + reads.join('、'),
+      inputSchema: { ...schema, required: [...(schema.required ?? []), 'schedule'] } },
   })
 }

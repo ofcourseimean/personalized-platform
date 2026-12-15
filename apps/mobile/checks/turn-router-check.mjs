@@ -160,6 +160,11 @@ assert.equal(calls.filter(item => item[0] === 'choose').length, priorChoices)
 assert.match((await invoke('第一份')).reply, /没有待选择/)
 resetTurnHistory(false)
 peers[0].identity.actions.push('browser_query')
+const readOnlyGoal = '查网络学堂未交作业，不用查补交'
+outputPlan = { mode: 'device_run', action: 'browser_query', goal: readOnlyGoal }
+await invoke(readOnlyGoal)
+assert.deepEqual(calls.filter(item => item[0] === 'send').at(-1)[2], { type: 'task', action: 'browser_query', goal: readOnlyGoal })
+resetTurnHistory(false)
 outputPlan = { mode: 'need_capability', capability: 'browser_query' }
 assert.match((await invoke('用书房电脑查我邮箱有几封未读邮件')).reply, /请补充/)
 outputPlan = { mode: 'none' }

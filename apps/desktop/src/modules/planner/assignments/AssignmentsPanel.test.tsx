@@ -75,6 +75,7 @@ describe('minimal assignment paper UI', () => {
   it('shows compact homepage deadlines from this week, not earlier weekly backlog', () => {
     const id = add(true); render(<UpcomingAssignments />)
     const button = screen.getByRole('button', { name: /文学/ })
+    expect(button).toHaveTextContent('文学 · 阅读报告')
     expect(button).toHaveTextContent('10/16')
     expect(button).not.toHaveTextContent('10/09')
     fireEvent.click(button)

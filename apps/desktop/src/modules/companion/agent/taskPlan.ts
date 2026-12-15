@@ -1,3 +1,4 @@
+import { taskSource } from '../../../domain/taskSources'
 import { parseSchedule } from '../../../domain/taskSchedule'
 import type { AgentTask, AgentTaskAction, AgentTaskCondition, AgentTaskFailurePolicy, AgentTaskStep } from '../../../domain/models'
 import { agentDestinations } from './featureContract'
@@ -30,7 +31,7 @@ export interface AgentTaskDraft {
   steps: AgentTaskStepDraft[]
 }
 
-const actions = new Set<AgentTaskAction>(['browser.query', 'result.deliver', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'])
+const actions = new Set<AgentTaskAction>(['source.sync', 'browser.query', 'result.deliver', 'app.open', 'speech.say', 'wait', 'wait_until', 'screen.record_start', 'screen.record_stop', 'tool.call'])
 const failurePolicies = new Set<AgentTaskFailurePolicy>(['retry', 'replan', 'ask', 'stop'])
 
 function requiredText(value: unknown, label: string, maximum: number) {
@@ -62,6 +63,15 @@ export function createAgentTaskFromDraft(input: AgentTaskDraft, now = new Date()
       fps: draft.fps,
       toolName: draft.toolName?.trim() || undefined,
       arguments: draft.arguments,
+    }
+    if (step.action === 'source.sync') {
+      const source = taskSource(step)
+      if (!source || input.steps.length !== 1 || step.arguments || step.text || step.toolName || draft.condition || draft.deliveryKind) {
+        throw new Error('同步需要一个独立步骤，请选择已支持的数据来源和目标。')
+      }
+      step.title = source.label
+      step.sync = { version: source.version }
+      step.failurePolicy = 'ask'
     }
     if (step.action === 'browser.query') {
       step.text = requiredText(step.text, '网页查询目标', 300)
@@ -121,7 +131,7 @@ export function createAgentTaskFromDraft(input: AgentTaskDraft, now = new Date()
     title,
     goal,
     status: 'queued',
-    ...(input.schedule === undefined ? {} : { schedule: parseSchedule(input.schedule, steps, now) }),
+    ...(input.schedule === undefined ? {} : { schedule: parseSchedule(input.schedule, steps, now, definitions ? new Set([...definitions.values()].filter(taskReadCanPlan).map(tool => tool.name)) : undefined) }),
     steps,
     currentStep: 0,
     artifacts: [],

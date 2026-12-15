@@ -188,7 +188,9 @@ export async function runAgent(input: RunAgentInput) {
   const scheduling = input.context.page === 'scheduled-task'
   if (formTurn) messages.push({role:'system',content:'本次为本地核对表单。先导航到用户目标页，再用最新观察的 origin、tabId 和 observationId 调用 browser.review_form。它只打开核对面板，由用户自行确认。不要通过 act 提交，不用 verify 代替提交，不索取字段或附件。'})
   if (!browserTask && !scheduling && input.registry.lookup('task.create')) messages.push({role:'system',content:'只提议由本轮明确目标支持的步骤。需要按查询结果调整的 tool.call 设 failurePolicy=replan，失败或空结果时可提议在原任务范围调整后续步骤，新写入需逐步用户确认。需要等待本地条件时用 task.create 步骤 action=wait_until，condition 包含 toolName、arguments、可选 path、operator(empty、nonempty 或 equals)，equals 是 JSON 序列化字符串，intervalMs 至少5000，timeoutMs 最多86400000。仅限已授权本地只读条件。后续参数可用 {{last.id}}、{{steps.0.id}} 或已验证的 {{steps.0.artifact.path}}。找资料时可对只读 tool.call 设置 failurePolicy=replan，在原计划的授权范围内更换查找方式。仅用户明确要求把已核验网页查询结果交给已配对设备时，可在 browser.query 后加 action=result.deliver，source 设为 {{steps.0.browserResult}}（按实际序号），destination 可填用户指定设备名。结果由用户本机审阅确认。'})
-  if (scheduling) messages.push({ role: 'system', content: '本轮只制定未来执行的计划，必须明确首次北京时间及周期。按用户意图用 task.create 的 schedule 与 browser.query、speech.say 或只读列表 todo.list、assignment.list、course.list、calendar.list_events。不要自行执行查询或声称已取得结果。时间缺失或任务不支持时说明限制。' })
+  if (scheduling || plan?.mode === 'plan') messages.push({ role: 'system', content:
+    '明确要求将外部数据同步进一隅时，用 task.create 描述中的独立 source.sync 步骤，不能降级成只查网页或自行构造作业。只查询时不要同步。' +
+    (scheduling ? '只制定未来计划，必须在 schedule 填首次北京时间和周期。其他定时动作可选 browser.query、speech.say 或已授权本机只读工具。时间不明先询问，不得猜时间或声称已执行。' : '立即执行时不传 schedule。') })
   const actionIntent = input.operation || scheduling || browserTask || folderFlow ? { expectsTool: false } :
     applyIntent(plan, plan ? {expectsTool:false} : detectActionIntent(input.message, toolDefinitions, input.context.companion.name))
   const followedQuery = !plan && !input.operation && Boolean(input.registry.lookup('browser.followed_live')) &&

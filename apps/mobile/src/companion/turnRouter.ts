@@ -122,9 +122,10 @@ export async function routeTurn(options: {
     return { reply: '已清除本会话的待续任务。已派发的任务请在设备联动或手机代办查看和取消。' }
   }
   if (file?.ambiguous) return { reply: '涉及多份文件，请回复单个序号。还没有取回文件。' }
-  const allowed = isExecutableTurn(prompt)
-  if (file && (!allowed || (plan.mode !== 'choose_file' && plan.mode !== 'status'))) return { reply: capabilityReply('file_choice', facts) }
-  if (plan.mode === 'none' || !allowed) return
+  // Only filenames were masked before validation. Recheck the original
+  // prompt in that case, without reinterpreting a validated browser query.
+  if (file && (!isExecutableTurn(prompt) || (plan.mode !== 'choose_file' && plan.mode !== 'status'))) return { reply: capabilityReply('file_choice', facts) }
+  if (plan.mode === 'none') return
   if (plan.mode === 'need_capability') {
     if (plan.capability === 'browser_query' && link && named.length <= 1 &&
         peers.some(peer => peer.identity?.actions.includes('browser_query')) && prompt.length <= 1500) {

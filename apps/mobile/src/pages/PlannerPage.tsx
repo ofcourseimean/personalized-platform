@@ -72,6 +72,7 @@ export function PlannerPage({
           {assignmentDeadlineLabel(item)}
         </small>
         <h3>{item.assignment.subject || item.assignment.title}</h3>
+        {item.assignment.subject && item.assignment.title !== item.assignment.subject && <p>{item.assignment.title}</p>}
         {item.assignment.note && <p>{item.assignment.note}</p>}
         <button onClick={() => void submission(item)}>
           {item.submittedAt ? '撤回已交标记' : '标记已交'}
@@ -155,6 +156,7 @@ export function PlannerPage({
             {assignments.map((item) => (
               <div className="record" key={item.id}>
                 <h3>{item.subject || item.title}</h3>
+                {item.subject && item.title !== item.subject && <p>{item.title}</p>}
                 <div className="toolbar">
                   <button
                     onClick={() =>

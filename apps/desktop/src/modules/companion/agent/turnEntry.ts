@@ -48,9 +48,12 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
       ?{mode:'clarify' as const,question:'模型回复中缺少有效的任务信息，尚未执行操作。请重试。'}:undefined)
     const next=plan?.mode==='continue'?plan.task:undefined
     const canResume=next && context.slots[next]
+    const scheduleTurn=(plan?.mode==='schedule' || plan?.mode==='clarify' && plan.missing==='time' ||
+      next==='schedule' && canResume) ? context.scheduleTurn(next==='schedule') : undefined
     const choice=fallback||next==='transfer'&&canResume ? prepareTransferTurn(directText,channel,options,null):undefined
     let folderFlow=!choice&&(fallback||next==='folder'&&canResume)?prepareFolderFlow(userText,companion.computer,channel,null):undefined
-    const resolvedText=!choice&&!folderFlow&&(fallback||next==='live'&&canResume)
+    const resolvedText=scheduleTurn?.messages ? [...scheduleTurn.messages,userText].join('\n补充执行条件：') :
+      !choice&&!folderFlow&&(fallback||next==='live'&&canResume)
       ?continueLiveStatusTurn(userText,companion.name,channel):userText
     const selectingSite=!!context.slots.browser?.choices && (plan?.mode==='browser'||!!routing?.site)
     const prepared=resuming?{message:userText,resolvedFromClarification:false,chosenTask:resuming}:
@@ -60,7 +63,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
     const continuing=!!prepared?.chosenTask || !!prepared?.booking || clean!==userText
     const ordinal=fallback && !continuing && !choice && !folderFlow &&
       ordinalIndex(directText)!==undefined && directText.includes('第')
-    const scheduled=plan?.mode==='schedule'||(fallback&&!continuing&&!choice&&!folderFlow&&!ordinal&&isScheduledRequest(userText))
+    const scheduled=!!scheduleTurn?.messages||plan?.mode==='schedule'||(fallback&&!continuing&&!choice&&!folderFlow&&!ordinal&&isScheduledRequest(userText))
     let transfer=choice??(plan?.mode==='file_lookup' ? ()=>lookupLocalFile(plan,options.signal) : plan?.mode==='transfer'
       ?prepareTransferTurn(directText,channel,options,plan.target)
       :fallback&&!continuing&&!scheduled&&!folderFlow&&!ordinal?prepareTransferTurn(directText,channel,options):undefined)
@@ -89,14 +92,18 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
       :undefined
     const requestedDelivery=!bound&&!transfer&&!scheduled&&!folderFlow&&(fallback||browser)?parseBrowserDelivery(clean):undefined
     let intent:IntentPlan|undefined
-    if(next==='live'){
+    if(scheduleTurn?.messages)intent={mode:'schedule'}
+    else if(plan?.mode==='clarify' && plan.missing==='time' &&
+      (!data.settings.trust.retainConversationHistory || !data.settings.trust.shareRecentConversation)){
+      intent={...plan,question:'当前未开启历史对话续接。请把要做的事和具体执行时间写在同一条消息里。'}
+    }else if(next==='live'){
       const subject=parseLiveStatusIntent(resolvedText)
       intent=subject?{mode:'live',subject}:{mode:'clarify',question:'请补充要查询的主播昵称。'}
     }else if(ordinal)intent={mode:'chat'}
     else if(plan?.mode==='browser_status')intent={mode:'read',tools:['browser.status']}
     else if(plan && (plan.mode==='chat'||plan.mode==='clarify'||plan.mode==='read'||plan.mode==='act'||plan.mode==='plan'||
       plan.mode==='schedule'||plan.mode==='live'||plan.mode==='live_room'||plan.mode==='browser'))intent=plan
-    return {transfer,scheduled,folderFlow,localBrowser,prepared,resolvedText,clean,requestedDelivery,
+    return {transfer,scheduled,scheduleTurn,folderFlow,localBrowser,prepared,resolvedText,clean,requestedDelivery,
       intent,site,provider:routing?.provider}
   }
 }

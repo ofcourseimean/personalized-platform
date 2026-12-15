@@ -71,7 +71,8 @@ export function RecordForm({
       next.precision = 'exact'
     }
     if (collection === 'assignments') {
-      next.title = text(next.subject).trim()
+      if (!original || original.title === original.subject || !text(original.title).trim())
+        next.title = text(next.subject).trim()
       if (!original) {
         if (!due) throw new Error('请选择截止日期。')
         next.rules = [

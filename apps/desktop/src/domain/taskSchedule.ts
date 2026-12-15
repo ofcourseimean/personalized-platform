@@ -1,9 +1,10 @@
 import type { AgentTask, AgentTaskStep } from './models'
 
-const listTools = new Set(['todo.list', 'assignment.list', 'course.list', 'calendar.list_events'])
+import { syncSummary, taskSource } from './taskSources'
+
 type Schedule = NonNullable<AgentTask['schedule']>
 
-export function parseSchedule(input: unknown, steps: AgentTaskStep[], now: Date): Schedule {
+export function parseSchedule(input: unknown, steps: AgentTaskStep[], now: Date, reads: ReadonlySet<string> = new Set()): Schedule {
   const { at, repeat } = (input ?? {}) as Record<string, unknown>
   if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?\+08:00$/.test(at)
     || !Number.isFinite(Date.parse(at)) || Date.parse(at) <= now.getTime()
@@ -11,9 +12,10 @@ export function parseSchedule(input: unknown, steps: AgentTaskStep[], now: Date)
     || (repeat !== 'once' && repeat !== 'daily' && repeat !== 'weekly')) {
     throw new Error('请指定未来的首次执行时间（北京时间 +08:00）和重复方式。')
   }
-  if (!steps.every(step => step.action === 'speech.say' || step.action === 'browser.query' ||
-    (step.action === 'tool.call' && listTools.has(step.toolName ?? '')))) {
-    throw new Error('定时任务只支持授权网页只读查询、本机待办、作业、日程和课程列表查询，或固定旁白提醒。')
+  if (!steps.length || !steps.every(step => step.action === 'speech.say' || step.action === 'browser.query' ||
+    (steps.length === 1 && taskSource(step) && step.sync?.version === taskSource(step)?.version) ||
+    (step.action === 'tool.call' && reads.has(step.toolName ?? '')))) {
+    throw new Error('定时任务支持授权网页查询、本机只读工具、已登记的来源同步或固定旁白。')
   }
   return { at: Date.parse(at), repeat }
 }
@@ -28,7 +30,7 @@ export function nextOccurrence(task: AgentTask, now = Date.now()): Partial<Agent
   const period = schedule.repeat === 'daily' ? 86400000 : 7 * 86400000
   const elapsed = Math.max(0, now - schedule.at)
   const at = schedule.at + (Math.floor(elapsed / period) + 1) * period
-  const summary = task.steps.flatMap(step => Array.isArray(step.result) ? [step.title + ' ' + step.result.length + ' 项'] : []).join('，')
+  const summary = syncSummary(task.steps[0]) || task.steps.flatMap(step => Array.isArray(step.result) ? [step.title + ' ' + step.result.length + ' 项'] : []).join('，')
   return {
     status: 'queued', runId: undefined, completedAt: undefined, currentStep: 0, receiptReviewCount: 0, replanCount: 0, replanSeen: undefined,
     schedule: { at, repeat: schedule.repeat, lastRun: now, summary: summary || '上次执行完毕' },

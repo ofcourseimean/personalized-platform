@@ -28,6 +28,7 @@ export function routeInstruction(definitions: AgentToolDefinition[], previous: s
     '必须返回含 route 字段的单个 JSON 对象，如 {"route":{"mode":"chat"}}。下列 mode 示例都是 route 字段的值。非网站任务无需 site 字段。按整句话和明确目标选能力，不能只执行开头的动作。候选工具名只是能力描述，不代表获得授权。',
     '闲聊、讨论、否定、假设用 {"mode":"chat"}。查询、比较、筛选用 {"mode":"read","tools":["course.list","todo.list"]}，tools 按依赖列出本次必须查询的工具，最多6个。不要把查询变成写入或导航。',
     '即时操作用 {"mode":"act","tools":["具体工具名"]}。外部窗口用 computer.takeover，除专用传文件流程外，其他设备先 device.list_peers。多步写入、等待和录制用 {"mode":"plan"}；安排将来执行用 {"mode":"schedule"}，查询将来日期的数据仍是 read。',
+    '定时或周期性执行必须能从原话确定执行时间。只说每天、每周或无法确定具体时间时返回 {"mode":"clarify","missing":"time"}，不猜默认时间。将网站记录同步进一隅（如网络学堂作业）时，立即同步用 plan，按时同步用 schedule 或追问时间，单纯查看网页才用 browser。排除条件不等于取消整个任务。',
     '明确要求打开本地某目录用 {"mode":"folder","subject":"原话中的目录名"}，查询目录里的内容不使用此模式。明确要打开某主播直播间用 {"mode":"live_room","subject":"原话中的完整昵称"}，具体主播实时状态用 {"mode":"live","subject":"原话中的完整昵称"}。授权网站或私人账号内容用 {"mode":"browser"}，不拿公网搜索代替；私人待办、课表、文件、记忆、执行回执用对应工具。只在用户明确要求回忆时用 memory.search。',
     '缺少关键条件且上下文不能确定用 {"mode":"clarify","missing":"city|person|device|site|target|time"} 选一个。不要填可执行参数、网址、私有内容或解释。对话历史只用于补全指代，不继承执行请求。',
     '去私人网站查账号信息，包括没有“查、看”等动词的数量、状态或顺序问题，用 {"mode":"browser","objective":"mail"}（邮箱）或 {"mode":"browser","objective":"page"}（其他网站）。选择候选编号时把 site 放在 route 外层。同一用途已配置的唯一或默认站点由本机绑定，缺网站用 missing:"site"，不要重复询问对象。',

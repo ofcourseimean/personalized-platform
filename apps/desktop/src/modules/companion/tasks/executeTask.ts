@@ -1,3 +1,5 @@
+import { syncSummary } from '../../../domain/taskSources'
+import { runSourceSync } from './sourceSync'
 import { emitTo } from '@tauri-apps/api/event'
 import { getAllWindows, getCurrentWindow } from '@tauri-apps/api/window'
 import type { AgentTaskStep } from '../../../domain/models'
@@ -82,13 +84,14 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
       return
     }
     if (step.action === 'wait_until') return runConditionWait(run, step, index, createTaskActions())
+    if (step.action === 'source.sync') return runSourceSync(run, index)
     if (step.action === 'browser.query') {
       const handoff = run.current().steps.some(item => item.action === 'result.deliver' && browserResultIndex(item.source) === index)
       return runBrowserStep(step, signal, () => { run.current() }, handoff ? result => keepTaskResult(task.id, step.id, result) : undefined)
     }
     if (step.action === 'result.deliver') return runResultDelivery(run, index)
     if (step.action === 'tool.call') {
-      return createTaskActions().execute(step, run.current(), index, { signal, beforeDispatch: markDispatch })
+      return createTaskActions().execute(step, run.current(), index, { signal, beforeDispatch: markDispatch, requirePlannableRead: !!task.schedule })
     }
     if (step.action === 'speech.say') {
       const audio = prepared ?? await prepareSpeech({ ...task, steps: [step] }, signal)
@@ -228,7 +231,8 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
     const after = useLibraryStore.getState().data.companion.tasks.find(item => item.id === task.id)
     if (after?.status !== 'completed' && !(recurring.schedule?.lastRun && after?.schedule?.lastRun === recurring.schedule.lastRun && after.status === 'queued')) return
     const video = completed.artifacts.findLast((artifact) => artifact.type === 'video')
-    const content = video ? `任务“${task.title}”已经完成。视频已保存到：${video.path}` : `任务“${task.title}”已经完成。`
+    const summary = syncSummary(completed.steps[0])
+    const content = summary ? completed.steps[0].title + ' · ' + summary : video ? `任务“${task.title}”已经完成。视频已保存到：${video.path}` : `任务“${task.title}”已经完成。`
     await emitTo('companion-chat', 'companion:transient-message', { role: 'companion', content }).catch(() => undefined)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
@@ -236,6 +240,20 @@ export async function executeTask(run: TaskRun, audioRef: { current?: HTMLAudioE
     const index = latest.currentStep
     const step = latest.steps[index]
     const message = error instanceof Error ? error.message : '任务执行失败'
+    if (step?.action === 'source.sync' && latest.schedule && latest.schedule.repeat !== 'once' &&
+        ['BROWSER_PAGE_PENDING','BROWSER_BUSY','BROWSER_TIMEOUT','BROWSER_LOADING'].includes((error as {browserCode?:string})?.browserCode ?? '')) {
+      // No observation was committed. Let transient network errors recover
+      // without repeating a login challenge or granting a different account.
+      if (!step.retryCount) {
+        await run.step(index, { status:'pending', retryCount:1, waitUntil:Date.now()+300000, error:message },
+          { status:'queued', runId:undefined, error:'暂时未取得作业列表，5 分钟后重试。' })
+      } else {
+        const next = nextOccurrence(latest)
+        if (next.schedule) next.schedule.summary = '本次未取得列表，保留已有记录，下个周期继续'
+        await run.commit({ ...next, error:undefined })
+      }
+      return
+    }
     if (error instanceof TaskActionConfirmationRequired || error instanceof TaskDeliveryReviewRequired && !step?.delivery) {
       await run.step(index, {
         status: 'pending', startedAt: undefined, confirmed: undefined, confirmationRequired: true,

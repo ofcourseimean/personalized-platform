@@ -232,6 +232,27 @@ describe('website purpose choices through companion chat', () => {
 
 describe('finite routing and playback authority', () => {
   const localTime = {timeZone:'Asia/Shanghai',date:'2026-12-12',time:'12:00',weekday:'星期六',period:'中午'} as const
+  it.each([{site:1,intent:'read'}, {site:null}, {}])('keeps the model schedule for an authorized URL without reading it now (%j)', async extra => {
+    const data=setup([courses,rain]),publish=vi.fn()
+    const route={mode:'schedule'}
+    calls.generate.mockResolvedValueOnce(response({...extra,route}))
+    const text='每天八点在 '+courses+'/private/syllabus 整理未交作业'
+    const result=await routeBrowserTurn(text,data,localTime,{localPageIntent:true,routeInstruction:'通用意图说明',onRoute:publish})
+    expect(result).toBeUndefined()
+    expect(publish).toHaveBeenCalledExactlyOnceWith(route)
+    const sent=JSON.stringify(calls.generate.mock.calls[0][0])
+    expect(sent).toContain('通用意图说明')
+    expect(sent).not.toMatch(/private|syllabus|tsinghua|yuketang/)
+    expect(calls.native).not.toHaveBeenCalled()
+  })
+  it('never starts an immediate journey when a model only wants a recurring plan', async () => {
+    const data=setup([courses,rain]),publish=vi.fn()
+    const route={mode:'schedule'}
+    calls.generate.mockResolvedValueOnce(response({sites:[1,2],intent:'read',route}))
+    expect(await routeBrowserTurn('每天八点整理学校的未交作业',data,localTime,{onRoute:publish})).toBeUndefined()
+    expect(publish).toHaveBeenCalledExactlyOnceWith(route)
+    expect(calls.native).not.toHaveBeenCalled()
+  })
   it('can classify unfamiliar wording for one granted URL without disclosing or redirecting it',async()=>{
     const data=setup([courses,rain])
     const text='在 '+courses+'/private/syllabus 辨认红蓝两组的差异'

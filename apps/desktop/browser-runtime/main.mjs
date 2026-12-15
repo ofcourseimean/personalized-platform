@@ -1,3 +1,4 @@
+import { readAssignments } from './learning-assignments.mjs'
 import { workflow } from './workflow.mjs'
 import { createInterface } from 'node:readline'
 import { resolve } from 'node:path'
@@ -24,6 +25,7 @@ reader.on('line',line=>{
       else if(command.kind==='login')data=await engine.login(command.origin,command.url)
       else if(command.kind==='finish')data=await engine.finishLogin()
       else if(command.kind==='record')data=await engine.record(command)
+      else if(command.kind==='assignments')data=await readAssignments(engine)
       else if(command.kind==='creatorActivity')data=await engine.creatorActivity(command.name,command.uid)
       else if(command.kind==='request')data=await engine.request(command.request)
       else if(command.kind==='workflow')data=await workflow(engine,command.request)

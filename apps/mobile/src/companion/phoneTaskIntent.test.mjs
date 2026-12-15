@@ -25,3 +25,19 @@ test('explicit remote targets cannot be substituted with the local phone', () =>
     '手机代办：用另一台手机打开微信',
   ]) assert.equal(mentionsOtherDevice(prompt), true, prompt)
 })
+
+test('a model-selected read may include filters, without authorizing writes or stripping negations', () => {
+  const request = (prompt, goal = prompt, action = 'browser_query') =>
+    readTurnIntent(JSON.stringify({ mode: 'device_run', action, goal }), prompt, text => text)
+  for (const prompt of ['只看网络学堂未完成作业，不用查补交', '不要查补交，只查未交', '查本周活动，别看往期']) {
+    assert.deepEqual(request(prompt), { mode: 'device_run', action: 'browser_query', goal: prompt })
+    assert.deepEqual(request(prompt, prompt, 'assist'), { mode: 'none' })
+  }
+  for (const prompt of [
+    '不要查补交', '不要查邮箱，停止操作', '别看成绩，帮我输入验证码', '别查作业，删除文件',
+    '不要在电脑上查作业', '不要发送，看看作业', '如何查看未交，不用查补交',
+  ]) assert.deepEqual(request(prompt), { mode: 'none' }, prompt)
+  assert.deepEqual(request('查本周活动，不用查往期','查本周活动'), { mode: 'none' })
+  const goal = '查本周活动，不用查往期'
+  assert.deepEqual(request('让书房电脑'+goal+'。',goal), { mode: 'device_run', action: 'browser_query', goal })
+})
