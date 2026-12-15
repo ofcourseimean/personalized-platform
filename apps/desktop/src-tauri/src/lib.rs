@@ -2,6 +2,7 @@ mod commands;
 mod save_exit;
 mod device_sync;
 mod device_link;
+mod transfer_directory;
 mod config_handoff;
 mod config_handoff_grants;
 mod heart_rate;
@@ -153,6 +154,7 @@ pub fn run() {
             device_link::device_link_discard_file,
             device_link::device_link_open_saved_file,
             device_link::device_link_read_file_chunk,
+            transfer_directory::choose_transfer_directory,
             device_link_set_background,
             config_handoff::device_config_native,
             managed_browser::managed_browser_configure,

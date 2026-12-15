@@ -61,6 +61,7 @@ interface RoutingOptions {
   localPageIntent?: boolean
   routeInstruction?: string
   onRoute?: (value: unknown) => void
+  onTransportFailure?: (error: unknown) => void
 }
 
 export function routeBrowserTurn(message: string, data: LibraryData, localTime: AgentContextSnapshot['localTime'], options: RoutingOptions = {}): Promise<BrowserTaskGoal | undefined> | undefined {
@@ -177,9 +178,9 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
     if (namedOrigins.size === 1 && existing && existing.candidates.length === 1 && namedOrigins.has(existing.candidates[0])) return existing
   }).catch(error => {
     assertAllowed()
-    // A provider failure may fall back to the existing routes. Refusing to
-    // send or hitting the secret guard must stop the turn instead.
+    // A refusal before the request left the device must propagate.
     if (!sent) throw error
+    options.onTransportFailure?.(error)
     return undefined
   })
 }
@@ -191,6 +192,9 @@ function parseBrowserDecision(raw: string, size: number, allowRoute = false): Br
   let value: unknown
   try { value = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/giu, '')) } catch { return }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  // Some providers return the route object itself. Forward it whole so the
+  // caller's schema still rejects extra fields and conflicting instructions.
+  if (allowRoute && Object.hasOwn(value,'mode')) return {route:value}
   const keys = Object.keys(value)
   const fields = ['site','choices','sites']
   const allowed = allowRoute ? [...fields,'intent','route'] : [...fields,'intent']

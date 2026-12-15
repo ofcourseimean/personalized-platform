@@ -57,7 +57,7 @@ it.each([false,true])('reads the recipient-first request before any local search
   expect(JSON.stringify(request)).not.toMatch(/LOCAL-PHONE|LOCAL-KEY|数学-3.docx|D:\//u)
   expect(generate).toHaveBeenCalledOnce()
   expect(generate.mock.invocationCallOrder[0]).toBeLessThan(client.tick.mock.invocationCallOrder[0])
-  expect(search).toHaveBeenCalledWith('数学-3',expect.any(Function),'家教')
+  expect(search).toHaveBeenCalledWith('数学-3',expect.any(Function),'家教',{interactive:true})
   expect(permission.mock.calls[0][0].call.arguments).toMatchObject({device:'LOCAL-PHONE',path:'D:/家教/数学-3.docx'})
   expect(read).not.toHaveBeenCalled()
   expect(client.offer).not.toHaveBeenCalled()
@@ -120,5 +120,26 @@ it('stops before listing devices on privacy refusal or transport failure',async(
   expect(generate).not.toHaveBeenCalled()
   generate.mockRejectedValueOnce(Error('offline'))
   expect(await sendCompanionTurn('把家教文件夹里的数学-3发到我手机上',{...options,requestPrivacyReview:async()=>true})).toContain('未能识别')
+  expect(client.tick).not.toHaveBeenCalled()
+})
+
+it.each([true,false])('accepts the exact unwrapped DeepSeek decision and rejects conflicting fields (site routing %s)',async semantic=>{
+  useLibraryStore.getState().data.companion.browser!.semanticRouting=semantic
+  const raw='{"mode":"transfer","device":"手机","query":"数学-3","folder":"家教"}'
+  for(const extra of [{path:'D:/secret'},{route:{mode:'chat'}},{site:1}]) {
+    generate.mockResolvedValueOnce({type:'text',text:JSON.stringify({...transfer,...extra})})
+    await sendCompanionTurn(text,options)
+  }
+  expect(client.tick).not.toHaveBeenCalled()
+  generate.mockResolvedValueOnce({type:'text',text:raw})
+  expect(await sendCompanionTurn(text,options)).toContain('未确认发送')
+  expect(permission).toHaveBeenCalledOnce()
+})
+it.each([true,false])('distinguishes an unusable response from a model service error (site routing %s)',async semantic=>{
+  useLibraryStore.getState().data.companion.browser!.semanticRouting=semantic
+  generate.mockResolvedValueOnce({type:'text',text:'not JSON'})
+  expect(await sendCompanionTurn(text,options)).toContain('模型回复中缺少')
+  generate.mockRejectedValueOnce(Error('MODEL_HTTP_ERROR:401:sensitive'))
+  expect(await sendCompanionTurn(text,options)).toContain('检查模型密钥')
   expect(client.tick).not.toHaveBeenCalled()
 })

@@ -24,7 +24,7 @@ export function routeInstruction(definitions: AgentToolDefinition[], previous: s
   const names=definitions.filter(eligible)
   const describe=(tool:AgentToolDefinition)=>tool.name+'（'+tool.description.slice(0,32)+'）'
   return [
-    '同时给出 route 字段。按整句话和明确目标选能力，不能只执行开头的动作。只返回 JSON。候选工具名只是能力描述，不代表获得授权。',
+    '必须返回含 route 字段的单个 JSON 对象，如 {"route":{"mode":"chat"}}。下列 mode 示例都是 route 字段的值。非网站任务无需 site 字段。按整句话和明确目标选能力，不能只执行开头的动作。候选工具名只是能力描述，不代表获得授权。',
     '闲聊、讨论、否定、假设用 {"mode":"chat"}。查询、比较、筛选用 {"mode":"read","tools":["course.list","todo.list"]}，tools 按依赖列出本次必须查询的工具，最多6个。不要把查询变成写入或导航。',
     '即时操作用 {"mode":"act","tools":["具体工具名"]}。外部窗口用 computer.takeover，除专用传文件流程外，其他设备先 device.list_peers。多步写入、等待和录制用 {"mode":"plan"}；安排将来执行用 {"mode":"schedule"}，查询将来日期的数据仍是 read。',
     '明确要求打开本地某目录用 {"mode":"folder","subject":"原话中的目录名"}，查询目录里的内容不使用此模式。明确要打开某主播直播间用 {"mode":"live_room","subject":"原话中的完整昵称"}，具体主播实时状态用 {"mode":"live","subject":"原话中的完整昵称"}。授权网站或私人账号内容用 {"mode":"browser"}，不拿公网搜索代替；私人待办、课表、文件、记忆、执行回执用对应工具。只在用户明确要求回忆时用 memory.search。',
@@ -75,6 +75,7 @@ export async function requestIntent(provider:AgentModelProvider, message:string,
   try {
     const value=JSON.parse(response.text.trim().replace(/^```(?:json)?\s*|\s*```$/giu,''))
     if (Object.hasOwn(value,'route')) return Object.keys(value).length===1 ? checkedPlan(value.route,original,definitions) : {mode:'clarify' as const,question:questions.target}
+    if (Object.hasOwn(value,'mode')) return checkedPlan(value,original,definitions)
   } catch { /* Malformed output cannot create an action. */ }
 }
 

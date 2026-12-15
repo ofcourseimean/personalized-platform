@@ -25,6 +25,14 @@ type RouteOptions = {
   onStart:()=>void
   channel:string
 }
+function unavailable(error:unknown):IntentPlan {
+  const reason=String(error)
+  const issue=/MODEL_KEY_MISSING|MODEL_HTTP_ERROR:401/.test(reason)?'请检查模型密钥。':
+    /MODEL_HTTP_ERROR:402/.test(reason)?'请检查模型账户余额。':
+    /MODEL_HTTP_ERROR:429/.test(reason)?'模型请求过于频繁，请稍后重试。':
+    /TimeoutError|AGENT_CANCELLED/.test(reason)?'模型响应超时，请稍后重试。':'模型服务暂时不可用，请检查连接。'
+  return {mode:'clarify',question:'这次未能识别请求，尚未执行操作。'+issue}
+}
 export function decideTurn(message:string,data:LibraryData,localTime:AgentContextSnapshot['localTime'],tools:AgentToolDefinition[], options:RouteOptions) {
   const config=data.companion.provider
   const trust=data.settings.trust
@@ -42,6 +50,7 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   let intent:TurnPlan|undefined
   assertAllowed()
   const pending=routeBrowserTurn(message,data,localTime,{
+    onTransportFailure:error=>{intent=unavailable(error)},
     signal:options.signal,requestPrivacyReview:options.requestPrivacyReview,onStart:options.onStart,
     localPageIntent:true,routeInstruction:instruction,onRoute:value=>{intent=checkedPlan(value,message,tools)},
   })
@@ -60,7 +69,7 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
     id:base.id,testConnection:()=>base.testConnection(),
     async generate(request,args) {
       try { return await base.generate(request,args) }
-      catch (error) { if (!choosing) throw error; assertAllowed(); return {type:'text',text:''} }
+      catch (error) { if (!choosing) throw error; assertAllowed(); intent=unavailable(error); return {type:'text',text:''} }
     },
   },{trust:{...trust,outboundProtection:true},destination:config.providerId,purpose:'理解本轮请求和回答',requestReview:options.requestPrivacyReview,assertAllowed,
     reviewEachRequest:!!data.companion.browser?.enabled && !!data.companion.browser.confirmQueryEgress})
@@ -69,6 +78,6 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   return requestIntent(provider,safeText,instruction,localTime,tools,options.signal,message).then(plan=>{
     assertAllowed()
     choosing=false
-    return {site:undefined,intent:plan,provider}
+    return {site:undefined,intent:plan??intent,provider}
   })
 }

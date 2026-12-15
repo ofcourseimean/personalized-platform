@@ -87,6 +87,7 @@ async function execute(channel: string, options: Options, target: Target, previo
   if (!signature) return '请先开启小鱼的电脑能力，并授权读取文件所在目录。'
   const signal = options.signal ?? new AbortController().signal
   let offered = false
+  let locating = false
   try {
     const guard = () => {
       signal.throwIfAborted()
@@ -114,7 +115,11 @@ async function execute(channel: string, options: Options, target: Target, previo
     }
     check()
     const { findAuthorizedFiles, readAuthorizedFileAsFile } = await import('../../device-link/authorizedFiles')
-    const { hits, complete } = await findAuthorizedFiles(target.query, check, target.folder)
+    locating = true
+    const { hits, complete, directory, cancelled } = await findAuthorizedFiles(target.query, check, target.folder,
+      { interactive:!!options.requestPermission, directory:previous?.directory })
+    locating = false
+    if (cancelled) return '已取消选择文件夹，没有读取或发送文件。'
     const rank = (file: NativeFileEntry) => {
       const name = normalized(file.name)
       const query = normalized(target.query)
@@ -124,7 +129,7 @@ async function execute(channel: string, options: Options, target: Target, previo
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
     if (!files.length) return complete ? '在已授权的指定范围内没找到「'+target.query+'」。' : '部分授权目录未能查完，暂未找到文件。'
     if (files.length > 8 && !previous?.files) return '匹配文件超过八份，请补充完整文件名或更具体的目录。'
-    if (!previous?.files && (files.length > 1 || !complete)) return prompt(channel,{...state,devices:[peer],files})
+    if (!previous?.files && (files.length > 1 || !complete)) return prompt(channel,{...state,devices:[peer],files,directory})
     const selected = previous?.files ? previous.files[index] : files[0]
     if (!selected && previous) return prompt(channel, previous)
     if (!files.some(file => file.path === selected.path && file.size === selected.size && file.name === selected.name))
@@ -138,7 +143,7 @@ async function execute(channel: string, options: Options, target: Target, previo
     })
     if (!allowed) return '未确认发送，文件仍在本机。'
     check()
-    const file = await readAuthorizedFileAsFile(selected.path, selected.name, check)
+    const file = await readAuthorizedFileAsFile(selected.path, selected.name, check, directory)
     check()
     if (file.size !== selected.size) return '文件大小已变化，请重新选择。没有发送。'
     const id = await client.offer(peer.id, file, undefined, { id:crypto.randomUUID(), signal, assertAllowed:check })
@@ -152,6 +157,7 @@ async function execute(channel: string, options: Options, target: Target, previo
     return '传输尚未完成，请在设备联动中查看进度或续传。'
   } catch {
     signal.throwIfAborted()
+    if (locating) return '没能完成文件查找。请检查目录的读取权限和接收设备，重试时选择文件所在的具体文件夹。文件未发送。'
     return offered ? '传输结果待核对，请先查看设备联动里的原记录。' : '未能完成发送，请检查电脑目录授权和设备联动连接。'
   }
 }

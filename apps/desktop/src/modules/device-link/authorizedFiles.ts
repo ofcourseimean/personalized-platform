@@ -26,12 +26,21 @@ function guessMime(name: string): string {
   return map[ext] || 'application/octet-stream'
 }
 
-export async function readAuthorizedFileAsFile(path: string, name: string, guard: () => void): Promise<File> {
+// Never persist a picker selection or pass it to the model. Native policy
+// resolves the last matching rule, so existing deny/ask rules still win.
+function transferPolicy(directory?:string) {
+  const policy = useLibraryStore.getState().data.companion.computer
+  if (!directory) return policy
+  const temporary = { capability:'file_read', targetKind:'directory', mode:'allow', target:directory }
+  return { ...policy, grants:[temporary,...policy.grants] }
+}
+
+export async function readAuthorizedFileAsFile(path: string, name: string, guard: () => void, directory?:string): Promise<File> {
   const parts: BlobPart[] = []
   let offset = 0
   for (;;) {
     guard()
-    const policy = useLibraryStore.getState().data.companion.computer
+    const policy = transferPolicy(directory)
     const chunk = await invoke<{ size: number; dataB64: string }>('device_link_read_file_chunk', {
       path,
       offset,
@@ -50,7 +59,8 @@ export async function readAuthorizedFileAsFile(path: string, name: string, guard
   return new File(parts, name, { type: guessMime(name) })
 }
 
-export async function findAuthorizedFiles(query: string, guard: () => void, folder?: string) {
+export async function findAuthorizedFiles(query: string, guard: () => void, folder?: string,
+  local?: { interactive:boolean; directory?:string }) {
   const policy = useLibraryStore.getState().data.companion.computer
   if (!policy.enabled) throw Error('目标电脑已关闭文件授权，请在 AI 伙伴设置中开启。')
   const grants = policy.grants
@@ -60,6 +70,17 @@ export async function findAuthorizedFiles(query: string, guard: () => void, fold
   const named = folder ? grants.filter(g => [g.alias, g.target.split(/[\\/]/).filter(Boolean).at(-1)]
     .some(name => name?.trim().toLowerCase() === folder.toLowerCase())) : []
   const roots = new Set((named.length ? named : grants).map(g => g.target))
+  let directory = local?.directory
+  if (!roots.size && local?.interactive && !directory) {
+    guard()
+    directory = await invoke<string | null>('choose_transfer_directory') ?? undefined
+    guard()
+    if (!directory) return { hits:[], complete:false, cancelled:true }
+  }
+  if (directory) {
+    roots.clear()
+    roots.add(directory)
+  }
   if (!roots.size) throw Error('目标电脑尚未配置允许读取的文件夹范围。')
 
   const hits: NativeFileEntry[] = []
@@ -71,7 +92,7 @@ export async function findAuthorizedFiles(query: string, guard: () => void, fold
     try {
       const result = await invoke<NativeFileEntry[] | { entries: NativeFileEntry[]; complete: boolean }>('computer_execute', {
         request: { action: 'file_search', params: { path: root, query } },
-        policy: useLibraryStore.getState().data.companion.computer,
+        policy: transferPolicy(directory),
         confirmed: false,
       })
       const entries = Array.isArray(result) ? result : result?.entries
@@ -90,5 +111,5 @@ export async function findAuthorizedFiles(query: string, guard: () => void, fold
   }
   guard()
   if (!searched) throw Error('当前无法读取任何已授权目录。请核对目录权限和可用性。')
-  return { hits, complete }
+  return { hits, complete, directory }
 }

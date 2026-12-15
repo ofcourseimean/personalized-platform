@@ -44,7 +44,7 @@ describe('outbound file choices', () => {
     expect(list).toContain('1. 数学-3.docx')
     expect(list).toContain('2. 数学-3-原卷逐题解答.pdf')
     expect(list).not.toContain('其他')
-    expect(mocks.search).toHaveBeenCalledWith('数学-3', expect.any(Function), '家教')
+    expect(mocks.search).toHaveBeenCalledWith('数学-3', expect.any(Function), '家教', {interactive:true})
     expect(mocks.read).not.toHaveBeenCalled()
     mocks.search.mockResolvedValue({ hits: [doc, pdf], complete: true })
     expect(await sendCompanionTurn('第一个', options)).toContain('等待「Redmi」接收')

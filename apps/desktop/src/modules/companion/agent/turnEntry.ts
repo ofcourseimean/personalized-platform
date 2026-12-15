@@ -54,7 +54,7 @@ export function enterTurn({data,channel,resumeBooking,userText,directText,option
     // Absence of a valid answer from an enabled model must not authorize
     // a legacy shortcut. Only a genuinely local turn may use the fallback.
     const plan=routing?.intent ?? (routing&&!routing.site
-      ?{mode:'clarify' as const,question:'这次未能识别请求，尚未执行操作。请重试或检查模型连接。'}:undefined)
+      ?{mode:'clarify' as const,question:'模型回复中缺少有效的任务信息，尚未执行操作。请重试。'}:undefined)
     const fallback=!plan && !routing?.site && !bound && !choice && !folderFlow && !ordinal
     const scheduled=plan?.mode==='schedule'||(fallback&&!continuing&&isScheduledRequest(userText))
     const transfer=choice??(plan?.mode==='transfer'
