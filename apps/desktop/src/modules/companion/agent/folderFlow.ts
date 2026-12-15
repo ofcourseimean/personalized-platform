@@ -31,16 +31,20 @@ export function clearFolderChoice(channel: string) {
   timers.delete(channel)
 }
 
-export function prepareFolderFlow(message: string, computer: CompanionComputerSettings, channel: string) {
+export function prepareFolderFlow(message: string, computer: CompanionComputerSettings, channel: string,
+  selection?: {subject:string;prefix?:string;documents?:boolean} | null) {
   const previous = choices.get(channel)
   clearFolderChoice(channel)
   const policy = JSON.stringify([computer.enabled, computer.profile, computer.grants])
+  if (selection) return new FolderFlow({ computer,channel,policy,name:selection.subject,
+    count:selection.prefix ? {query:selection.prefix,...(selection.documents?{extensions:documents}:{})} : undefined })
   const selected = /^(?:打开|就选|选|用)?\s*第\s*([1-5一二三四五])\s*(?:个|项)?(?:文件夹)?[。！!]?$/u.exec(message.trim())
   const sameFolder = /^(?:再)?打开(?:一下)?(?:刚才|上次)(?:的|那个)?(?:文件夹|目录)[。！!]?$/u.test(message.trim())
   if ((selected || sameFolder && previous?.folders.length === 1) && previous && previous.expires > Date.now() && previous.policy === policy) {
     const index = selected ? (Number(selected[1]) || '一二三四五'.indexOf(selected[1]) + 1) - 1 : 0
     return new FolderFlow({ computer, channel, policy, name: '', path: previous.folders[index]?.path, count: selected && !message.trim().startsWith('打开') ? previous.count : undefined })
   }
+  if (selection===null)return
   if (sameFolder) return new FolderFlow({ computer, channel, policy, name: '' })
   const text = message.trim().replace(/[。！!？?]+$/u, '')
   if (/(?:下载|删除|清空|移动|改名|复制|创建|然后|并且|为什么|如何|怎么|建议|不要|别打开|是否|的时候)/u.test(text)) return

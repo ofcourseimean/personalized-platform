@@ -61,10 +61,10 @@ function inFolder(file: NativeFileEntry, folder?: string) {
 }
 
 // A choice is single-use, local to this chat lane and bound to the original device key.
-export function prepareTransferTurn(text: string, channel: string, options: Options) {
+export function prepareTransferTurn(text: string, channel: string, options: Options, selection?: Target | null) {
   const previous = pending.get(channel)
   clearTransferTurn(channel)
-  const target = outboundFile(text)
+  const target = selection === undefined ? outboundFile(text) : selection
   if (target) return () => execute(channel, options, target)
   if (!previous) return
   if (previous.expires <= Date.now() || previous.client !== getActiveDeviceLink() || previous.policy !== policy())
@@ -98,7 +98,9 @@ async function execute(channel: string, options: Options, target: Target, previo
     guard()
     if (!snapshot.online) return '电脑暂时连不上云中枢，无法确认接收端状态。文件未发送。'
     const peers = snapshot.peers.filter(p => p.identity?.publicKey).map(p => structuredClone(p))
-    const devices = previous?.devices ?? matchDevice(peers, target.device)
+    const named = previous?.devices ?? matchDevice(peers,target.device)
+    const alias = target.device.replace(/^我的?/u,'').trim()
+    const devices = named.length || previous || !alias ? named : matchDevice(peers,alias)
     if (!devices.length) return '没有找到可确认的「'+target.device+'」，请提供设备联动里的设备名。'
     if (devices.length > 8) return '匹配设备较多，请在发送请求里指定完整设备名。'
     const state = { client, target, policy: signature, expires: previous?.expires ?? Date.now()+300_000, devices }

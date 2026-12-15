@@ -7,16 +7,17 @@ import { forgetBrowserTurn } from '../taskSession'
 import { cancelBrowserHandoff, receiveBrowserHandoff, resumeAfterLogin } from './handoff'
 import type { AgentModelRequest } from '../../companion/agent/types'
 
-const calls = vi.hoisted(() => ({ review: vi.fn(), native: vi.fn(), generate: vi.fn() }))
+const calls = vi.hoisted(() => ({ review: vi.fn(), native: vi.fn(), route:vi.fn(), generate: vi.fn() }))
 vi.mock('../forms/panel', () => ({ requestReview: calls.review }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: calls.native }))
 vi.mock('../../../infrastructure/companionProvider', () => ({
-  createCompanionProvider: () => ({ id: 'deepseek', generate: calls.generate, testConnection: async () => '' }),
+  createCompanionProvider: () => ({ id: 'deepseek', generate: (r:AgentModelRequest) => r.context.page==='intent-routing'?calls.route(r):calls.generate(r), testConnection: async () => '' }),
 }))
 vi.mock('../../../infrastructure/libraryRepository', () => ({ libraryRepository: { save: vi.fn(async () => {}) } }))
 
 beforeEach(() => {
   vi.resetAllMocks()
+  calls.route.mockResolvedValue({type:'text',text:JSON.stringify({route:{mode:'browser'}})})
   vi.stubGlobal('__TAURI_INTERNALS__', {})
   forgetBrowserTurn('main:private')
   const data = createSeedLibrary()
@@ -37,6 +38,8 @@ it('sends the exact screenshot request to the native browser and renders the ver
   })
   expect(await sendCompanionTurn('天才美少女卡莎最新一条动态是啥')).toContain('测试动态正文')
   expect(calls.native.mock.calls.map(([name]) => name)).toEqual(['managed_browser_configure', 'managed_browser_creator_activity'])
+  expect(calls.route).toHaveBeenCalledOnce()
+  expect(calls.route.mock.calls[0][0].tools).toEqual([])
   expect(calls.generate).not.toHaveBeenCalled()
   expect(JSON.stringify(useLibraryStore.getState().data.companion.messages)).not.toContain('测试动态正文')
 })
@@ -45,6 +48,8 @@ it('stops with the targeted authorization text rather than substituting public s
   useLibraryStore.getState().setCompanionBrowser({ sites: ['https://www.bilibili.com', bilibiliCreatorSites[0]] })
   expect(await sendCompanionTurn('天才美少女卡莎最新一条动态是啥')).toContain('添加或补齐 B 站')
   expect(calls.native).not.toHaveBeenCalled()
+  expect(calls.route).toHaveBeenCalledOnce()
+  expect(calls.route.mock.calls[0][0].tools).toEqual([])
   expect(calls.generate).not.toHaveBeenCalled()
 })
 
@@ -57,6 +62,8 @@ it.each(['https://space.bilibili.com/42','https://space.bilibili.com/42/dynamic?
     return { verified: true, data: { status: 'found', name: '页面昵称', profileUrl: 'https://space.bilibili.com/42/dynamic', text: '从这个空间读到的动态', published: '昨天 15:00' } }
   })
   expect(await sendCompanionTurn(`查一下这个空间最新一条动态 ${link}`)).toContain('页面昵称')
+  expect(calls.route).toHaveBeenCalledOnce()
+  expect(calls.route.mock.calls[0][0].tools).toEqual([])
   expect(calls.generate).not.toHaveBeenCalled()
 })
 
@@ -261,6 +268,8 @@ it.each(['发给我的平板', '添加到待办'] as const)('prepares the truste
   const reply = await sendCompanionTurn(`请查 ${origin}/notices 的通知，然后把查询结果${destination}，可以吗？`,{requestPermission})
   expect(reply).toContain('请在任务卡核对结果并确认交接')
   expect(calls.native).not.toHaveBeenCalled()
+  expect(calls.route).toHaveBeenCalledOnce()
+  expect(calls.route.mock.calls[0][0].tools).toEqual([])
   expect(calls.generate).not.toHaveBeenCalled()
   expect(JSON.stringify(useLibraryStore.getState().data.companion.agentAudit)).not.toContain(`${origin}/notices`)
   expect(requestPermission).toHaveBeenCalledWith(expect.objectContaining({call:expect.objectContaining({name:'task.create', arguments:expect.objectContaining({steps:[

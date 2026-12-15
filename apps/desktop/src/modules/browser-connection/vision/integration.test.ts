@@ -10,7 +10,8 @@ import type {AgentPermissionRequest} from '../../companion/agent/types'
 const {invoke,generate}=vi.hoisted(()=>({invoke:vi.fn(),generate:vi.fn()}))
 vi.mock('@tauri-apps/api/core',()=>({invoke}))
 vi.mock('../../../infrastructure/libraryRepository',()=>({libraryRepository:{save:vi.fn(async()=>{})}}))
-vi.mock('../../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'deepseek',generate,testConnection:async()=>''})}))
+vi.mock('../../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'deepseek',generate:(req:{context:{page:string}})=>
+  req.context.page==='intent-routing'?Promise.resolve({type:'text',text:JSON.stringify({route:{mode:'browser'}})}):generate(req),testConnection:async()=>''})}))
 const origin='https://atlas.example.org'
 const goal='在 '+origin+' 查看蓝色区域的编号'
 const call=(operation:string,other={})=>({type:'tool_call',call:{name:'browser.visual',id:crypto.randomUUID(),arguments:{operation,...other}}})

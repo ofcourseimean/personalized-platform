@@ -9,12 +9,13 @@ import { localSession } from './local'
 import { queryList } from './list'
 
 export function localBrowserTurn(text:string, channel:string, prepared:ReturnType<typeof prepareBrowserTurn>|undefined,
-  options:CompanionTurnOptions) {
+  options:CompanionTurnOptions,selection?:'book'|'preference'|'browser') {
   const { companion }=useLibraryStore.getState().data
-  const kind=seatRequest(text)
+  const kind=selection==='browser'?undefined:selection??seatRequest(text)
   const goal=prepared?.message??text
   if (kind==='preference') return () => booking(text,kind,options)
   const browser=companion.browser
+  if (selection==='book')return () => booking(text,selection,options,channel)
   if (kind==='book' && browser?.sites.includes(librarySeatOrigin) &&
       browser.interactionSites?.includes(librarySeatOrigin) &&
       (companion.permissions.writeActions || companion.permissions.fullAccess)) return () => booking(text,kind,options,channel)

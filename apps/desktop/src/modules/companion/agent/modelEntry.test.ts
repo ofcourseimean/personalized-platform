@@ -1,0 +1,124 @@
+import { afterEach,beforeEach,expect,it,vi } from 'vitest'
+import { createSeedLibrary } from '../../../domain/seed'
+import { useLibraryStore } from '../../../state/useLibraryStore'
+import { sendCompanionTurn } from '../companionConversation'
+import { clearTransferTurn } from './transferChoices'
+import { clearBrowserSessions } from '../../browser-connection/taskSession'
+import { librarySeatOrigin } from '../../browser-connection/librarySeats'
+import { validateIntent } from './intentPlan'
+import { createCompanionToolRegistry } from './tools'
+import { outboundFile } from './transferTurn'
+
+const {generate,search,read,active,invoke}=vi.hoisted(()=>({
+  generate:vi.fn(),search:vi.fn(),read:vi.fn(),active:vi.fn(),invoke:vi.fn(),
+}))
+vi.mock('../../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'deepseek',generate,testConnection:async()=>''})}))
+vi.mock('../../../infrastructure/libraryRepository',()=>({libraryRepository:{save:vi.fn(async()=>{})}}))
+vi.mock('../../device-link/runtime',()=>({getActiveDeviceLink:active,getRecentMirroredNotifications:()=>[]}))
+vi.mock('../../device-link/authorizedFiles',()=>({findAuthorizedFiles:search,readAuthorizedFileAsFile:read}))
+vi.mock('@tauri-apps/api/core',()=>({invoke}))
+
+const text='向我的手机发送一下家教文件夹里的数学-3'
+const transfer={mode:'transfer',device:'手机',folder:'家教',query:'数学-3'}
+const route=(value:unknown)=>({type:'text',text:JSON.stringify({route:value})})
+const entry=(name:string)=>({name,path:'D:/家教/'+name,size:3,isDirectory:false})
+const phone=(name:string)=>({name,id:name,identity:{platform:'android',publicKey:'LOCAL-KEY'}})
+const client={tick:vi.fn(),getSnapshot:vi.fn(),offer:vi.fn()}
+const permission=vi.fn()
+const options={requestPermission:permission,conversationChannel:'desktop' as const}
+const definitions=createCompanionToolRegistry().definitions()
+beforeEach(()=>{
+  vi.resetAllMocks()
+  vi.stubGlobal('__TAURI_INTERNALS__',{})
+  localStorage.clear()
+  const data=createSeedLibrary()
+  Object.assign(data.settings.trust,{externalAiProcessing:true,outboundReviewMode:'balanced'})
+  data.companion.provider.providerId='deepseek'
+  data.companion.computer.enabled=true
+  Object.assign(data.companion.permissions,{internet:true,writeActions:true})
+  data.companion.browser={enabled:true,backend:'managed',sites:[librarySeatOrigin],interactionSites:[librarySeatOrigin]}
+  useLibraryStore.setState({data,temporaryCompanionWorkIds:[]})
+  client.getSnapshot.mockReturnValue({online:true,peers:[phone('LOCAL-PHONE'),phone('LOCAL-PAD')]})
+  active.mockReturnValue(client)
+  permission.mockResolvedValue(false)
+  search.mockResolvedValue({hits:[entry('数学-3.docx')],complete:true})
+})
+afterEach(()=>{clearTransferTurn();clearBrowserSessions();vi.unstubAllGlobals()})
+
+it.each([false,true])('reads the recipient-first request before any local search, including joint site selection (%s)',async semanticRouting=>{
+  expect(outboundFile(text)).toBeUndefined()
+  useLibraryStore.getState().data.companion.browser!.semanticRouting=semanticRouting
+  generate.mockResolvedValueOnce(route(transfer))
+  expect(await sendCompanionTurn(text,options)).toContain('未确认发送')
+  const request=generate.mock.calls[0][0]
+  expect(request.context.page).toBe(semanticRouting?'site-routing':'intent-routing')
+  expect(request.tools).toEqual([])
+  expect(request.messages[1].content).toBe(text)
+  expect(JSON.stringify(request)).not.toMatch(/LOCAL-PHONE|LOCAL-KEY|数学-3.docx|D:\//u)
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.invocationCallOrder[0]).toBeLessThan(client.tick.mock.invocationCallOrder[0])
+  expect(search).toHaveBeenCalledWith('数学-3',expect.any(Function),'家教')
+  expect(permission.mock.calls[0][0].call.arguments).toMatchObject({device:'LOCAL-PHONE',path:'D:/家教/数学-3.docx'})
+  expect(read).not.toHaveBeenCalled()
+  expect(client.offer).not.toHaveBeenCalled()
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+it('keeps the follow-up local and single use after a routed transfer',async()=>{
+  search.mockResolvedValue({hits:[entry('数学-3.docx'),entry('数学-3-解析.pdf')],complete:true})
+  generate.mockResolvedValueOnce(route(transfer))
+  expect(await sendCompanionTurn(text,options)).toContain('哪份文件')
+  expect(await sendCompanionTurn('第二个',options)).toContain('未确认发送')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(permission.mock.calls[0][0].call.arguments.path).toContain('解析.pdf')
+})
+it.each(['把家教文件夹里的数学-3发到我手机上','明天8点提醒我查看日程','帮我预约文科图书馆二楼座位','打开课表','打开家教文件夹'])(
+  'honors chat over a matching local shortcut for %s',async message=>{
+    generate.mockResolvedValueOnce(route({mode:'chat'})).mockResolvedValueOnce({type:'text',text:'只讨论。'})
+    expect(await sendCompanionTurn(message,options)).toContain('只讨论')
+    expect(generate.mock.calls[1][0].tools).toEqual([])
+    expect(client.tick).not.toHaveBeenCalled()
+    expect(invoke).not.toHaveBeenCalled()
+    expect(permission).not.toHaveBeenCalled()
+  })
+it('restricts scheduling to the task registry, even without an old schedule pattern',async()=>{
+  generate.mockResolvedValueOnce(route({mode:'schedule'})).mockResolvedValue({type:'text',text:'请补充时间'})
+  await sendCompanionTurn('等下个礼拜到了，再给我念一下日程',options)
+  expect(generate.mock.calls[1][0].tools.map((t:{name:string})=>t.name)).toEqual(['task.create'])
+})
+it('can route a fresh seat request when its verb has no matching local phrase',async()=>{
+  generate.mockResolvedValueOnce(route({mode:'seat',action:'book'}))
+  expect(await sendCompanionTurn('给我在文科图书馆留个座儿',options)).toContain('几楼')
+  expect(invoke).not.toHaveBeenCalled()
+  invoke.mockImplementation(async (cmd,args)=>{
+    if(cmd==='managed_browser_configure')return {enabled:true,epoch:2,mode:'background'}
+    expect(args.request).toMatchObject({kind:'seats',floor:2,venue:89})
+    return {state:'existing'}
+  })
+  expect(await sendCompanionTurn('二楼',options)).toContain('已有预约')
+  expect(generate).toHaveBeenCalledOnce()
+})
+it('prevents a bad or rejected model decision from dispatching a local file action',async()=>{
+  for(const reply of [route({...transfer,device:'新平板'}),route({...transfer,device:'我'}),route({...transfer,folder:'其他'}),
+    route({...transfer,path:'D:/secret'}),{type:'tool_call',call:{name:'device.run'}},{type:'text',text:'invalid'}]){
+    generate.mockResolvedValueOnce(reply)
+    await sendCompanionTurn('把家教文件夹里的数学-3发到我手机上',options)
+  }
+  expect(search).not.toHaveBeenCalled()
+  expect(client.tick).not.toHaveBeenCalled()
+  expect(permission).not.toHaveBeenCalled()
+})
+it('binds local arguments to the actual turn only',()=>{
+  for(const prompt of ['不要'+text,'如果'+text,'举例'+text])expect(validateIntent(transfer,prompt,definitions)).toBeUndefined()
+  expect(validateIntent({...transfer,query:'..'},text+'..',definitions)).toBeUndefined()
+  expect(validateIntent({...transfer,device:'我的'},text,definitions)).toBeUndefined()
+  expect(validateIntent({mode:'count',subject:'练习',prefix:'物理',documents:true},'练习目录内物理开头的卷子有几份',definitions)).toMatchObject({mode:'count'})
+})
+it('stops before listing devices on privacy refusal or transport failure',async()=>{
+  useLibraryStore.getState().data.settings.trust.outboundReviewMode='strict'
+  await expect(sendCompanionTurn(text,{...options,requestPrivacyReview:async()=>false})).rejects.toThrow('取消')
+  expect(generate).not.toHaveBeenCalled()
+  generate.mockRejectedValueOnce(Error('offline'))
+  expect(await sendCompanionTurn('把家教文件夹里的数学-3发到我手机上',{...options,requestPrivacyReview:async()=>true})).toContain('未能识别')
+  expect(client.tick).not.toHaveBeenCalled()
+})

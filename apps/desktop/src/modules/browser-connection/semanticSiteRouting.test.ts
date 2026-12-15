@@ -132,15 +132,17 @@ describe('website purpose choices through companion chat', () => {
     expect(calls.native).not.toHaveBeenCalled()
   })
 
-  it('uses the authorized follow list without a selection model round', async () => {
+  it('routes the follow list once without sending the list to the model', async () => {
     setup([...bilibiliSetupSites])
+    calls.generate.mockResolvedValueOnce(response({route:{mode:'browser'}}))
     calls.native.mockImplementation(async (name, args) => {
       if (name === 'managed_browser_configure') return { epoch: 4 }
       expect(args.request.kind).toBe('followed_live')
       return { verified: true, data: { loggedIn: true, complete: true, rooms: [{ name: '测试主播', roomId: 18, liveStatus: 1 }] } }
     })
     expect(await sendCompanionTurn('现在B站有谁开播')).toContain('测试主播')
-    expect(calls.generate).not.toHaveBeenCalled()
+    expect(calls.generate).toHaveBeenCalledOnce()
+    expect(calls.generate.mock.calls[0][0]).toMatchObject({context:{page:'intent-routing'},tools:[]})
   })
 
   it('preserves the exact public live-room opener when semantic routing is enabled', async () => {
@@ -148,6 +150,7 @@ describe('website purpose choices through companion chat', () => {
     data.companion.computer.enabled = true
     data.companion.computer.profile = 'trusted_workstation'
     const target = 'https://live.bilibili.com/18'
+    calls.generate.mockResolvedValueOnce(response({route:{mode:'live_room',subject:'测试主播'}}))
     calls.native.mockImplementation(async (name, args) => {
       if (name === 'web_search') return [{ url: target, title: '测试主播的直播间', snippet: '' }]
       expect(name).toBe('computer_execute')
@@ -155,7 +158,8 @@ describe('website purpose choices through companion chat', () => {
       return { opened: true, target, status: 'submitted_to_default_handler' }
     })
     expect(await sendCompanionTurn('帮我找B站测试主播的直播间')).toContain('交给 Windows')
-    expect(calls.generate).not.toHaveBeenCalled()
+    expect(calls.generate).toHaveBeenCalledOnce()
+    expect(calls.generate.mock.calls[0][0]).toMatchObject({context:{page:'intent-routing'},tools:[]})
   })
 
   it('uses in-scope anonymous HLTV results and filters other origins', async () => {

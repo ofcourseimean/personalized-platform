@@ -75,7 +75,6 @@ export async function routeTurn(options: {
       remember({ kind: 'file', link, id, choices: task.choices.map(({ label, id }) => ({ label, id })) })
     } else remember({ kind: 'receipt', link, id })
   }
-  const explicit = phoneTaskGoal(prompt)
   const canPhone = native?.linkCapabilities?.() === 'assist' && Boolean(native?.openPhoneTask || native?.openPhoneTaskForTurn)
   const openPhone = (goal: string): HandledTurn | undefined => {
     if (!native || (!native.openPhoneTask && !native.openPhoneTaskForTurn)) return
@@ -92,7 +91,12 @@ export async function routeTurn(options: {
     }
     return { reply: '请在手机代办页或系统提醒中选定应用并确认。' }
   }
-  if (explicit !== undefined) return openPhone(explicit)
+  // A device without the model bridge can still open its local task panel.
+  // A model's explicit 'none' must never be overridden by a command prefix.
+  if (!native?.linkPlan && canPhone) {
+    const explicit = phoneTaskGoal(prompt)
+    if (explicit !== undefined) return openPhone(explicit)
+  }
 
   const named = peers.filter(peer => mention(prompt, peer.name))
   const readRemote = async (task: Extract<Pending, { kind: 'file' | 'receipt' }>) => {
@@ -150,7 +154,7 @@ export async function routeTurn(options: {
   if (plan.mode === 'phone_task' || plan.mode === 'resume_phone') {
     if (named.length || mentionsOtherDevice(prompt)) return { reply: capabilityReply('device', facts) }
     if (!canPhone) return { reply: capabilityReply('phone_task', facts) }
-    if (plan.mode === 'phone_task') return openPhone(prompt)
+    if (plan.mode === 'phone_task') return openPhone(phoneTaskGoal(prompt) ?? prompt)
     if (pending?.kind !== 'phone' || !pending.goal) return { reply: capabilityReply('goal', facts) }
     return openPhone(`刚才的目标：${pending.goal}\n这次的要求：${prompt}`)
   }

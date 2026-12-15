@@ -14,7 +14,8 @@ import type {AgentModelRequest} from './types'
 const {invoke,generate}=vi.hoisted(()=>({invoke:vi.fn(),generate:vi.fn()}))
 vi.mock('@tauri-apps/api/core',()=>({invoke}))
 vi.mock('../../../infrastructure/libraryRepository',()=>({libraryRepository:{save:vi.fn(async()=>{})}}))
-vi.mock('../../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'deepseek',generate,testConnection:async()=>''})}))
+vi.mock('../../../infrastructure/companionProvider',()=>({createCompanionProvider:()=>({id:'deepseek',generate:(req:{context:{page:string}})=>
+  req.context.page==='intent-routing'?Promise.resolve({type:'text',text:JSON.stringify({route:{mode:'browser'}})}):generate(req),testConnection:async()=>''})}))
 const provider={id:'test',generate,testConnection:async()=>''}
 const call=(name:string,args={})=>({type:'tool_call',call:{id:crypto.randomUUID(),name,arguments:args}})
 const request=(need:string)=>call('agent.request',{need})

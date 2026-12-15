@@ -40,6 +40,9 @@ const link = {
 }
 const invoke = (prompt, options = {}) => routeTurn({ prompt, history: [], local: false, signal: new AbortController().signal, native, link, notifications: [], ...options })
 
+assert.equal(await invoke('手机代办：查看今天的课程'), undefined)
+assert.equal(plans.at(-1).prompt, '手机代办：查看今天的课程')
+assert.equal(calls.length, 0)
 outputPlan = { mode: 'phone_task' }
 assert.match((await invoke('本机的 PDF 目录能帮我瞧瞧', { beforePhone: () => calls.push(['stop-mic']) })).reply, /确认/)
 assert.equal(calls[0][0], 'stop-mic')

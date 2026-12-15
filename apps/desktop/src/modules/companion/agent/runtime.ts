@@ -205,7 +205,8 @@ export async function runAgent(input: RunAgentInput) {
   if (liveRoomFlow?.unavailableReply) return finishLocal(liveRoomFlow.unavailableReply)
   const browserBlock = (name: string) => input.services.assertBrowserAuthority && !browserTask && input.operation?.scope !== 'browser'
     ? unboundBrowserToolBlock(command, name) : undefined
-  const browserCheck: AgentToolCall | undefined = !input.operation && !browserTask && isBrowserConnectionCheck(command) && input.registry.lookup('browser.status')
+  const browserCheck: AgentToolCall | undefined = !input.operation && !browserTask && input.registry.lookup('browser.status') &&
+    ((!plan && isBrowserConnectionCheck(command)) || (plan?.mode==='read' && plan.tools.length===1 && plan.tools[0]==='browser.status'))
     ? { id: `browser-check-${crypto.randomUUID()}`, name: 'browser.status', arguments: {} } : undefined
   const taskPlanRequired = !browserTask && !formTurn && !followedQuery && Boolean(actionIntent.requiresTaskPlan)
   const modelToolDefinitions = plannedTools(plan,(taskPlanRequired
@@ -334,7 +335,7 @@ export async function runAgent(input: RunAgentInput) {
     }
     if (adaptive.repeated(call)) return finishStopped('相同查询刚刚失败，没有重复读取。')
     if (input.mail && !input.mail.permits(call)) return finishLocal('没有核实指定邮件。为避免误读，已停止在当前列表。',true)
-    if (plan && plan.mode!=='live' && !intentExecution.permits(call.name)) {
+    if (plan && plan.mode!=='live' && plan.mode!=='live_room' && !intentExecution.permits(call.name)) {
       if (!intentExecution.redirect()) return finishStopped('没有匹配到本轮可用操作，未继续执行。')
       messages.push({role:'system',content:'刚才的工具超出本轮目标，未执行。只使用当前列出的工具；讨论或闲聊直接回答。'})
       continue

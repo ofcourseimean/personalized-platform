@@ -2,7 +2,7 @@ import { isCapabilityQuestion } from './agent/adaptiveTurn'
 import type { MailPlanner } from '../browser-connection/workflows/mailPlanner'
 import { localBrowserFailure } from '../browser-connection/nativeError'
 import type { BrowserTaskGoal } from '../browser-connection/taskGoal'
-import { localBrowserTurn } from '../browser-connection/workflows/turn'
+import { enterTurn } from './agent/turnEntry'
 import { createFormTool } from '../browser-connection/forms/tool'
 import { classifyFormIntent } from '../browser-connection/forms/intent'
 import type { CompanionMessage, CompanionVideoState } from '../../domain/models'
@@ -14,22 +14,21 @@ import { applyContextPrivacy, applyHistoryPrivacy, assertExternalAiAllowed } fro
 import { createPrivacyProtectedProvider, PrivacySession, type PrivacyReviewRequest } from '../privacy'
 import { AgentPermissionEngine, buildAgentAccess, buildAgentContext, createCompanionToolRegistry, runAgent } from './agent'
 import type { AgentPermissionRequest, AgentRuntimeStatus } from './agent/types'
-import { isScheduledRequest, scheduledRegistry } from './agent/scheduledIntent'
+import { scheduledRegistry } from './agent/scheduledIntent'
 import { resolveDirectAction } from './agent/directActions'
-import { clearFolderChoice, prepareFolderFlow } from './agent/folderFlow'
+import { clearFolderChoice } from './agent/folderFlow'
 import { localRitualTools } from './agent/ritualTools'
 import { prepareOperationTurn, finishOperationTurn, offerOperationTraining } from '../operation-memory/turn'
 import type { OperationSelection } from '../../domain/operations/types'
-import { prepareBrowserTurn, rememberBrowserTurn, forgetBrowserTurn } from '../browser-connection/taskSession'
+import { rememberBrowserTurn, forgetBrowserTurn } from '../browser-connection/taskSession'
 import { clearTransferTurn } from './agent/transferChoices'
-import { prepareTransferTurn, ordinalIndex } from './agent/transferTurn'
-import { decideTurn, rememberTurn } from './agent/turnRouting'
-import { parseBrowserDelivery, prepareBrowserDelivery } from '../browser-connection/deliveryPlan'
+import { rememberTurn } from './agent/turnRouting'
+import { prepareBrowserDelivery } from '../browser-connection/deliveryPlan'
 import { createLiveCompanionApplicationServices } from './liveApplicationServices'
 import { armBrowserHandoff,cancelBrowserHandoff,takeBrowserHandoffPlan } from '../browser-connection/managed/handoff'
 import { privateConversation } from './conversationPrivacy'
 import { inConversationLane } from './conversationLane'
-import { clearLiveStatusTarget, continueLiveStatusTurn, rememberLiveStatusTarget } from './liveStatusSession'
+import { clearLiveStatusTarget, rememberLiveStatusTarget } from './liveStatusSession'
 export { createLiveCompanionApplicationServices } from './liveApplicationServices'
 
 export interface CompanionTurnOptions {
@@ -61,21 +60,20 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const { data, temporaryCompanionWorkIds } = store
   const privateSession = privateConversation()
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
-  if (operation) clearLiveStatusTarget(taskChannel)
-  let scheduled = !operation && !options.resumeBrowserTask && isScheduledRequest(userText)
   const displayTransient = (role: CompanionMessage['role'], content: string) => {
     if (options.signal?.aborted) return
     const item: CompanionMessage = { id: `transient-${crypto.randomUUID()}`, role, content, createdAt: new Date().toISOString(), localOnly: true }
     options.onTransientMessage?.(item)
   }
   const directText = stripCompanionAddress(userText, data.companion.name)
-  const transfer = !operation && !scheduled && !options.resumeBrowserTask
-    ? prepareTransferTurn(directText, taskChannel, options) : undefined
-  if (operation || scheduled || options.resumeBrowserTask) clearTransferTurn(taskChannel)
+  const access = buildAgentAccess(data, temporaryCompanionWorkIds)
+  const allTools = createCompanionToolRegistry(options.onVisualState)
+  const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
+  const entering = enterTurn({data,channel:taskChannel,resumeBooking:resuming?.localWorkflow==='booking',userText,directText,options,
+    definitions:allTools.definitions(),localTime:fullContext.localTime})
+  const entry = entering instanceof Promise ? await entering : entering
+  const { transfer,folderFlow,scheduled,localBrowser,resolvedText,prepared,clean,requestedDelivery }=entry
   if (transfer) {
-    forgetBrowserTurn(taskChannel)
-    clearFolderChoice(taskChannel)
-    clearLiveStatusTarget(taskChannel)
     displayTransient('user', userText)
     try {
       options.onStatus?.({ phase: 'thinking' })
@@ -87,12 +85,6 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       options.onStatus?.(undefined)
     }
   }
-  let folderFlow = operation || scheduled ? undefined : prepareFolderFlow(userText, data.companion.computer, taskChannel)
-  const resolvedText = operation || scheduled ? userText : continueLiveStatusTurn(userText, data.companion.name, taskChannel)
-  const prepared=operation||scheduled||resuming?undefined:prepareBrowserTurn(resolvedText,data.companion,taskChannel)
-  if (operation || scheduled || folderFlow) forgetBrowserTurn(taskChannel)
-  const localBrowser = !operation && !scheduled && !folderFlow
-    ? localBrowserTurn(prepared?.booking ? prepared.message : directText,taskChannel,prepared,options) : undefined
   let continuation:BrowserTaskGoal|undefined
   let mail:MailPlanner|undefined
   if (localBrowser) {
@@ -117,34 +109,13 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       options.onStatus?.(undefined)
     }
   }
-  const clean=prepared?.message??userText
   if (!privateSession && !folderFlow) new PrivacySession([]).sanitize(clean)
-  const requestedDelivery = !operation && !scheduled && !folderFlow && !options.resumeBrowserTask ? parseBrowserDelivery(clean) : undefined
   const taskText = operation?.goal ?? requestedDelivery?.query ?? clean
-  const access = buildAgentAccess(data, temporaryCompanionWorkIds)
-  const allTools = createCompanionToolRegistry(options.onVisualState)
-  let registry = scheduled ? scheduledRegistry(allTools) : allTools
-  const localAction = resolveDirectAction(taskText, registry.definitions(), data.companion.name)
+  const registry = scheduled ? scheduledRegistry(allTools) : allTools
+  const chosenSite = continuation ?? resuming ?? prepared?.chosenTask ?? entry.site
+  const intent = chosenSite ? undefined : entry.intent
+  const localAction = !intent ? resolveDirectAction(taskText, registry.definitions(), data.companion.name) : undefined
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
-  const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
-  // A bare ordinal cannot authorize a new website lookup. Existing local
-  // choice handlers (files, folders) have already had first refusal.
-  const ordinal = !scheduled && !operation && !resuming && !folderFlow && !prepared?.chosenTask &&
-    ordinalIndex(directText) !== undefined && directText.includes('第')
-  const routeRequest = !continuation && !ordinal && !scheduled && !resuming && !prepared?.chosenTask && !operation && !folderFlow && !localAction
-    ? decideTurn(taskText, data, fullContext.localTime, registry.definitions(), {
-        signal: options.signal, channel: taskChannel, requestPrivacyReview: options.requestPrivacyReview,
-        onStart: () => options.onStatus?.({ phase: 'thinking' }),
-      })
-    : undefined
-  const routing = routeRequest ? await routeRequest.finally(()=>options.onStatus?.(undefined)) : undefined
-  const chosenSite = continuation ?? resuming ?? prepared?.chosenTask ?? routing?.site
-  const intent = chosenSite ? undefined : ordinal ? { mode: 'chat' as const } : routing?.intent
-  if (intent?.mode==='folder') folderFlow=prepareFolderFlow('打开「'+intent.subject+'」文件夹',data.companion.computer,taskChannel)
-  if (intent?.mode==='schedule') {
-    scheduled=true
-    registry=scheduledRegistry(allTools)
-  }
   const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled || (intent && intent.mode!=='browser') ? '' : taskText, chosenSite)
   const browserDelivery = requestedDelivery ? prepareBrowserDelivery(requestedDelivery, services.browserTaskGoal) : undefined
   const formGoal = prepared?.chosenTask || prepared?.resolvedFromClarification ? taskText : userText
@@ -206,7 +177,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       intent,
       history,
       context,
-      provider: routing?.provider ?? createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
+      provider: (!privateBrowserQuery && entry.provider) || createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
         trust: { ...data.settings.trust, outboundProtection: !privateSession || data.settings.trust.outboundProtection || Boolean(data.companion.browser?.enabled) },
         destination: data.companion.provider.providerId === 'deepseek' ? 'DeepSeek' : data.companion.provider.providerId,
         purpose: 'AI 伙伴对话',

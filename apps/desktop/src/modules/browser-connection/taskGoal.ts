@@ -13,6 +13,8 @@ import { classifyFormIntent } from './forms/intent'
 import { browserObjective, type BrowserObjective } from './taskIntent'
 export { browserObjective, followedLiveIntent, type BrowserObjective } from './taskIntent'
 export interface BrowserTaskGoal {
+  /** In-memory continuation only. Never a submit permission. */
+  localWorkflow?: 'booking'
   objective: BrowserObjective
   origins: string[]
   candidates: string[]

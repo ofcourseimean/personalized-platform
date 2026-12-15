@@ -132,7 +132,7 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
   }
   const origin=librarySeatOrigin, browser=initial.browser
   if(!browser?.enabled || !browser.sites.includes(origin)) return '请先在浏览器设置添加 seat.lib.tsinghua.edu.cn，并开启页面导航与检索。'
-  const task={objective:'page' as const,origins:[origin],candidates:[origin],interactionAllowed:browser.interactionSites?.includes(origin)}
+  const task={localWorkflow:'booking' as const,objective:'page' as const,origins:[origin],candidates:[origin],interactionAllowed:browser.interactionSites?.includes(origin)}
   if(!seatAuthorization(task) || !initial.canWrite) return '请先允许座位系统的页面导航与检索，并开启伙伴写入权限。'
   const plan=planBooking(text,initial.memory)
   if(typeof plan==='string') {
