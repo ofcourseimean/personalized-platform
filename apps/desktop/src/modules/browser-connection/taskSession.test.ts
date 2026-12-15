@@ -49,7 +49,8 @@ describe('private task slots without private page history',()=>{
     rememberBrowserTurn(turn.task,companion,'main',turn.message);companion.browser.enabled=false
     expect(prepareBrowserTurn('继续',companion).task).toBeUndefined()
     companion.browser.enabled=true;rememberBrowserTurn(turn.task,companion,'main',turn.message)
-    prepareBrowserTurn('你好',companion);expect(prepareBrowserTurn('继续',companion).task).toBeUndefined()
+    expect(prepareBrowserTurn('你好',companion).task).toBeUndefined()
+    expect(prepareBrowserTurn('继续',companion).task?.origins).toEqual(['https://mails.example.com'])
   })
   it('expires task slots and never remembers credential-bearing questions',()=>{
     vi.useFakeTimers();const companion=createSeedLibrary().companion;companion.browser={enabled:true,sites:['https://mail.example.com']}
@@ -58,4 +59,15 @@ describe('private task slots without private page history',()=>{
     expect(prepareBrowserTurn('继续',companion).task).toBeUndefined()
     rememberBrowserTurn(turn.task,companion,'main','密码=PRIVATE');expect(prepareBrowserTurn('继续',companion).task).toBeUndefined();vi.useRealTimers()
   })
+})
+
+it('does not attach the previous private query to a fresh website decision',()=>{
+  const companion=createSeedLibrary().companion
+  companion.browser={enabled:true,sites:['https://mail.qq.com','https://mails.tsinghua.edu.cn','https://third.example.org']}
+  const goal='看看我的邮箱里有哪些未读邮件'
+  const task=resolveBrowserTask(goal,companion)
+  expect(task?.siteChoice).toBe(true)
+  rememberBrowserTurn(task,companion,'main',goal)
+  for(const message of ['https://third.example.org/','这个网站帮我看看通知'])
+    expect(continueBrowserTurn(message,companion,'main','choice')).toEqual({message,resolvedFromClarification:false})
 })

@@ -40,6 +40,16 @@ const families = [
   { names: /github/iu, host: /^github\.com$/iu },
   { names: /notion/iu, host: /(?:^|\.)notion\.(?:so|site)$/iu },
 ]
+export function conflictsWithSite(message:string, origin:string, companion:CompanionData) {
+  const parsed=explicitBrowserTargets(message)
+  if(parsed.invalid || parsed.sites.some(site=>site!==origin))return true
+  const host=new URL(origin).hostname
+  if(families.some(f=>f.names.test(parsed.namesOnly)&&!f.host.test(host)))return true
+  const settings=companion.browser
+  return !settings || namedBrowserCards(parsed.namesOnly,siteDirectory(settings),settings.sites)
+    .some(({card})=>card.origin!==origin)
+}
+
 export function hasExplicitBrowserTarget(message: string) {
   const parsed = explicitBrowserTargets(message)
   return parsed.invalid || parsed.sites.length > 0
@@ -60,7 +70,7 @@ export function bindBrowserSite(message: string, companion: CompanionData, card:
     && !requestsAttachment(message) && !['review','possible'].includes(classifyFormIntent(message))
   return { objective, origins: [origin], candidates: [origin], interactionAllowed, ...(entry && new URL(entry).pathname!=='/' ? {explicitPage:true} : {}), ...(downloadAllowed ? { downloadAllowed } : {}), ...(publicSearch ? { publicSearch: true } : {}) }
 }
-export function resolveBrowserTask(message: string, companion: CompanionData): BrowserTaskGoal | undefined {
+export function resolveBrowserTask(message: string, companion: CompanionData, proposed?: 'mail'|'page'): BrowserTaskGoal | undefined {
   message = stripCompanionAddress(message, companion.name)
   const browser = companion.browser
   const sites = browser?.sites ?? []
@@ -82,7 +92,7 @@ export function resolveBrowserTask(message: string, companion: CompanionData): B
   // observation without a separate search verb. Never infer it from URL text.
   const gesture = explicit.length === 1 && sites.includes(explicit[0])
     && /^(?:(?:请|帮我|替我)\s*)*(?:(?:在|到|去)?\s*@+\s*(?:上|里)?[，,：:\s]*)?(?:点击|点开|悬停|拖动|拖拽|滚动|展开|切换|\b(?:click|hover|drag|scroll)\b)/iu.test(parsed.namesOnly.replaceAll('\0','@').trim())
-  const objective = browserObjective(message, companion.name) ?? (gesture ? 'page' : undefined)
+  const objective = proposed ?? browserObjective(message, companion.name) ?? (gesture ? 'page' : undefined)
   if (!objective) return
   if (parsed.invalid) return { objective, origins: [], candidates: [], clarification: '请提供不带账号、密码或端口的HTTPS页面链接；不会从无效链接回退猜测其他账号。' }
   if (parsed.multipleEntries.size) return { objective, origins: [], candidates: explicit, clarification: '你给出了同一网站的多个页面。请先指定一个要核对的页面，我会按该页面的授权范围读取。' }

@@ -25,6 +25,11 @@ function prefixCount(text: string) {
   return { name: unquote(scope[1]).replace(/^本地(?:的)?\s*(?=.)/u, ''), count: { query: prefix, ...(kind === '文件' ? {} : { extensions: documents }) } }
 }
 
+export function folderChoiceCount(channel:string) {
+  const state=choices.get(channel)
+  return state && state.expires>Date.now() ? state.folders.length : 0
+}
+
 export function clearFolderChoice(channel: string) {
   choices.delete(channel)
   clearTimeout(timers.get(channel))

@@ -18,13 +18,14 @@ try {
     try { return await route.fulfill({ contentType, body: await readFile(path) }) } catch { return route.abort() }
   })
   await page.addInitScript(() => {
-    const fixture = window.fixture = { calls: [], history: [], personal: true, receipt: '' }
+    const fixture = window.fixture = { calls: [], plans: [], history: [], personal: true, receipt: '' }
     const voice = (phase, transcript) => dispatchEvent(new CustomEvent('yiyu-voice', { detail: { phase, session: 'fixture', note: '', transcript } }))
     window.YiyuMobile = {
       linkCapabilities: () => fixture.personal ? 'assist' : '',
       linkPlan(id, raw) {
         const request = JSON.parse(raw)
-        const mode = /PDF|课表/.test(request.prompt) ? 'phone_task' : 'none'
+        fixture.plans.push(request)
+        const mode = request.prompt === '结果呢' ? 'status' : /PDF|课表/.test(request.prompt) ? 'phone_task' : 'none'
         queueMicrotask(() => dispatchEvent(new CustomEvent('yiyu-link-plan-result', { detail: { id, success: true, content: JSON.stringify({ mode }) } })))
       },
       openPhoneTaskForTurn(id, goal) { fixture.calls.push(['phone', id, goal]); fixture.receipt = id; return true },
@@ -59,6 +60,12 @@ try {
   await page.getByText(/这段会话暂无可关联的任务回执/).waitFor()
   await page.getByRole('button', { name: '和小鱼说话', exact: true }).click()
   await page.waitForFunction(() => window.fixture.calls.filter(call => call[0] === 'phone').length === 2)
+  const plans = await page.evaluate(() => window.fixture.plans)
+  const status = plans.filter(plan => plan.prompt === '结果呢')
+  assert.equal(status.length, 2)
+  assert.equal(status[0].pending, 'phone')
+  assert.equal(status[1].pending, undefined)
+  assert.doesNotMatch(JSON.stringify(plans), /合成应用显示/)
   const calls = await page.evaluate(() => window.fixture.calls)
   assert.equal(calls[1][0], 'stop')
   assert.equal(calls[2][2], '本机课表这一页让我瞧瞧')

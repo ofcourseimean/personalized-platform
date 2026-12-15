@@ -25,7 +25,7 @@ import { clearTransferTurn } from './agent/transferChoices'
 import { rememberTurn } from './agent/turnRouting'
 import { prepareBrowserDelivery } from '../browser-connection/deliveryPlan'
 import { createLiveCompanionApplicationServices } from './liveApplicationServices'
-import { armBrowserHandoff,cancelBrowserHandoff,takeBrowserHandoffPlan } from '../browser-connection/managed/handoff'
+import { armBrowserHandoff,takeBrowserHandoffPlan } from '../browser-connection/managed/handoff'
 import { privateConversation } from './conversationPrivacy'
 import { inConversationLane } from './conversationLane'
 import { clearLiveStatusTarget, rememberLiveStatusTarget } from './liveStatusSession'
@@ -52,12 +52,19 @@ export interface CompanionTurnOptions {
 export async function sendCompanionTurn(message: string, options: CompanionTurnOptions = {}) {
   const channel=options.conversationChannel??'main'
   const resuming = options.resumeBrowserTask ? takeBrowserHandoffPlan(channel,message) : undefined
-  cancelBrowserHandoff()
   const operation = options.operation ? prepareOperationTurn(options.operation) : undefined
   const userText = operation?.message ?? message.trim()
   if (!userText) throw new Error('请输入想说的话')
   const store = useLibraryStore.getState()
   const { data, temporaryCompanionWorkIds } = store
+  if (!operation && !resuming && data.companion.provider.providerId !== 'mock' && !data.settings.trust.externalAiProcessing) {
+    const reply = '外部模型处理未开启，小鱼尚未执行操作。可在设置的隐私与安全中开启外部 AI 处理。'
+    for (const role of ['user','companion'] as const) options.onTransientMessage?.({
+      id: 'transient-'+crypto.randomUUID(), role, content: role==='user'?userText:reply,
+      createdAt: new Date().toISOString(), contextSummary:'', localOnly:true,
+    })
+    return reply
+  }
   const privateSession = privateConversation()
   const taskChannel = `${channel}:${privateSession ? 'private' : 'ordinary'}`
   const displayTransient = (role: CompanionMessage['role'], content: string) => {
@@ -69,7 +76,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const access = buildAgentAccess(data, temporaryCompanionWorkIds)
   const allTools = createCompanionToolRegistry(options.onVisualState)
   const fullContext = applyContextPrivacy(buildAgentContext(data, access), data.settings.trust)
-  const entering = enterTurn({data,channel:taskChannel,resumeBooking:resuming?.localWorkflow==='booking',userText,directText,options,
+  const entering = enterTurn({data,channel:taskChannel,resuming,userText,directText,options,
     definitions:allTools.definitions(),localTime:fullContext.localTime})
   const entry = entering instanceof Promise ? await entering : entering
   const { transfer,folderFlow,scheduled,localBrowser,resolvedText,prepared,clean,requestedDelivery }=entry
@@ -114,7 +121,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const registry = scheduled ? scheduledRegistry(allTools) : allTools
   const chosenSite = continuation ?? resuming ?? prepared?.chosenTask ?? entry.site
   const intent = chosenSite ? undefined : entry.intent
-  const localAction = !intent ? resolveDirectAction(taskText, registry.definitions(), data.companion.name) : undefined
+  const localAction = !intent && !chosenSite && !folderFlow ? resolveDirectAction(taskText, registry.definitions(), data.companion.name) : undefined
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
   const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled || (intent && intent.mode!=='browser') ? '' : taskText, chosenSite)
   const browserDelivery = requestedDelivery ? prepareBrowserDelivery(requestedDelivery, services.browserTaskGoal) : undefined

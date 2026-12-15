@@ -2,6 +2,7 @@ import type { LibraryData } from '../../../domain/models'
 import { createCompanionProvider } from '../../../infrastructure/companionProvider'
 import { useLibraryStore } from '../../../state/useLibraryStore'
 import { explicitBrowserTargets } from '../../browser-connection/targets'
+import { modelBrowserTask } from './modelBrowserTask'
 import { routeBrowserTurn } from '../../browser-connection/semanticSiteRouting'
 import { assertExternalAiAllowed } from '../../trust/trustPolicy'
 import { createPrivacyProtectedProvider, type PrivacyReviewRequest } from '../../privacy'
@@ -11,18 +12,20 @@ import type { AgentAuditRecord, AgentContextSnapshot, AgentToolDefinition } from
 // Only one recent read per conversation lane. Never retain arguments, output,
 // website identity, or a previously granted permission.
 const recent = new Map<string,{id:string; expires:number; names:string[]; question?:string}>()
+export function forgetRecentTurn(channel:string) { recent.delete(channel) }
 export function rememberTurn(channel:string, id:string, audit:AgentAuditRecord[], tools:AgentToolDefinition[], intent?:IntentPlan) {
   const names=[...new Set(audit.filter(item=>item.resultStatus==='success' && !item.toolName.startsWith('browser.') &&
     tools.some(t=>t.name===item.toolName && t.risk==='read_only')).map(item=>item.toolName))]
-  const question=intent?.mode==='clarify' ? intent.question : undefined
+  const question=intent?.mode==='clarify' && (intent.missing || !/模型|未执行/u.test(intent.question)) ? intent.question : undefined
   if(names.length || question) recent.set(channel,{id,question,expires:Date.now()+300000,names:names.slice(-6)})
-  else recent.delete(channel)
+  else if(intent?.mode!=='chat')recent.delete(channel)
 }
 
 type RouteOptions = {
   signal?:AbortSignal
   requestPrivacyReview?:(request:PrivacyReviewRequest)=>Promise<boolean>
   onStart:()=>void
+  context?:string
   channel:string
 }
 function unavailable(error:unknown):IntentPlan {
@@ -36,11 +39,12 @@ function unavailable(error:unknown):IntentPlan {
 export function decideTurn(message:string,data:LibraryData,localTime:AgentContextSnapshot['localTime'],tools:AgentToolDefinition[], options:RouteOptions) {
   const config=data.companion.provider
   const trust=data.settings.trust
-  if(config.providerId==='mock'||!trust.externalAiProcessing)return
+  if(config.providerId==='mock')return
+  assertExternalAiAllowed(config.providerId,trust,'companion')
   const previous=recent.get(options.channel)
   const active=trust.retainConversationHistory && trust.shareRecentConversation && previous && previous.expires>Date.now() &&
-    data.companion.messages.at(-1)?.id===previous.id ? previous : undefined
-  const instruction=routeInstruction(tools,active?.names,active?.question)
+    data.companion.messages.slice(-8).some(item=>item.id===previous.id) ? previous : undefined
+  const instruction=routeInstruction(tools,active?.names,active?.question)+(options.context??'')
   const assertAllowed=()=>{
     options.signal?.throwIfAborted()
     const current=useLibraryStore.getState().data
@@ -49,6 +53,11 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   }
   let intent:TurnPlan|undefined
   assertAllowed()
+  const resolve = (plan?:TurnPlan, site?:ReturnType<typeof modelBrowserTask>) => {
+    if(plan && plan.mode!=='browser')return {site:undefined,intent:plan}
+    const chosen=site??(plan?.mode==='browser'?modelBrowserTask(message,data.companion,plan.objective):undefined)
+    return {site:chosen,intent:chosen?undefined:plan}
+  }
   const pending=routeBrowserTurn(message,data,localTime,{
     onTransportFailure:error=>{intent=unavailable(error)},
     signal:options.signal,requestPrivacyReview:options.requestPrivacyReview,onStart:options.onStart,
@@ -57,8 +66,7 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   if (pending) {
     return pending.then(site=>{
       assertAllowed()
-      if(intent && intent.mode!=='browser')return {site:undefined,intent,provider:undefined}
-      return {site,intent:site?undefined:intent,provider:undefined}
+      return {...resolve(intent,site),provider:undefined}
     })
   }
   const base=createCompanionProvider(config)
@@ -78,6 +86,6 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   return requestIntent(provider,safeText,instruction,localTime,tools,options.signal,message).then(plan=>{
     assertAllowed()
     choosing=false
-    return {site:undefined,intent:plan??intent,provider}
+    return {...resolve(plan??intent),provider}
   })
 }

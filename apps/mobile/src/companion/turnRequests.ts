@@ -38,15 +38,16 @@ type Choices = NonNullable<DeviceLinkRow['choices']>
 // Keep the displayed order in this lane only. The planner sees positions in
 // the user's own text, never the list, its receipt, paths, or opaque IDs.
 export function fileReference(prompt: string, choices: Choices) {
+  const literal = (label: string) => new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
   const matches = choices.flatMap(({ label }, index) =>
-    label && prompt.includes(label) ? [{ label, ordinal: index + 1 }] : [])
-  if (!matches.length) return
-  if (matches.length !== 1) return { ambiguous: true } as const
-  const { label, ordinal } = matches[0]
-  return {
-    ambiguous: false,
-    exact: prompt.trim() === label,
-    ordinal,
-    prompt: prompt.replaceAll(label, '第' + ordinal + '份'),
-  } as const
+    label && literal(label).test(prompt) ? [{ label, ordinal: index + 1 }] : [])
+  const ambiguous = matches.length > 1
+  const ordinal = matches[0]?.ordinal
+  let masked = matches.sort((a, b) => b.label.length - a.label.length)
+    .reduce((value, item) => value.replace(literal(item.label), ambiguous ? '[多项候选]' : '第' + ordinal + '份'), prompt)
+  for (const { detail } of choices) {
+    if (detail && detail.length >= 2) masked = masked.replace(literal(detail), '[候选目录]')
+  }
+  if (!matches.length && masked === prompt) return
+  return { ambiguous, prompt: masked, ordinal }
 }

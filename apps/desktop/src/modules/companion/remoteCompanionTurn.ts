@@ -2,7 +2,8 @@ import { createCompanionProvider } from '../../infrastructure/companionProvider'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { createPrivacyProtectedProvider, type PrivacyReviewRequest } from '../privacy'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
-import { routeBrowserTurn } from '../browser-connection/semanticSiteRouting'
+import { decideTurn } from './agent/turnRouting'
+import type { IntentPlan, TurnPlan } from './agent/intentPlan'
 import { browserInterruptionMessages } from '../browser-connection/taskInterruption'
 import { AgentPermissionEngine, buildAgentAccess, buildAgentContext, createCompanionToolRegistry, runAgent } from './agent'
 import { remoteRegistry, remoteReceipt, type RemoteAction } from './agent/remoteScope'
@@ -16,6 +17,16 @@ interface RemoteOptions {
   requestPermission(request: AgentPermissionRequest): Promise<boolean>
   requestPrivacyReview(request: PrivacyReviewRequest): Promise<boolean>
   onVerifiedBrowserResult?(result: { text: string; assertAuthority(): void }): void
+}
+
+// The shared router also knows desktop-only workflows. A remote task has
+// neither a local selection nor authority to start another job or transfer.
+function remoteIntent(plan: TurnPlan | undefined, action: RemoteAction): IntentPlan | undefined {
+  switch (plan?.mode) {
+    case 'browser_status': return { mode: 'read', tools: ['browser.status'] }
+    case 'read': case 'act': case 'browser': case 'live': return plan
+    case 'live_room': return action === 'assist' ? plan : undefined
+  }
 }
 
 // No local conversation history, pending selections, training, or follow-up handlers.
@@ -41,9 +52,32 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
   assertExternalAiAllowed(provider.providerId, data.settings.trust, 'companion')
   const access = buildAgentAccess(data, [])
   const { localTime, companion } = buildAgentContext(data, access)
-  const chosen = await routeBrowserTurn(message, data, localTime, { signal, requestPrivacyReview, onStart: () => {} })
+  const registry = remoteRegistry(createCompanionToolRegistry(), action)
+  const privacyStop = { phase: 'waiting', browserInterruption: 'privacy_review', answer: browserInterruptionMessages.privacy_review } as const
+  let routing: Awaited<ReturnType<typeof decideTurn>>
+  try {
+    routing = await decideTurn(message, data, localTime, registry.definitions(), {
+      signal, channel: 'remote:' + crypto.randomUUID(), requestPrivacyReview, onStart: () => {},
+    })
+  } catch (error) {
+    signal?.throwIfAborted()
+    options.assertAllowed?.()
+    if (privacyDeclined) return privacyStop
+    throw error
+  }
   signal?.throwIfAborted()
-  const services = createLiveCompanionApplicationServices(data, access, requestPrivacyReview, signal, message, chosen)
+  options.assertAllowed?.()
+  if (privacyDeclined) return privacyStop
+  const plan = routing?.intent
+  if (plan?.mode === 'clarify') return { phase: 'waiting', browserInterruption: 'target', answer: plan.question }
+  const intent = remoteIntent(plan, action)
+  const chosen = routing?.site
+  if (!chosen && !intent) {
+    return { phase: 'waiting', browserInterruption: 'target', answer: '尚未识别出可在目标设备执行的操作，请补充具体目标。' }
+  }
+  // Never ask local browser matching to reinterpret an unrelated model decision.
+  const browserGoal = chosen || intent?.mode === 'browser' ? message : ''
+  const services = createLiveCompanionApplicationServices(data, access, requestPrivacyReview, signal, browserGoal, chosen)
   const browser = services.browserTaskGoal
   if (action === 'browser_query' && browser?.downloadAllowed) {
     return { phase: 'waiting', browserInterruption: 'permission', answer: '查询只允许浏览。下载文件请改用需要确认的跨端代办。' }
@@ -72,7 +106,7 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
   })
   const result = await runAgent({
     message, history: [], context: { page: browser ? 'browser-query' : 'remote', localTime, companion },
-    registry: remoteRegistry(createCompanionToolRegistry(), action), services, permissions,
+    registry, services, permissions, intent,
     provider: createPrivacyProtectedProvider(createCompanionProvider(provider), {
       trust: { ...data.settings.trust, outboundProtection: true },
       destination: provider.providerId === 'deepseek' ? 'DeepSeek' : provider.providerId,
@@ -88,7 +122,7 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
     throw error
   })
   signal?.throwIfAborted()
-  if (!result) return { phase: 'waiting', browserInterruption: 'privacy_review', answer: browserInterruptionMessages.privacy_review }
+  if (!result) return privacyStop
   const receipt = remoteReceipt(result, action, privacyDeclined)
   if (action === 'browser_query' && browserGuard && receipt.phase === 'completed' && options.onVerifiedBrowserResult) {
     assertAllowed()

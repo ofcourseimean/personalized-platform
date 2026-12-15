@@ -109,6 +109,6 @@ it('passes a local clarification hint to the next route without its previous use
 })
 it('does not fall back to a broader tool list on a rejected read plan',async()=>{
   generate.mockResolvedValueOnce(route('read',['todo.create'])).mockResolvedValueOnce(call('todo.create',{title:'不该创建'}))
-  expect(await sendCompanionTurn('看一下我的待办')).toContain('对象')
+  expect(await sendCompanionTurn('看一下我的待办')).toContain('格式或能力无效')
   expect(generate).toHaveBeenCalledOnce()
 })

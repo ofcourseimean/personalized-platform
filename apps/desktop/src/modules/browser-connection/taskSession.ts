@@ -1,6 +1,6 @@
 import { bindPrevious, listFollowup, position } from './workflows/requests'
 import type { CompanionData } from '../../domain/models'
-import { bindBrowserSite,browserObjective,requestsAttachment,type BrowserTaskGoal } from './taskGoal'
+import { bindBrowserSite,browserObjective,conflictsWithSite,requestsAttachment,type BrowserTaskGoal } from './taskGoal'
 import { normalizeSiteName, siteDirectory, type BrowserSiteCardData } from './siteDirectory'
 import { websiteRole } from './siteProfile'
 
@@ -16,12 +16,25 @@ type Pending={goal:string;kind?:'booking'|'mail'|'page';origin?:string;choices?:
 const pending=new Map<string,Pending>()
 const timers=new Map<string,ReturnType<typeof setTimeout>>()
 const signature=(companion:CompanionData)=>JSON.stringify([companion.browser,companion.provider,companion.permissions.fullAccess,companion.permissions.internet])
+export function browserContext(companion:CompanionData,channel:string) {
+  const state=pending.get(channel)
+  if(!state)return
+  if(state.expires<=Date.now() || state.signature!==signature(companion)){
+    forgetBrowserTurn(channel)
+    return
+  }
+  return {kind:state.kind??'page',choices:state.choices?.length??0, bound:!!state.origin,
+    topic:state.kind==='mail' ? (/未读/u.test(state.goal)?'未读邮件':'邮箱查询') : undefined}
+}
+
 /** Only local task slots. No page/result text, credentials or tab IDs. */
-export function prepareBrowserTurn(message:string,companion:CompanionData,channel='main'){
+export function prepareBrowserTurn(message:string,companion:CompanionData,channel='main', mode:'local'|'continue'|'choice'='local'){
   const previous=pending.get(channel),current=signature(companion)
   const currentObjective=previous?browserObjective(message,companion.name):undefined
-  forgetBrowserTurn(channel)
-  if (previous?.origin && previous.expires>Date.now() && previous.signature===current &&
+  if (!browserContext(companion,channel))return {message,resolvedFromClarification:false}
+  if(mode==='continue' && previous?.origin && conflictsWithSite(message,previous.origin,companion))
+    return {message,resolvedFromClarification:false}
+  if (mode!=='choice' && previous?.origin && previous.expires>Date.now() && previous.signature===current &&
       companion.browser?.sites.includes(previous.origin)) {
     const detail=message.trim()
     if(previous.kind==='booking' && /^(?:今天|明天|[A-Z]区|[一二三四五六七八九\d][楼层]|F\d|文科|北馆|西馆|法律|金融|美术|[上下]午|\d{1,2}[:点])/iu.test(detail)
@@ -51,6 +64,16 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
       .some(label => normalizeSiteName(label) === name))
     if (chosen.length === 1) {
       return { message: previous.goal, resolvedFromClarification: true, chosenTask: bindBrowserSite(previous.goal, companion, chosen[0]) }
+    }
+  }
+  if(mode==='choice' || mode==='continue' && previous?.choices)
+    return {message,resolvedFromClarification:false}
+  if(mode==='continue' && previous?.origin && previous.kind==='mail' &&
+      !/https?:|密码|切换|换账号|发给|登录|删除|下载|取消|不要|转发|标记/u.test(message)){
+    const chosenTask=bindPrevious(previous.goal,companion,previous.origin)
+    if(chosenTask?.origins[0]===previous.origin && !chosenTask.downloadAllowed){
+      const next=/^(继续|重试|再查一下)[。！!？?]*$/u.test(message.trim())?previous.goal:message
+      return {message:next,resolvedFromClarification:false,chosenTask}
     }
   }
   const attachmentDetail=previous&&requestsAttachment(previous.goal)&&/^(?:课程(?:是|叫|[:：])|资料(?:是|叫|[:：])|就选|我说的是|去找的是)/u.test(message.trim())

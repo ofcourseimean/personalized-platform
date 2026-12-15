@@ -4,6 +4,8 @@ import { needsLiveStatusTarget, parseLiveStatusIntent } from '../../domain/liveS
 type LiveTarget = { name?: string; timer: ReturnType<typeof setTimeout> }
 const targets = new Map<string, LiveTarget>()
 
+export const hasLiveStatusTarget = (channel:string) => targets.has(channel)
+
 export function clearLiveStatusTarget(channel: string) {
   const previous = targets.get(channel)
   if (previous) clearTimeout(previous.timer)

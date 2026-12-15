@@ -54,7 +54,7 @@ export function localSession(message: string, task: BrowserTaskGoal, options: Co
       return '座位系统还未登录。要让小鱼使用已填好的清华账号，请在座位系统的网站选项里开启「允许用已填凭据登录」和「允许清华统一认证」。也可以手动登录后点「结束登录」继续。'
     const library=origin===librarySeatOrigin && libraryLoginReply(reason)
     if(library)return library
-    return browserLoginReply(reason) ?? '请在小鱼专用浏览器登录「'+new URL(origin).hostname+'」，完成后点「结束登录」继续。'
+    return browserLoginReply(reason, browser?.cachedLoginSites?.includes(origin) === true) ?? '请在小鱼专用浏览器登录「'+new URL(origin).hostname+'」，完成后点「结束登录」继续。'
   }
   return { task, origin, request, guard, read: services.browserRead!, login, observe, recovery }
 }

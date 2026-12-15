@@ -24,7 +24,7 @@ const native = bus.YiyuMobile = {
   },
   linkCapabilities: () => phone ? 'assist' : '',
   openPhoneTaskForTurn(id, goal) { calls.push(['phone', id, goal]); return true },
-  phoneTaskReceipt(id) { assert.equal(id, calls.find(item => item[0] === 'phone')[1]); return JSON.stringify({ phase: 'completed', text: '文件管理显示 3 个结果。' }) },
+  phoneTaskReceipt(id) { calls.push(['read-phone']); assert.equal(id, calls.find(item => item[0] === 'phone')[1]); return JSON.stringify({ phase: 'completed', text: '文件管理显示 3 个结果。' }) },
 }
 const peers = ['书房电脑', '备用电脑'].map((name, index) => ({ id: `fixture-peer-${index}`, name, identity: { platform: 'windows', actions: ['find_file', 'assist'] } }))
 const choices = [{ id: 'first', label: '数学甲卷.pdf' }, { id: 'second', label: '数学乙卷.pdf' }]
@@ -46,7 +46,13 @@ assert.equal(calls.length, 0)
 outputPlan = { mode: 'phone_task' }
 assert.match((await invoke('本机的 PDF 目录能帮我瞧瞧', { beforePhone: () => calls.push(['stop-mic']) })).reply, /确认/)
 assert.equal(calls[0][0], 'stop-mic')
+outputPlan = { mode: 'none' }
+assert.equal(await invoke('结果呢'), undefined)
+assert.equal(calls.filter(item => item[0] === 'read-phone').length, 0)
+assert.equal(plans.at(-1).prompt, '结果呢')
+outputPlan = { mode: 'status' }
 assert.match((await invoke('结果呢')).reply, /3 个结果/)
+assert.equal(plans.at(-1).pending, 'phone')
 assert.match((await invoke('结果呢', { local: true })).reply, /暂无可关联的任务回执/)
 assert.equal(calls.filter(item => item[0] === 'phone').length, 1)
 outputPlan = { mode: 'resume_phone' }
@@ -89,17 +95,24 @@ assert.match((await invoke('书房电脑上那份')).reply, /数学乙卷/)
 assert.equal(calls.find(item => item[0] === 'send')[1], peers[0].id)
 assert.equal(plans.at(-1).pending, 'device')
 outputPlan = { mode: 'none' }
+assert.equal(await invoke('今天天气怎么样'), undefined)
+assert.equal(await invoke('第二份'), undefined)
+assert.equal(plans.at(-1).pending, 'file')
+assert.equal(plans.at(-1).choiceCount, 2)
+assert.equal(calls.filter(item => item[0] === 'choose').length, 0)
 assert.match((await invoke('数学乙卷.pdf 和刚才那份有区别吗')).reply, /还没有取回/)
 assert.equal(plans.at(-1).prompt, '第2份 和刚才那份有区别吗')
 assert.doesNotMatch(JSON.stringify(plans.at(-1)), /数学乙卷|数学甲卷|original-file-request/)
 assert.match((await invoke('数学乙卷.pdf 和数学甲卷.pdf 都给我')).reply, /多份/)
+assert.doesNotMatch(JSON.stringify(plans.at(-1)), /数学乙卷|数学甲卷|original-file-request/)
 outputPlan = { mode: 'choose_file', choice: 1 }
 assert.match((await invoke('取回数学乙卷.pdf')).reply, /回复文件序号/)
 choices.reverse()
 assert.match((await invoke('1')).reply, /已经变化/)
 choices.reverse()
 outputPlan = { mode: 'choose_file', choice: 2 }
-assert.equal(await invoke('不要数学乙卷.pdf'), undefined)
+assert.match((await invoke('不要数学乙卷.pdf')).reply, /还没有取回/)
+assert.equal(plans.at(-1).prompt, '不要第2份')
 assert.equal(calls.filter(item => item[0] === 'choose').length, 0)
 // The refusal leaves the prior file list available for an explicit selection.
 assert.match((await invoke('请把第二份拿给我，谢谢')).reply, /已核对保存/)
@@ -109,10 +122,13 @@ await invoke('书房电脑查数学卷')
 outputPlan = { mode: 'choose_file', choice: 2 }
 assert.match((await invoke('麻烦取回数学乙卷.pdf')).reply, /已核对保存/)
 assert.equal(calls.filter(item => item[0] === 'choose').length, 2)
+outputPlan = { mode: 'status' }
 await invoke('结果呢')
+outputPlan = { mode: 'choose_file', choice: 1 }
 const requestsBeforeLiteral = plans.length
 assert.match((await invoke('数学甲卷.pdf')).reply, /已核对保存/)
-assert.equal(plans.length, requestsBeforeLiteral)
+assert.equal(plans.length, requestsBeforeLiteral + 1)
+assert.equal(plans.at(-1).prompt, '第1份')
 assert.equal(calls.filter(item => item[0] === 'choose').length, 3)
 
 outputPlan = { mode: 'notifications', app: '微信' }
@@ -130,8 +146,53 @@ choices[0].detail = '一月'
 const scoped = await invoke('请书房电脑把家教文件夹里的数学-3发给我')
 assert.match(scoped.reply, /数学甲卷.pdf（一月）/)
 assert.equal(calls.filter(row => row[0] === 'send').at(-1)[2].goal, '家教/数学-3')
+outputPlan = { mode: 'none' }
+assert.match((await invoke('一月的数学甲卷.PDF')).reply, /还没有取回/)
+assert.doesNotMatch(JSON.stringify(plans.at(-1)), /一月|数学甲卷/)
+assert.match((await invoke('一月目录里的那份')).reply, /还没有取回/)
+assert.doesNotMatch(JSON.stringify(plans.at(-1)), /一月/)
+const priorChoices = calls.filter(item => item[0] === 'choose').length
+outputPlan = { mode: 'choose_file', choice: 1 }
+const pendingChoice = invoke('第一个')
+peers[0].identity.publicKey = 'replaced'
+assert.match((await pendingChoice).reply, /过期/)
+assert.equal(calls.filter(item => item[0] === 'choose').length, priorChoices)
+assert.match((await invoke('第一份')).reply, /没有待选择/)
+resetTurnHistory(false)
+peers[0].identity.actions.push('browser_query')
+outputPlan = { mode: 'need_capability', capability: 'browser_query' }
+assert.match((await invoke('用书房电脑查我邮箱有几封未读邮件')).reply, /请补充/)
+outputPlan = { mode: 'none' }
+assert.equal(await invoke('先问问今天天气如何'), undefined)
+assert.equal(plans.at(-1).pending, 'query')
+outputPlan = { mode: 'resume_query' }
+const beforeQuery = calls.filter(item => item[0] === 'send').length
+await invoke('清华邮箱', { local: true })
+assert.equal(calls.filter(item => item[0] === 'send').length, beforeQuery)
+await invoke('清华邮箱')
+assert.equal(plans.at(-1).pendingAction, 'browser_query')
+assert.doesNotMatch(JSON.stringify(plans.at(-1)), /未读邮件/)
+const last = calls.filter(item => item[0] === 'send').at(-1)
+assert.equal(last[1], peers[0].id)
+assert.deepEqual(last[2], { type: 'task', action: 'browser_query', goal: '用书房电脑查我邮箱有几封未读邮件，清华邮箱' })
+outputPlan = { mode: 'forget' }
+assert.match((await invoke('取消这次任务')).reply, /已清除/)
+outputPlan = { mode: 'choose_file', choice: 1 }
+assert.match((await invoke('第一份')).reply, /没有待选择/)
+assert.equal(calls.filter(item => item[0] === 'choose').length, priorChoices)
+const planCount = plans.length
+outputPlan = { mode: 'none' }
+assert.equal(await invoke('什么是数据库', { link: undefined }), undefined)
+assert.equal(plans.length, planCount+1)
+phone = true
+const beforeLegacy = calls.length
+delete bus.YiyuMobile.linkPlan
+assert.equal(await invoke('手机代办：打开课程表'), undefined)
+assert.equal(calls.length, beforeLegacy)
+resetTurnHistory(false)
+resetTurnHistory(true)
 const requests = JSON.stringify(plans)
-assert.doesNotMatch(requests, /fixture-peer-|FICTIONAL-PRIVATE-NOTIFICATION/)
+assert.doesNotMatch(requests, /fixture-peer-|FICTIONAL-PRIVATE-NOTIFICATION|数学乙卷|数学甲卷|original-file-request|continued-file-request|replaced/)
 assert.match(requests, /期末复习/)
 assert.deepEqual(plans[0].peers.map(peer => Object.keys(peer).sort()), peers.map(() => ['actions','mentioned','platform']))
 console.log('Mobile router: scoped resumption, capability requests, stale choices, file selection, and notification privacy passed.')

@@ -3,6 +3,8 @@ import type { Target } from './transferChoices'
 // Routing may quote spans of this turn. It cannot supply a path, an identity,
 // browser origin, ticket, authorization, or a rewritten instruction.
 export type WorkflowIntent =
+  | { mode:'continue'; task:'browser'|'transfer'|'folder'|'live' }
+  | { mode:'cancel' }
   | { mode:'file_lookup'; query:string; folder?:string }
   | { mode:'transfer'; target:Target }
   | { mode:'count'; subject:string; prefix:string; documents:boolean }
@@ -26,6 +28,8 @@ export function quotedName(value:unknown,text:string,max=180):value is string {
 export function workflowIntent(raw:Record<string,unknown>,text:string):WorkflowIntent|undefined {
   const {mode,device,query,folder,action,subject,prefix,documents}=raw
   const size=Object.keys(raw).length
+  if(mode==='cancel' && size===1)return {mode}
+  if(mode==='continue' && size===2 && (raw.task==='browser'||raw.task==='transfer'||raw.task==='folder'||raw.task==='live'))return {mode,task:raw.task}
   if(mode==='browser_status' && size===1)return {mode}
   if(mode==='count' && size===4 && quotedName(subject,text) && quotedName(prefix,text,100) && typeof documents==='boolean')
     return {mode,subject,prefix,documents}
@@ -33,7 +37,7 @@ export function workflowIntent(raw:Record<string,unknown>,text:string):WorkflowI
     if(size===2 && !/文件夹|目录/u.test(text))return {mode,query}
     if(size===3 && quotedName(folder,text))return {mode,query,folder}
   }
-  if(/不要|不用|不需要|不必|别(?:再|给|帮|发|传|订|约)|不发|不传|取消|如果|假如|怎么|如何|为什么|举例|解释|是否|能否|可不可以|[?？]/u.test(text))return
+  if(/不要|不用|不需要|不必|别(?:再|给|帮|发|传|订|约)|不发|不传|取消|如果|假如|怎么|如何|为什么|举例|解释/u.test(text))return
   if(mode==='transfer' && quotedName(device,text,100) && quotedName(query,text) && device!==query){
     if(/^我的?$/u.test(device) || /教程|翻译|示例|并且|然后|同时|再发|也发/u.test(text))return
     if(size===3 && !/文件夹|目录/u.test(text))return {mode,target:{device,query}}

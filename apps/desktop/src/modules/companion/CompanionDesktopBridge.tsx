@@ -1,5 +1,4 @@
-import { clearBrowserSessions } from '../browser-connection/taskSession'
-import { clearTransferTurn } from './agent/transferChoices'
+import { clearConversationContexts } from './agent/turnContext'
 import { occupiesExecutor } from '../../domain/taskSchedule'
 import { useChatPresentationBridge } from './useChatPresentationBridge'
 import { privateConversation, subscribeConversationPrivacy } from './conversationPrivacy'
@@ -39,7 +38,7 @@ import { clearLiveStatusTarget } from './liveStatusSession'
 const isTauri = () => '__TAURI_INTERNALS__' in window
 
 export function CompanionDesktopBridge() {
-  useEffect(() => subscribeConversationPrivacy(() => { clearTransferTurn(); clearBrowserSessions() }), [])
+  useEffect(() => subscribeConversationPrivacy(() => { clearConversationContexts() }), [])
   const { companion, activeView, currentTrackId, assets, externalAiProcessing, playing, setCompanionDesktop, setCompanionPersonality, clearCompanionMessages } = useLibraryStore(useShallow(state => ({
     companion: state.data.companion, activeView: state.data.session.activeView, currentTrackId: state.data.session.currentTrackId,
     assets: state.data.assets, externalAiProcessing: state.data.settings.trust.externalAiProcessing, playing: state.playback.playing,
@@ -214,7 +213,7 @@ export function CompanionDesktopBridge() {
       else if (visualStateRef.current === 'listening') setVisualState(undefined)
     }).then((stop) => { stopVoiceActivity = stop })
     void listen('companion:turn-stop', () => {
-      cancelBrowserHandoff()
+      cancelBrowserHandoff('desktop')
       cancelActiveTurn()
     }).then((stop) => { stopTurn = stop })
     void listen<{ id: string; action: 'pause' | 'resume' | 'confirm' | 'cancel' }>('companion:task-control', (event) => {
@@ -348,13 +347,12 @@ export function CompanionDesktopBridge() {
       })
     }).then((stop) => { stopChat = stop })
     void listen<{ scope?: 'local' | 'ordinary' }>('companion:new-chat', (event) => {
-      cancelBrowserHandoff()
+      cancelBrowserHandoff('desktop')
       if (sending.current) return
       const scope = privateConversation() ? 'local' : 'ordinary'
       if (event.payload?.scope !== scope && !(scope === 'local' && !event.payload?.scope)) return
       clearLiveStatusTarget(scope === 'local' ? 'desktop:private' : 'desktop:ordinary')
-      clearTransferTurn()
-      clearBrowserSessions()
+      clearConversationContexts()
       clearCompanionMessages(scope)
       void emitTo('companion-chat', 'companion:transient-clear')
       setAgentStatus(undefined)

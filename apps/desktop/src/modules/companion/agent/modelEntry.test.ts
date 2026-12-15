@@ -64,12 +64,15 @@ it.each([false,true])('reads the recipient-first request before any local search
   expect(invoke).not.toHaveBeenCalled()
 })
 
-it('keeps the follow-up local and single use after a routed transfer',async()=>{
+it('routes follow-ups before using a local, single-use choice',async()=>{
   search.mockResolvedValue({hits:[entry('数学-3.docx'),entry('数学-3-解析.pdf')],complete:true})
   generate.mockResolvedValueOnce(route(transfer))
   expect(await sendCompanionTurn(text,options)).toContain('哪份文件')
+  generate.mockResolvedValueOnce(route({mode:'continue',task:'transfer'}))
   expect(await sendCompanionTurn('第二个',options)).toContain('未确认发送')
-  expect(generate).toHaveBeenCalledOnce()
+  expect(generate).toHaveBeenCalledTimes(2)
+  expect(JSON.stringify(generate.mock.calls[1][0])).not.toMatch(/数学-3|LOCAL-PHONE|LOCAL-KEY/)
+  expect(generate.mock.invocationCallOrder[1]).toBeLessThan(permission.mock.invocationCallOrder[0])
   expect(permission.mock.calls[0][0].call.arguments.path).toContain('解析.pdf')
 })
 it.each(['把家教文件夹里的数学-3发到我手机上','明天8点提醒我查看日程','帮我预约文科图书馆二楼座位','打开课表','打开家教文件夹'])(
@@ -95,8 +98,9 @@ it('can route a fresh seat request when its verb has no matching local phrase',a
     expect(args.request).toMatchObject({kind:'seats',floor:2,venue:89})
     return {state:'existing'}
   })
+  generate.mockResolvedValueOnce(route({mode:'continue',task:'browser'}))
   expect(await sendCompanionTurn('二楼',options)).toContain('已有预约')
-  expect(generate).toHaveBeenCalledOnce()
+  expect(generate).toHaveBeenCalledTimes(2)
 })
 it('prevents a bad or rejected model decision from dispatching a local file action',async()=>{
   for(const reply of [route({...transfer,device:'新平板'}),route({...transfer,device:'我'}),route({...transfer,folder:'其他'}),
@@ -152,4 +156,16 @@ it('locates a file without any peer, content read or follow-up model request',as
   expect(generate).toHaveBeenCalledOnce()
   expect(read).not.toHaveBeenCalled()
   expect(client.offer).not.toHaveBeenCalled()
+})
+
+it('does not consume a candidate on chat and never sends the filename to routing',async()=>{
+  search.mockResolvedValue({hits:[entry('数学-3.docx'),entry('数学-3-解析.pdf')],complete:true})
+  generate.mockResolvedValueOnce(route(transfer)).mockResolvedValueOnce(route({mode:'chat'}))
+    .mockResolvedValueOnce({type:'text',text:'你好。'}).mockResolvedValueOnce(route({mode:'continue',task:'transfer'}))
+  await sendCompanionTurn(text,options)
+  expect(await sendCompanionTurn('第一个',options)).toContain('你好')
+  expect(permission).not.toHaveBeenCalled()
+  expect(await sendCompanionTurn('数学-3-解析.pdf',options)).toContain('未确认发送')
+  expect(JSON.stringify(generate.mock.calls[3][0])).not.toMatch(/数学-3|LOCAL-PHONE|LOCAL-KEY/)
+  expect(permission.mock.calls[0][0].call.arguments.path).toContain('解析.pdf')
 })

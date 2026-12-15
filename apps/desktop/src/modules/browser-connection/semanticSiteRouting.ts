@@ -1,3 +1,4 @@
+import { websiteRole } from './siteProfile'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { interpretLiveStatus } from '../../domain/liveStatusIntent'
 import type { LibraryData } from '../../domain/models'
@@ -77,12 +78,15 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
   const pinned = explicit.sites[0]
   if (explicit.invalid || explicit.sites.length > 1 || pinned && (!options.localPageIntent || existing || !explicit.pages.has(pinned) || !browser.sites.includes(pinned)
     || explicit.multipleEntries.size || !explicit.namesOnly.replaceAll('\0','').trim())) return
-  // Keep deterministic live/dynamics and unambiguous established mail routing.
+  // Specialized media tasks still use the tool-free intent router.
   if (existing && (existing.stages || existing.creator || existing.objective === 'followed_live' || existing.objective === 'updates'
-    || existing.clarification && existing.candidates.length > 1 && explicitlyRequestsJourney(command)
-    || existing.objective === 'mail' && (existing.origins.length === 1 || existing.siteChoice))) return
+    || existing.clarification && existing.candidates.length > 1 && explicitlyRequestsJourney(command))) return
 
   const directory = siteDirectory(browser)
+  for (const origin of browser.sites) {
+    if (!directory.some(card => card.origin===origin) && websiteRole(origin,browser.profiles?.find(p=>p.origin===origin))==='mail')
+      directory.push({origin,label:new URL(origin).hostname,role:'mail',purpose:'已绑定的邮箱账户',abilities:['查看邮件和未读数']})
+  }
   const exact = namedBrowserCards(command, directory, browser.sites)
   const namedOrigins = new Set(exact.map(({ card }) => card.origin))
   // Alias comparison restricts candidates. The model still decides whether an action was requested.
@@ -173,9 +177,8 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
       }
     }
     publishRoute()
-    // An explicit local site binding remains the browser target. A model can
-    // abstain from choosing a site without redirecting that established task.
-    if (namedOrigins.size === 1 && existing && existing.candidates.length === 1 && namedOrigins.has(existing.candidates[0])) return existing
+    // Only standalone site lookup may reuse an existing binding on abstention.
+    if (!options.onRoute && namedOrigins.size === 1 && existing && existing.candidates.length === 1 && namedOrigins.has(existing.candidates[0])) return existing
   }).catch(error => {
     assertAllowed()
     // A refusal before the request left the device must propagate.

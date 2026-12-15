@@ -1,7 +1,7 @@
 import { PrivacySession } from '../../desktop/src/modules/privacy/privacySession'
 import { findingsRequiringConfirmation } from '../../desktop/src/modules/privacy/reviewPolicy'
 import './native'
-import { readTurnIntent, type TurnIntent } from './companion/turnIntent'
+import { readTurnIntent, type TurnIntent, type RoutedAction } from './companion/turnIntent'
 export async function requestModel(
   material: string,
   kind: 'chat' | 'idea' | 'conversation',
@@ -64,7 +64,9 @@ export type TurnPlanInput = {
   peers: { platform: string; actions: readonly string[]; mentioned: boolean }[]
   notificationsCount: number
   localPhone: boolean
-  pending?: 'device' | 'file' | 'receipt' | 'phone'
+  pending?: 'device' | 'file' | 'receipt' | 'phone' | 'query'
+  pendingAction?: RoutedAction
+  choiceCount?: number
 }
 
 export function requestLinkPlan(input: TurnPlanInput, signal?: AbortSignal): Promise<TurnIntent> {

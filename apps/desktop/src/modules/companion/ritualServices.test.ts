@@ -81,16 +81,15 @@ describe('companion local rituals and capability coverage', () => {
     expect(useLibraryStore.getState().data.answerBook.favorites).toEqual([])
   })
 
-  it('executes a simple draw without any provider request even when external AI is blocked', async () => {
+  it('does not let a local draw bypass a disabled real model', async () => {
     const data = useLibraryStore.getState().data
     data.companion.provider.providerId = 'deepseek'
     data.settings.trust.externalAiProcessing = false
     const reply = await sendCompanionTurn('小鱼，帮我抽一根签')
-    expect(reply).toContain('为你抽到今日签')
+    expect(reply).toContain('外部模型处理未开启')
     expect(generate).not.toHaveBeenCalled()
-    expect(data.companion.agentAudit).toEqual([])
-    expect(useLibraryStore.getState().data.companion.agentAudit.at(-1)).toMatchObject({ toolName: 'fortune.draw', permissionDecision: 'allowed', resultStatus: 'success' })
-    expect(useLibraryStore.getState().data.session.agentNavigation).toMatchObject({ destination: 'fortune', section: 'daily' })
+    expect(useLibraryStore.getState().data.companion.agentAudit).toEqual([])
+    expect(useLibraryStore.getState().data.session.agentNavigation).toEqual(data.session.agentNavigation)
   })
 
   it('does not draw when full access is off, the module is closed, or the user cancels confirmation', async () => {

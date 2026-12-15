@@ -1,25 +1,16 @@
 import type { DeviceLinkClient, DeviceLinkRow } from '@yiyu/sync'
 import { requestLinkPlan } from '../model'
 import type { MobileNative } from '../native'
-import { mentionsOtherDevice, phoneTaskGoal } from './phoneTaskIntent'
-import { isExecutableTurn, mentionsOrdinal, requestedOrdinal, type RoutedAction } from './turnIntent'
+import { mentionsOtherDevice } from './phoneTaskIntent'
+import { isExecutableTurn, mentionsOrdinal } from './turnIntent'
 import { capabilityReply, fileReference } from './turnRequests'
+import { resetTurnHistory, turnContext } from './turnContext'
+export { resetTurnHistory }
 
-type DeviceGoal = { action: RoutedAction; goal: string }
-type Pending =
-  | { kind: 'phone'; id?: string; goal: string }
-  | { kind: 'device'; link: DeviceLinkClient; target: DeviceGoal }
-  | { kind: 'file'; link: DeviceLinkClient; id: string; choices: NonNullable<DeviceLinkRow['choices']> }
-  | { kind: 'receipt'; link: DeviceLinkClient; id: string }
-type FollowUp = Pending & { expires: number }
+type Pending = NonNullable<ReturnType<typeof turnContext>['pending']>
 export type HandledTurn = { reply: string; spoken?: string }
-const followUps = new Map<boolean, FollowUp>()
-const followUpMs = 15 * 60_000
 const normalized = (text: string) => text.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}]/gu, '')
-const statusQuestion = /^(?:小鱼[，,、\s]*)?(?:刚才(?:那项|那个|那件事)?(?:的)?|上次(?:那项|那个)?(?:的)?)?(?:结果呢|进度呢|查到了吗|找到了吗|完成了吗|好了没|怎么样了|还有多久|现在什么进度)[。？?！!]*$/u
 const ownPhone = /(?:在|用|让|这部|这台)(?:这台|这部|当前|本机|我这部)?(?:手机|本机)(?:上|里|来|[^，。！？]{0,6}(?:去|帮|为))/u
-
-export function resetTurnHistory(local: boolean) { followUps.delete(local) }
 
 function mention(content: string, name: string) {
   const value = normalized(name)
@@ -63,21 +54,13 @@ export async function routeTurn(options: {
   beforePhone?: () => void
 }): Promise<HandledTurn | undefined> {
   const { prompt, history, local, signal, native, link, notifications, beforePhone } = options
-  if (!isExecutableTurn(prompt)) return
+  signal.throwIfAborted()
   const peers = link?.getSnapshot().peers.filter(peer => peer.identity) ?? []
-  const previous = followUps.get(local)
-  const pending = previous && previous.expires > Date.now() && (previous.kind === 'phone' || previous.link === link) ? previous : undefined
-  const expired = () => pending && (pending.expires <= Date.now() || pending !== followUps.get(local))
-  const expiredReply = { reply: '上一轮任务已经变化或过期。请重新说明目标，尚未派发新操作。' }
-  const remember = (item: Pending) => followUps.set(local, { ...item, expires: Date.now() + followUpMs })
-  const rememberRemote = (link: DeviceLinkClient, id: string, task: DeviceLinkRow) => {
-    if (task.phase === 'waiting' && !task.continuedBy && task.choices?.length) {
-      remember({ kind: 'file', link, id, choices: task.choices.map(({ label, id }) => ({ label, id })) })
-    } else remember({ kind: 'receipt', link, id })
-  }
+  const { pending, valid, remember, rememberRemote } = turnContext(local, link, signal)
+  const expiredReply = { reply: '上一轮任务已经变化或过期。请先核对设备联动或手机代办记录。' }
   const canPhone = native?.linkCapabilities?.() === 'assist' && Boolean(native?.openPhoneTask || native?.openPhoneTaskForTurn)
   const openPhone = (goal: string): HandledTurn | undefined => {
-    if (!native || (!native.openPhoneTask && !native.openPhoneTaskForTurn)) return
+    if (native?.linkCapabilities?.() !== 'assist' || (!native.openPhoneTask && !native.openPhoneTaskForTurn)) return
     if (goal.length > 600) return { reply: '这项代办目标超过 600 字，请先缩短说明。' }
     signal.throwIfAborted()
     beforePhone?.()
@@ -91,81 +74,82 @@ export async function routeTurn(options: {
     }
     return { reply: '请在手机代办页或系统提醒中选定应用并确认。' }
   }
-  // A device without the model bridge can still open its local task panel.
-  // A model's explicit 'none' must never be overridden by a command prefix.
-  if (!native?.linkPlan && canPhone) {
-    const explicit = phoneTaskGoal(prompt)
-    if (explicit !== undefined) return openPhone(explicit)
-  }
-
   const named = peers.filter(peer => mention(prompt, peer.name))
   const readRemote = async (task: Extract<Pending, { kind: 'file' | 'receipt' }>) => {
     await task.link.tick()
     signal.throwIfAborted()
+    if (!valid()) return expiredReply
     const outcome = await task.link.taskProgress(task.id)
+    if (!valid()) return expiredReply
     rememberRemote(task.link, task.id, outcome.task)
     return presentRemote(outcome, peers.find(peer => peer.id === outcome.task.route.to)?.name ?? '目标设备')
-  }
-  if (statusQuestion.test(prompt)) {
-    if (!pending) return { reply: '这段会话暂无可关联的任务回执。已发出的跨设备任务可以在设备联动查看。' }
-    if (pending.kind === 'phone') return phoneResult(pending, native)
-    if (pending.kind === 'file' || pending.kind === 'receipt') return readRemote(pending)
-    return { reply: '这项操作还没派发。请告诉我具体用哪台配对设备。' }
   }
   const readChoice = async (task: Extract<Pending, { kind: 'file' }>, ordinal: number): Promise<HandledTurn> => {
     const expected = task.choices[ordinal - 1]
     if (!expected) return { reply: '没有这个序号。请从上一条回执的文件列表里选择。' }
     const current = await task.link.taskProgress(task.id)
     signal.throwIfAborted()
-    if (expired()) return expiredReply
+    if (!valid()) return expiredReply
     const choices = current.task.phase === 'waiting' && !current.task.continuedBy ? current.task.choices : undefined
     const choice = choices?.[ordinal - 1]
-    if (!choice || choice.id !== expected.id || choice.label !== expected.label) {
+    if (!task.link.getSnapshot().peers.some(peer => peer.identity && peer.id === current.task.route.to)) return expiredReply
+    if (current.task.route.id !== task.id || !choice || choice.id !== expected.id || choice.label !== expected.label || choice.detail !== expected.detail) {
       return { reply: '文件列表已经变化。请先问我「结果呢」，核对最新列表后再选。' }
     }
     const id = await task.link.chooseTaskFile(task.id, choice.id, signal)
+    if (!valid()) return expiredReply
     remember({ kind: 'receipt', link: task.link, id })
     const outcome = await task.link.waitForTask(id, { signal, timeoutMs: 60_000 })
+    if (!valid()) return expiredReply
     rememberRemote(task.link, id, outcome.task)
     return presentRemote(outcome, peers.find(peer => peer.id === outcome.task.route.to)?.name ?? '目标设备')
   }
   const file = pending?.kind === 'file' ? fileReference(prompt, pending.choices) : undefined
-  if (file?.ambiguous) return { reply: '涉及多份文件，请回复单个序号。还没有取回文件。' }
-  if (pending?.kind === 'file') {
-    const ordinal = file?.exact ? file.ordinal : requestedOrdinal(prompt)
-    if (ordinal) return readChoice(pending, ordinal)
-  }
-
-  if (!canPhone && !peers.length && !notifications.length && !pending) return
   const facts = {
-    prompt: file?.prompt ?? prompt, history: file ? [] : history, localPhone: canPhone, notificationsCount: notifications.length,
+    prompt: file?.prompt ?? prompt, history: pending?.kind === 'file' ? [] : history, localPhone: canPhone, notificationsCount: notifications.length,
     peers: peers.map(peer => ({ platform: peer.identity!.platform, actions: peer.identity!.actions, mentioned: named.includes(peer) })),
     pending: pending?.kind,
+    pendingAction: pending?.kind === 'device' ? pending.target.action : pending?.kind === 'query' ? 'browser_query' : undefined,
+    choiceCount: pending?.kind === 'file' ? pending.choices.length : undefined,
   }
   const plan = await requestLinkPlan(facts, signal)
   signal.throwIfAborted()
-  if (expired()) return expiredReply
-  if (plan.mode === 'need_capability') return { reply: capabilityReply(plan.capability, facts) }
-  if (file && plan.mode !== 'choose_file' && plan.mode !== 'status') return { reply: capabilityReply('file_choice', facts) }
-  if (plan.mode === 'none') {
-    if (pending?.kind === 'file') remember({ kind: 'receipt', link: pending.link, id: pending.id })
-    return
+  if (!valid()) return expiredReply
+  // Model decisions are mandatory even for literal filenames, ordinals and
+  // progress questions. Only check authority and grounded references here.
+  if (plan.mode === 'forget') {
+    resetTurnHistory(local)
+    return { reply: '已清除本会话的待续任务。已派发的任务请在设备联动或手机代办查看和取消。' }
+  }
+  if (file?.ambiguous) return { reply: '涉及多份文件，请回复单个序号。还没有取回文件。' }
+  const allowed = isExecutableTurn(prompt)
+  if (file && (!allowed || (plan.mode !== 'choose_file' && plan.mode !== 'status'))) return { reply: capabilityReply('file_choice', facts) }
+  if (plan.mode === 'none' || !allowed) return
+  if (plan.mode === 'need_capability') {
+    if (plan.capability === 'browser_query' && link && named.length <= 1 &&
+        peers.some(peer => peer.identity?.actions.includes('browser_query')) && prompt.length <= 1500) {
+      if (pending?.kind !== 'query') remember({ kind: 'query', link, question: prompt, peer: named[0]?.id })
+      return { reply: '请补充要查的网站或查询内容，我会接着刚才的问题查询。' }
+    }
+    return { reply: capabilityReply(plan.capability, facts) }
   }
   if (plan.mode === 'phone_task' || plan.mode === 'resume_phone') {
     if (named.length || mentionsOtherDevice(prompt)) return { reply: capabilityReply('device', facts) }
     if (!canPhone) return { reply: capabilityReply('phone_task', facts) }
-    if (plan.mode === 'phone_task') return openPhone(phoneTaskGoal(prompt) ?? prompt)
+    if (plan.mode === 'phone_task') return openPhone(prompt)
     if (pending?.kind !== 'phone' || !pending.goal) return { reply: capabilityReply('goal', facts) }
     return openPhone(`刚才的目标：${pending.goal}\n这次的要求：${prompt}`)
   }
   if (plan.mode === 'status') {
     if (pending?.kind === 'phone') return phoneResult(pending, native)
     if (pending?.kind === 'file' || pending?.kind === 'receipt') return readRemote(pending)
-    return { reply: '这段会话暂时没有可核对的任务回执。已发出的跨设备任务也可在设备联动查看。' }
+    if (pending?.kind === 'device') return { reply: '这项操作还没派发。请告诉我具体用哪台配对设备。' }
+    if (pending?.kind === 'query') return { reply: '网页查询尚未派发。请补充要查的网站或查询内容。' }
+    return { reply: '这段会话暂无可关联的任务回执。已发出的跨设备任务可以在设备联动查看。' }
   }
   if (plan.mode === 'choose_file') {
     if (pending?.kind !== 'file') return { reply: '当前没有待选择的文件。' }
-    if (mentionsOrdinal(facts.prompt, plan.choice) && (!file || file.ordinal === plan.choice)) return readChoice(pending, plan.choice)
+    if (mentionsOrdinal(facts.prompt, plan.choice) && (!file?.ordinal || file.ordinal === plan.choice)) return readChoice(pending, plan.choice)
     return { reply: '请回复文件序号或完整文件名，我会从刚才的列表中核对。' }
   }
   if (plan.mode === 'notifications') {
@@ -180,11 +164,16 @@ export async function routeTurn(options: {
   }
   if (ownPhone.test(prompt)) return { reply: capabilityReply('phone_task', facts) }
   if (plan.mode === 'resume_device' && named.length !== 1) return { reply: capabilityReply('device', facts) }
-  const target = plan.mode === 'device_run' ? plan : plan.mode === 'resume_device' && pending?.kind === 'device' ? pending.target : undefined
+  const query = plan.mode === 'resume_query' && pending?.kind === 'query' ? pending : undefined
+  if (plan.mode === 'resume_query' && !query) return { reply: capabilityReply('browser_query', facts) }
+  if (query?.peer && named.some(peer => peer.id !== query.peer)) return { reply: '指定的设备已改变，请重新说明要在哪台设备查询什么。' }
+  const target = query ? { action: 'browser_query' as const, goal: query.question + '，' + prompt } :
+    plan.mode === 'device_run' ? plan : plan.mode === 'resume_device' && pending?.kind === 'device' ? pending.target : undefined
+  if (target && target.goal.length > 1800) return { reply: '这项查询超过 1800 字，请先缩短目标。' }
   if (!target) return
   if (!link || !peers.length) return { reply: '没有可用的已配对设备。请先在设备联动完成配对。' }
   const capable = peers.filter(peer => peer.identity?.actions.includes(target.action))
-  const candidates = named.length ? named : capable
+  const candidates = query?.peer ? capable.filter(peer => peer.id === query.peer) : named.length ? named : capable
   if (candidates.length !== 1) {
     if (!candidates.length) return { reply: '目前没有支持这项操作的配对设备。' }
     remember({ kind: 'device', link, target })
@@ -196,10 +185,13 @@ export async function routeTurn(options: {
     return { reply: document.hidden ? '这项远程代办需要你回到一隅确认，尚未发出。' : '已取消，没有向其他设备派发任务。' }
   }
   signal.throwIfAborted()
+  if (!valid()) return expiredReply
   const id = await link.send(peer.id, { type: 'task', action: target.action, goal: target.goal,
     ...(target.action === 'assist' ? { confirmedBySender: true } : {}) }, undefined, signal)
+  if (!valid()) return expiredReply
   remember({ kind: 'receipt', link, id })
   const outcome = await link.waitForTask(id, { signal, timeoutMs: target.action === 'assist' || target.action === 'browser_query' ? 120_000 : 60_000 })
+  if (!valid()) return expiredReply
   rememberRemote(link, id, outcome.task)
   return presentRemote(outcome, peer.name)
 }

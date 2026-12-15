@@ -77,15 +77,17 @@ describe('website purpose choices through companion chat', () => {
     expect(useLibraryStore.getState().data.companion.messages).toHaveLength(1)
   })
 
-  it('continues an ambiguous course choice locally from the named reply', async () => {
+  it('routes a named reply before validating it against the original local choices', async () => {
     const data = setup([courses, rain])
     const candidates = siteDirectory(data.companion.browser!)
     calls.generate.mockResolvedValueOnce(response({ choices: [courses, rain].map(origin => candidates.findIndex(card => card.origin === origin) + 1) }))
     expect(await sendCompanionTurn('那份记录在什么地方')).toContain('「雨课堂」')
     expect(calls.native).not.toHaveBeenCalled()
     mockUnreadablePage()
+    calls.generate.mockResolvedValueOnce(response({route:{mode:'continue',task:'browser'}}))
     await sendCompanionTurn('用雨课堂')
-    expect(calls.generate).toHaveBeenCalledTimes(1)
+    expect(calls.generate).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(calls.generate.mock.calls[1][0])).not.toContain('那份记录在什么地方')
     expect(calls.native.mock.calls[1][1].request.origin).toBe(rain)
   })
 
@@ -286,10 +288,10 @@ describe('finite routing and playback authority', () => {
     expect(calls.generate).not.toHaveBeenCalled()
     expect(calls.native).not.toHaveBeenCalled()
   })
-  it('keeps a locally bound website when the model returns just a separate route', async () => {
+  it('does not reintroduce a website when the model selects a separate capability', async () => {
     const data=setup([courses]),publish=vi.fn()
     calls.generate.mockResolvedValueOnce(response({route:{mode:'act',tools:['app.open']}}))
-    expect(await routeBrowserTurn('查看清华网络学堂的通知',data,localTime,{onRoute:publish})).toMatchObject({origins:[courses]})
+    expect(await routeBrowserTurn('查看清华网络学堂的通知',data,localTime,{onRoute:publish})).toBeUndefined()
     expect(publish).toHaveBeenCalledExactlyOnceWith({mode:'act',tools:['app.open']})
   })
   it.each(['{"site":9}', '{"site":"1"}', '{"site":1,"url":"https://example.com"}', '{"choices":[1,1]}', '{"choices":[2,9]}'])('rejects invalid model results %s', value => {

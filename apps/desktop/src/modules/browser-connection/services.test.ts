@@ -48,6 +48,7 @@ describe('live browser authority',()=>{
     expect(mock.native.mock.calls[0][1].request.cachedLogin).toBeUndefined()
     useLibraryStore.getState().data.companion.browser!.cachedLoginSites=['https://example.com']
     const opted=createBrowserServices('查看example.com网页')
+    mock.native.mockResolvedValueOnce({verified:true,data:{loginState:'continued'}})
     await opted.browserRead!({kind:'page',origin:'https://example.com',tabId:7})
     await opted.browserRead!({kind:'page',origin:'https://example.com',tabId:7})
     expect(mock.native.mock.calls.map(([,args])=>args?.request?.cachedLogin)).toEqual([undefined,true,undefined])
@@ -162,6 +163,37 @@ it('resumes a blocked sign-in at the authorized entry without carrying redirect 
   const service=createBrowserServices('查看example.com网页')
   mock.native.mockRejectedValueOnce(browserNativeError('BROWSER_MANAGED_LOGIN:PRIVATE','managed_browser_request'))
   await expect(service.browserRead!({kind:'ensure',origin:site})).rejects.toMatchObject({browserCode:'BROWSER_MANAGED_LOGIN'})
-  expect(service.browserHandoff!()).toEqual({origin:site,epoch:3,resumeTask:undefined})
+  expect(service.browserHandoff!()).toMatchObject({origin:site,epoch:3,resumeTask:{objective:'page',origins:[site],intent:'read'}})
   expect(JSON.stringify(service.browserHandoff!())).not.toContain('PRIVATE')
+})
+
+it('retains an opted-in login through a plain landing page, then stops after the first login receipt', async () => {
+  const origin = 'https://example.com'
+  useLibraryStore.getState().data.companion.browser!.cachedLoginSites=[origin]
+  const service = createBrowserServices('我邮箱有几封未读邮件?', undefined, {
+    objective:'mail', origins:[origin], candidates:[origin], interactionAllowed:false,
+  })
+  mock.native.mockResolvedValueOnce({verified:true,data:{loading:true}})
+    .mockResolvedValueOnce({verified:true,data:{loginState:'managed_pending'}})
+  for (let n=0;n<3;n++) await service.browserRead!({kind:'observe',origin,tabId:1})
+  expect(mock.native.mock.calls.map(([,args]) => args.request.cachedLogin)).toEqual([true,true,undefined])
+  expect(service.browserHandoff!()).toMatchObject({origin,epoch:3,resumeTask:{objective:'mail',origins:[origin],intent:'read'}})
+})
+
+it('does not retry a login after a failed observation that might have dispatched it', async () => {
+  const origin='https://example.com'
+  useLibraryStore.getState().data.companion.browser!.cachedLoginSites=[origin]
+  const service=createBrowserServices('查看example.com网页')
+  mock.native.mockRejectedValueOnce(new Error('timed out'))
+  await expect(service.browserRead!({kind:'observe',origin,tabId:1})).rejects.toThrow()
+  await service.browserRead!({kind:'observe',origin,tabId:1})
+  expect(mock.native.mock.calls.map(([,args]) => args.request.cachedLogin)).toEqual([true,undefined])
+})
+
+it.each([{downloadAllowed:true},{intent:'review_form' as const}])('does not replay a restricted action after login %#',async flags => {
+  const origin='https://example.com'
+  const service=createBrowserServices('需要登录的动作',undefined,{objective:'page',origins:[origin],candidates:[origin],...flags})
+  mock.native.mockResolvedValueOnce({verified:true,data:{loginState:'managed_login'}})
+  await service.browserRead!({kind:'observe',origin,tabId:1})
+  expect(service.browserHandoff!()).toBeUndefined()
 })

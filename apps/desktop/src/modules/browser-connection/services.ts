@@ -292,12 +292,21 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
         const awaitLogin=()=>{
           if(acting || uncertainAction || signal?.aborted) return
           const remaining = stages.slice(stageIndex)
+          // Keep a model-selected single-site read bound to its original
+          // destination. Never turn a login into permission to replay a write.
+          if (task?.intent === 'review_form' || task?.downloadAllowed || task?.localWorkflow) return
+          const read = task && requested.length === 1 && requested[0] === origin &&
+            !task.clarification && !task.creator && (task.objective === 'page' || task.objective === 'mail')
           handoff = { origin, epoch:status.epoch, resumeTask:remaining.length ? {
             objective:'page', origins:remaining.map(stage=>stage.origin), candidates:remaining.map(stage=>stage.origin),
             interactionAllowed:remaining.some(stage=>stage.interactionAllowed), stages:remaining,
+          } : read ? {
+            objective:task.objective, origins:[origin], candidates:[origin], intent:'read',
+            interactionAllowed:task.interactionAllowed, explicitPage:task.explicitPage,
           } : undefined }
         }
-        const cachedLogin=!loginChecks.has(origin)&&!uncertainAction&&['page','observe'].includes(request.kind)&&initial.companion.browser?.cachedLoginSites?.includes(origin)===true
+        const loginEnabled = initial.companion.browser?.cachedLoginSites?.includes(origin) === true
+        const cachedLogin = loginEnabled && !loginChecks.has(origin) && !uncertainAction && ['page','observe'].includes(request.kind)
         if (cachedLogin) loginChecks.add(origin)
         const cancel=()=>{void stopManagedBrowser().catch(()=>undefined)}
         signal?.addEventListener('abort',cancel,{once:true})
@@ -307,7 +316,14 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
             request: { ...readRequest, queryMode: 'background', ...(cachedLogin ? { cachedLogin: true } : {}) }, expectedEpoch: status.epoch,
           })
           const data = result.data as { loginState?: string; attachment?: { receiptId?: string } }
-          if (result.verified === true && data?.loginState?.startsWith('managed_')) awaitLogin()
+          // Reserve the attempt before the request. Release it only if the
+          // trusted worker reported no login at all. Errors, ambiguous dispatch
+          // and any login receipt consume it. The worker also gates the click.
+          if (cachedLogin && result.verified === true && data && !data.loginState) loginChecks.delete(origin)
+          if (result.verified === true && data?.loginState?.startsWith('managed_')) {
+            awaitLogin()
+            return { ...result, loginEnabled }
+          }
           if (result.verified === true && readRequest.interaction?.operation === 'download') attachmentReceipt = data?.attachment?.receiptId
           return result
         }

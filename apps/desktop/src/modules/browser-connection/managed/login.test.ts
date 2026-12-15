@@ -45,3 +45,8 @@ it('keeps scripted login links disabled on ordinary sites',()=>{
   document.querySelector('button')!.outerHTML='<a>登录</a>'
   expect(inspectLogin().status).toBe('needs_user')
 })
+it('does not advise enabling an already enabled cached login', () => {
+  expect(browserLoginReply('managed_login', true)).toContain('已开启')
+  expect(browserLoginReply('managed_login', false)).toContain('未开启')
+  expect(browserLoginReply('managed_login')).not.toMatch(/已开启|未开启/)
+})

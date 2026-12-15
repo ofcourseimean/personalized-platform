@@ -45,7 +45,7 @@ export class BrowserQueryFlow {
   get observationOnly() { return this.recovery.observationOnly }
   advance(call: AgentToolCall, result: AgentToolResult): BrowserFlowStep | undefined {
     if (call.name === 'browser.ensure_page') this.prepared = true
-    const envelope = result.data as { data?: unknown; verified?: boolean; pageProgress?: string } | undefined
+    const envelope = result.data as { data?: unknown; verified?: boolean; pageProgress?: string; loginEnabled?: boolean } | undefined
     const receipt = call.name === 'browser.act' ? envelope?.data as { actionStatus?: string; nextTabId?: number } | undefined : undefined
     if (!result.success && result.error?.code === 'PermissionDenied') {
       return {reply:browserInterruptionMessages.permission,interruption:'permission'}
@@ -105,7 +105,7 @@ export class BrowserQueryFlow {
     if (envelope?.verified !== true) return { reply: '页面回执无法核验，暂时不能判断本次查询结果。' }
     if (['browser.read_page','browser.observe'].includes(call.name)) {
       const page = envelope.data as { loginState?: string; observationId?: string; loading?: boolean } | undefined
-      const loginReply = browserLoginReply(page?.loginState)
+      const loginReply = browserLoginReply(page?.loginState, envelope.loginEnabled)
       if (loginReply) return { reply: loginReply, interruption: 'login' }
       if (page?.loading) return this.waitForPage(call)
       this.recovery.ready()

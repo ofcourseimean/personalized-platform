@@ -14,7 +14,7 @@ export function controlLabel(raw:unknown,index:number){
 export function statisticalEvidence(raw:unknown){
   const text=typeof raw==='string'?raw:''
   // Only bounded literal statistics. Never retain a matching line/paragraph.
-  const pattern=/(?:未读(?:\s{0,3}(?:邮件|消息|通知))?|邮件|通知|公告|课程|作业|结果)[：:\s]{0,4}\d{1,6}(?:\s{0,3}(?:封|条|项|门))?|\d{1,6}\s{0,3}(?:封|条)\s{0,3}未读(?:\s{0,3}(?:邮件|消息))?|暂无未读(?:邮件|消息)?|没有未读(?:邮件|消息)?|没有更多(?:了|内容|结果)?|已是最后一页/gu
+  const pattern=/(?:未读(?:邮件|消息|通知)?|[Uu]nread)[ \t]{0,3}[（(][ \t]{0,3}\d{1,6}[ \t]{0,3}[）)]|(?:未读(?:\s{0,3}(?:邮件|消息|通知))?|邮件|通知|公告|课程|作业|结果)[：:\s]{0,4}\d{1,6}(?:\s{0,3}(?:封|条|项|门))?|\d{1,6}\s{0,3}(?:封|条)\s{0,3}未读(?:\s{0,3}(?:邮件|消息))?|暂无未读(?:邮件|消息)?|没有未读(?:邮件|消息)?|没有更多(?:了|内容|结果)?|已是最后一页/gu
   return [...new Set(text.match(pattern)??[])].slice(0,20).join('\n')
 }
 function matchesRequest(raw:unknown,goal:string){
