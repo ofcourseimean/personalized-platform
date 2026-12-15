@@ -63,6 +63,14 @@ public class MobileBridge extends ModelBridge {
             try { activity.startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (RuntimeException ignored) { }
         });
     }
+    @JavascriptInterface public void openLinkAppSettings() {
+        activity.runOnUiThread(() -> {
+            try {
+                activity.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + activity.getPackageName())));
+            } catch (RuntimeException ignored) { }
+        });
+    }
     @JavascriptInterface public boolean setLinkMirrorConfig(String json) { return NotificationMirrorService.updateConfig(activity, json); }
     @JavascriptInterface public String listLaunchableApps() { return activity.deviceLink.listLaunchableAppsJson(); }
     @JavascriptInterface public boolean setLinkKeepAlive(boolean enabled) { return LinkKeepAliveService.setEnabled(activity, enabled); }

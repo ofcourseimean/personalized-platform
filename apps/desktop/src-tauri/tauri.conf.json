@@ -54,6 +54,22 @@
         "visible": false
       },
       {
+        "label": "link-notice",
+        "title": "一隅 · 设备提醒",
+        "url": "link-notice.html",
+        "width": 440,
+        "height": 114,
+        "visible": false,
+        "focus": false,
+        "focusable": false,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true
+      },
+      {
         "label": "companion-feedback",
         "title": "伙伴任务提示",
         "url": "index.html?companion-feedback=1",

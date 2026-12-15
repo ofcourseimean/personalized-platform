@@ -1,5 +1,6 @@
 package com.yiyu.mobile;
 
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -11,6 +12,9 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public final class LinkKeepAliveService extends Service {
     private static final String CHANNEL_ID = "yiyu_link_keepalive";
@@ -18,7 +22,15 @@ public final class LinkKeepAliveService extends Service {
     private static final int NOTIFICATION_ID = 412;
     private static final Object MONITOR = new Object();
 
+    private static final String LAST_OK = "lastBackgroundPoll";
+    private static final String LAST_ERROR = "lastBackgroundError";
+    private static volatile Thread activeWorker;
     private volatile boolean running;
+    private final LinkFilePump files = new LinkFilePump(() -> {
+        if (!running || MainActivity.foreground || !isEnabled(this)) return;
+        JSONObject cfg = LinkBackgroundClient.readConfig(this);
+        if (cfg != null) LinkFileInbox.poll(this, cfg);
+    });
     private Thread worker;
 
     static boolean isEnabled(Context context) {
@@ -43,14 +55,33 @@ public final class LinkKeepAliveService extends Service {
         return true;
     }
 
+    private static boolean isRunning() {
+        Thread thread = activeWorker;
+        return thread != null && thread.isAlive() && !thread.isInterrupted();
+    }
+
+    static void describe(Context context, SharedPreferences prefs, JSONObject status) throws JSONException {
+        ActivityManager activity = context.getSystemService(ActivityManager.class);
+        PowerManager power = context.getSystemService(PowerManager.class);
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager == null ? null : manager.getNotificationChannel(CHANNEL_ID);
+        status.put("serviceRunning", isRunning());
+        status.put("backgroundRestricted", Build.VERSION.SDK_INT >= 28 && activity != null && activity.isBackgroundRestricted());
+        status.put("batteryOptimized", power != null && !power.isIgnoringBatteryOptimizations(context.getPackageName()));
+        status.put("notificationsVisible", manager != null && manager.areNotificationsEnabled()
+            && (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE));
+        status.put("lastBackgroundPoll", prefs.getLong(LAST_OK, 0));
+        status.put("lastBackgroundError", prefs.getLong(LAST_ERROR, 0));
+    }
+
     static void syncStartup(Context context) {
-        if (!isEnabled(context)) return;
+        if (!isEnabled(context) || isRunning()) return;
         try {
             context.startForegroundService(new Intent(context, LinkKeepAliveService.class));
         } catch (RuntimeException ignored) { }
     }
 
-    static void setAppForeground(boolean foreground) {
+    static void visibilityChanged() {
         synchronized (MONITOR) {
             MONITOR.notifyAll();
         }
@@ -68,20 +99,30 @@ public final class LinkKeepAliveService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        try {
+            promote();
+        } catch (RuntimeException denied) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        startWorker();
+        return START_STICKY;
+    }
+
+    private void promote() {
         Notification notification = buildNotification();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
-        startWorker();
-        return START_STICKY;
     }
 
     private void startWorker() {
         if (running && worker != null && worker.isAlive()) return;
         running = true;
         worker = new Thread(() -> {
+            SharedPreferences prefs = getSharedPreferences(NotificationMirrorService.PREFS, MODE_PRIVATE);
             long backoffMs = 2_000L;
             while (running) {
                 if (MainActivity.foreground) {
@@ -93,20 +134,25 @@ public final class LinkKeepAliveService extends Service {
                     continue;
                 }
                 try {
-                    LinkBackgroundClient.pollOnce(getApplicationContext(), 25_000);
+                    LinkBackgroundClient.pollOnce(getApplicationContext(), 20_000);
+                    if (!running || Thread.currentThread().isInterrupted()) break;
+                    prefs.edit().putLong(LAST_OK, System.currentTimeMillis()).remove(LAST_ERROR).apply();
+                    files.schedule();
                     backoffMs = 2_000L;
                 } catch (Exception ignored) {
                     if (!running) break;
+                    if (!prefs.contains(LAST_ERROR)) prefs.edit().putLong(LAST_ERROR, System.currentTimeMillis()).apply();
                     synchronized (MONITOR) {
                         if (running && !MainActivity.foreground) {
                             try { MONITOR.wait(backoffMs); } catch (InterruptedException e) { break; }
                         }
                     }
-                    backoffMs = Math.min(backoffMs * 2L, 15_000L);
+                    backoffMs = Math.min(backoffMs * 2L, 8_000L);
                 }
             }
         }, "yiyu-link-keepalive");
         worker.start();
+        activeWorker = worker;
     }
 
     private Notification buildNotification() {
@@ -137,6 +183,8 @@ public final class LinkKeepAliveService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (activeWorker == worker) activeWorker = null;
+        files.close();
         synchronized (MONITOR) { MONITOR.notifyAll(); }
         if (worker != null) worker.interrupt();
         super.onDestroy();

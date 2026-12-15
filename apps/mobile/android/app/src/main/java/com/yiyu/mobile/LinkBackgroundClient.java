@@ -27,7 +27,6 @@ import org.json.JSONObject;
 
 /** Native encrypted transport for background long-poll, notification mirroring, and WebView key sharing. */
 final class LinkBackgroundClient {
-    private static final long NOTIFY_TTL = 86_400_000L;
     private static final long REPLY_TTL = 600_000L;
     private static final String CHANNEL_INCOMING = "yiyu-link-incoming";
     private static final String BG_EVENTS_PREF = "yiyu_link_bg_events";
@@ -171,41 +170,11 @@ final class LinkBackgroundClient {
         }
     }
 
-    static void sendNotification(Context context, String pkg, String app, String title, String text, String sbnKey, boolean canReply, long at) {
-        JSONObject cfg = readConfig(context);
-        if (cfg == null) return;
-        JSONObject peers = cfg.optJSONObject("peers");
-        if (peers == null || peers.length() == 0) return;
-        try {
-            JSONObject payload = new JSONObject()
-                .put("type", "notification")
-                .put("app", app)
-                .put("pkg", pkg)
-                .put("title", title)
-                .put("text", text)
-                .put("at", at)
-                .put("key", sbnKey)
-                .put("canReply", canReply);
-            byte[] plain = payload.toString().getBytes(StandardCharsets.UTF_8);
-            String from = cfg.getString("device");
-            for (Iterator<String> it = peers.keys(); it.hasNext(); ) {
-                String peerId = it.next();
-                JSONObject peer = peers.optJSONObject(peerId);
-                String peerPub = peer != null ? peer.optString("publicKey", "") : "";
-                if (peerPub.isEmpty()) continue;
-                try {
-                    String routeId = UUID.randomUUID().toString();
-                    long expires = System.currentTimeMillis() + NOTIFY_TTL;
-                    byte[] aad = LinkNativeCrypto.eventContext(routeId, from, peerId, expires);
-                    byte[] aes = derivePeerAesKey(context, cfg, peerId, peerPub);
-                    String[] sealed = LinkNativeCrypto.seal(aes, aad, plain);
-                    JSONObject envelope = new JSONObject()
-                        .put("v", 1).put("id", routeId).put("from", from).put("to", peerId).put("expires", expires)
-                        .put("iv", sealed[0]).put("body", sealed[1]);
-                    callHub(cfg, new JSONObject().put("v", 1).put("operation", "send").put("envelope", envelope), 12_000);
-                } catch (Exception ignored) { }
-            }
-        } catch (Exception ignored) { }
+    static JSONObject currentPeerConfig(Context context, JSONObject expected, String peerId) {
+        JSONObject current = readConfig(context);
+        if (!sameConfig(current, expected)) return null;
+        String key = peerKey(context, current, peerId);
+        return !key.isEmpty() && key.equals(peerKey(context, expected, peerId)) ? current : null;
     }
 
     static void pollOnce(Context context, int waitMs) throws Exception {
@@ -218,13 +187,14 @@ final class LinkBackgroundClient {
         }
         String respStr = callHub(cfg, new JSONObject().put("v", 1).put("operation", "poll").put("ack", new JSONArray()).put("wait", waitMs), waitMs + 12_000);
         JSONObject resp = new JSONObject(respStr);
+        if (Thread.currentThread().isInterrupted() || !sameConfig(readConfig(context), cfg)) throw new InterruptedException("link changed");
         if (!cfg.getString("space").equals(resp.optString("space"))) throw new IllegalStateException("unexpected hub space");
         updatePeersFromResponse(context, cfg, resp.optJSONArray("peers"));
 
         LinkRemoteTasks.flushSoon(context);
         LinkReceivedFiles.schedule(context, 0);
         JSONArray events = resp.optJSONArray("events");
-        if (events == null || events.length() == 0) { LinkFileInbox.poll(context, cfg); return; }
+        if (events == null || events.length() == 0) return;
         JSONArray acks = new JSONArray();
         String myId = cfg.getString("device");
         for (int i = 0; i < events.length(); i++) {
@@ -245,7 +215,6 @@ final class LinkBackgroundClient {
         if (acks.length() > 0) {
             callHub(cfg, new JSONObject().put("v", 1).put("operation", "poll").put("ack", acks), 10_000);
         }
-        LinkFileInbox.poll(context, cfg);
     }
 
     private static void registerSelf(Context context, JSONObject cfg) throws Exception {

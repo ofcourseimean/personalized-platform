@@ -89,6 +89,8 @@ export type DeviceLinkOptions = {
 export type LinkOutbox = { packet: LinkEnvelope; fileSize?: number; taskAttempted?: boolean }
 export type DeviceLinkPeer = { id: string; name: string; seen: number; identity?: LinkIdentity }
 export type DeviceLinkView = {
+  /** Last local measurement only. No notification content or device identifier. */
+  notificationTiming?: { at: number; elapsedMs: number; processingMs: number; retried: boolean }
   peers: readonly DeviceLinkPeer[]
   rows: readonly DeviceLinkRow[]
   error: string

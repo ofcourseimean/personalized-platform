@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "link-notice-window",
+  "description": "设备提醒只使用绑定窗口标签的消息通道和收起命令。",
+  "windows": ["link-notice"],
+  "permissions": []
+}

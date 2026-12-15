@@ -234,6 +234,10 @@ fn execute(
             integer(request, "timeoutMs", 30_000).clamp(1_000, 600_000) as u64,
         ),
         "notify" => {
+            if let Some(source) = optional_string(request, "linkSource") {
+                crate::link_notice::publish(app, source, string(request, "title")?, optional_string(request, "body").unwrap_or(""))?;
+                return Ok(json!({ "shown": true }));
+            }
             app.notification().builder().title(string(request, "title")?).body(string(request, "body")?).show()
                 .map_err(|error| format!("NOTIFICATION:{error}"))?;
             Ok(json!({ "shown": true }))

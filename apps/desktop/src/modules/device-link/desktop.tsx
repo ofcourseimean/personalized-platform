@@ -4,23 +4,23 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { isDeviceSyncActive, transport, useDeviceSync } from '../device-sync/runtime'
 import { DeviceLinkDesk } from './DeviceLinkDesk'
 import { desktopExecutor } from './desktopExecutor'
-import { useDeviceLink, type DeviceExecutor } from './runtime'
+import { useDeviceLink, useLinkView, type DeviceExecutor } from './runtime'
 import { loadDeviceLinkSettings, saveDeviceLinkSettings, type DeviceLinkLocalSettings } from './settings'
 
 const native = '__TAURI_INTERNALS__' in window
 
-async function notifyDesktop(title: string, body: string) {
+async function notifyDesktop(linkSource: string, title: string, body: string) {
   if (!native) return
   try {
     const policy = useLibraryStore.getState().data.companion.computer
     if (!policy.enabled) return
     await invoke('computer_execute', {
-      request: { action: 'notify', params: { title, body: body.slice(0, 200) } },
+      request: { action: 'notify', params: { linkSource, title, body: body.slice(0, 200) } },
       policy,
       confirmed: true,
     })
   } catch {
-    // Notification permission or OS toast failures must not break background link handling.
+    // An unavailable overlay must not interrupt background delivery.
   }
 }
 
@@ -30,14 +30,15 @@ const executor: DeviceExecutor = {
     const settings = loadDeviceLinkSettings()
     if (!settings.desktopNotifyOnMessage) return
     if (row.payload.type === 'notification') {
-      void notifyDesktop(`${row.payload.app} · ${row.payload.title || '新消息'}`, row.payload.text)
+      void notifyDesktop(row.payload.app.trim() || '手机', row.payload.title.trim() || '新消息', row.payload.text)
     } else if (row.payload.type === 'file' && row.savedPath) {
-      void notifyDesktop('跨端快传已接收', `《${row.payload.name}》已自动保存`)
+      void notifyDesktop('跨端快传', '文件已保存', row.payload.name)
     }
   },
 }
 
-function DesktopLinkSettings() {
+function DesktopLinkSettings({ client }: Pick<ReturnType<typeof useDeviceLink>, 'client'>) {
+  const { notificationTiming: timing } = useLinkView(client)
   const [settings, setSettings] = useState<DeviceLinkLocalSettings>(() => loadDeviceLinkSettings())
   const [defaultDir, setDefaultDir] = useState('')
 
@@ -69,9 +70,19 @@ function DesktopLinkSettings() {
         <input type="checkbox" checked={settings.keepOnlineInTray} onChange={e => update({ keepOnlineInTray: e.target.checked })} />
       </label>
       <label>
-        <span>收到手机微信 / QQ 消息或文件自动落盘时显示系统提醒</span>
+        <span>收到微信、QQ 消息或自动保存文件时，在屏幕顶部居中提醒</span>
         <input type="checkbox" checked={settings.desktopNotifyOnMessage} onChange={e => update({ desktopNotifyOnMessage: e.target.checked })} />
       </label>
+      {timing && (
+        <small>
+          最近收件 {new Date(timing.at).toLocaleTimeString()} · 电脑校验与入库 {timing.processingMs} 毫秒
+          {timing.retried && ' · 本次收件曾重连'}
+          <br />
+          {timing.elapsedMs >= timing.processingMs
+            ? `从手机监听到电脑收件约 ${timing.elapsedMs} 毫秒，受两端时钟偏差影响。`
+            : '两端时钟有偏差，无法估算传输耗时。'}
+        </small>
+      )}
       <label>
         <span>收到文件后自动下载并保存到固定目录</span>
         <input type="checkbox" checked={settings.autoDownloadFiles} onChange={e => update({ autoDownloadFiles: e.target.checked })} />
@@ -106,7 +117,7 @@ export function DesktopDeviceLink() {
       {...connection}
       connected={Boolean(active)}
       executor={executor}
-      settingsExtra={<DesktopLinkSettings />}
+      settingsExtra={<DesktopLinkSettings client={connection.client} />}
       onConnect={() => useLibraryStore.getState().openAgentDestination({ destination: 'settings', section: 'sync' })}
     />
   )

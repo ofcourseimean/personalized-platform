@@ -1,3 +1,5 @@
+import { SyncNetworkError } from '../connection'
+import { LinkOutboxDelivery } from './outbox'
 import { createLinkKey, decodePayload, encodePayload, fileDigest, linkChunkContext, linkEventContext, linkKey, openLink, openLinkChunk, sealLink, sealLinkChunk, signLinkIdentity, verifyLinkPeer, type DeviceLinkKey } from './crypto'
 import { FILE_TTL, LINK_PATH, LONG_POLL_WAIT, MESSAGE_TTL, NOTIFY_TTL, REPLY_TTL, TASK_TTL, deviceId, validPayload, validRoute, type LinkAction, type LinkChunk, type LinkEnvelope, type LinkPayload, type LinkPeer, type LinkRoute, type TaskChoice, type TaskPhase } from './protocol'
 import type { DeviceLinkOptions, DeviceLinkPeer, DeviceLinkRow, DeviceLinkRowPayload, DeviceLinkView, DeviceTaskOutcome, LinkOutbox } from './types'
@@ -26,7 +28,8 @@ export class DeviceLinkClient {
   private readonly lifecycle = new AbortController()
   private readyPromise?: Promise<void>
   private polling?: Promise<void>
-  private flushing?: Promise<void>
+  private readonly outbox = new LinkOutboxDelivery(this, this.tasks, this.lifecycle.signal,
+    () => this.ensureReady(), error => this.publish({ error }))
   private realtimeRunning = false
   private backoffTimer?: ReturnType<typeof setTimeout>
   private backoffWake?: () => void
@@ -234,48 +237,21 @@ export class DeviceLinkClient {
     await this.vault.set(`outbox/${route.id}`, { packet })
   }
 
-  async flush(id: string) {
-    const item = await this.tasks.exclusive(id, async () => {
-      const path = `outbox/${id}`
-      const pending = await this.vault.get<LinkOutbox>(path)
-      if (pending?.taskAttempted === false && pending.packet.expires > Date.now()) {
-        await this.vault.set(path, { ...pending, taskAttempted: true })
-      }
-      return pending
-    })
-    if (!item) return
-    if (item.packet.expires <= Date.now()) {
-      await this.update(id, row => row.phase === 'queued' ? { ...row, phase: 'expired' } : row)
-    } else {
-      const result = await this.call<{ stored: boolean }>('send', { envelope: item.packet, fileSize: item.fileSize })
-      if (!result.stored) throw Error('云中枢未确认已收件。')
-      await this.update(id, row => row.phase === 'queued' ? { ...row, phase: 'waiting' } : row)
-    }
-    await this.vault.set(`outbox/${id}`, undefined)
-  }
-
-  flushOutbox(): Promise<void> {
-    if (this.stopped) return Promise.resolve()
-    if (this.flushing) return this.flushing
-    this.flushing = (async () => {
-      await this.ensureReady()
-      let deliveryError = ''
-      for (const item of (await this.vault.entries<LinkOutbox>('outbox/')).slice(0, 32)) {
-        if (this.stopped) break
-        try { await this.flush(item.packet.id) }
-        catch (error) { deliveryError = errorText(error) }
-      }
-      await this.refresh()
-      if (deliveryError) this.publish({ error: deliveryError })
-    })().catch(error => {
-      this.publish({ error: errorText(error) })
-    }).finally(() => { this.flushing = undefined })
-    return this.flushing
-  }
+  flush(id: string) { return this.outbox.flush(id) }
+  flushOutbox() { return this.outbox.flushOutbox() }
 
   private async poll(ack: string[] = [], wait = 0) {
     const body = wait > 0 ? { ack, wait } : { ack }
-    const response = await this.call<{ space: string; peers: LinkPeer[]; events: LinkEnvelope[] }>('poll', body, wait > 0 ? wait + 10_000 : undefined)
+    const request = () => this.call<{ space: string; peers: LinkPeer[]; events: LinkEnvelope[] }>('poll', body, wait > 0 ? wait + 10_000 : undefined)
+    let retried = false
+    const response = await request().catch(error => {
+      // A stale idle connection should not cost the first notification a
+      // backoff interval. Never retry an acknowledgement, send or HTTP error.
+      if (!(error instanceof SyncNetworkError) || !this.online || !wait || ack.length || this.stopped) throw error
+      retried = true
+      return request()
+    })
+    const receivedAt = performance.now()
     if (response?.space !== this.options.config.space || !Array.isArray(response.peers) || response.peers.length > 80
       || !Array.isArray(response.events) || response.events.length > 16) throw Error('联动中枢协议不匹配。')
     this.local()
@@ -300,14 +276,14 @@ export class DeviceLinkClient {
       try { payload = await this.openEnvelope(envelope.from, envelope) }
       catch { receipts.push(envelope.id); continue }
       if (payload.type === 'file') this.options.retainNativeFileOffer?.(envelope)
-      await this.receive(envelope, payload)
+      await this.receive(envelope, payload, receivedAt, retried)
       await this.vault.set(`receipt/${envelope.id}`, envelope.expires)
       receipts.push(envelope.id)
     }
     return receipts
   }
 
-  private async receive(route: LinkRoute, payload: LinkPayload) {
+  private async receive(route: LinkRoute, payload: LinkPayload, receivedAt: number, retried: boolean) {
     if (payload.type === 'task') return this.tasks.accept(route, payload, Date.now())
     if (payload.type === 'cancel') return this.tasks.acceptCancellation(route, payload.task)
     if (payload.type === 'result') return this.tasks.acceptResult(route, payload)
@@ -320,6 +296,12 @@ export class DeviceLinkClient {
         return newRow({ v: 1, id: route.id, from: route.from, to: route.to, expires: route.expires }, payload, 'received')
       })
       if (created && row) {
+        if (payload.type === 'notification') {
+          const at = Date.now()
+          this.publish({ notificationTiming: {
+            at, elapsedMs: at - payload.at, processingMs: Math.round(performance.now() - receivedAt), retried,
+          } })
+        }
         if (payload.type === 'notification' || payload.type === 'snippet') this.options.onIncomingEvent?.(row)
         if (payload.type === 'file') {
           const field = this.fileUploadMarker(route.from, route.id)
@@ -466,15 +448,24 @@ export class DeviceLinkClient {
   private async syncOnce(waitMs: number) {
     await this.importNativeFileReceipts()
     await this.ensureReady()
-    await this.flushOutbox()
+    // Realtime receives must not queue behind outgoing uploads or retries.
+    // flushOutbox owns its errors and serializes sends. Explicit tick() still
+    // waits for both directions before returning its snapshot.
+    if (waitMs > 0) void this.flushOutbox()
+    else await this.flushOutbox()
     let ack = await this.poll([], waitMs)
+    const received = ack.length > 0
+    if (waitMs > 0 && received) await this.refresh()
     await this.importNativeFileReceipts()
     for (let batch = 0; ack.length && batch < 4; batch++) ack = await this.poll(ack, 0)
-    await this.tasks.publishPendingNotices()
+    const noticesChanged = await this.tasks.publishPendingNotices()
     await this.files.flushNotices()
     await this.cleanupTransfers(Date.now())
-    await this.flushOutbox()
-    await this.refresh()
+    if (waitMs > 0) void this.flushOutbox()
+    else await this.flushOutbox()
+    // Empty long polls update peer presence only. Re-reading and sorting the
+    // full message history here leaves the relay with no active receiver.
+    if (!waitMs || received || noticesChanged) await this.refresh()
     if (!ack.length) this.tasks.resumeReceived()
   }
 
@@ -494,6 +485,7 @@ export class DeviceLinkClient {
   }
 
   async clearNotifications() {
+    this.publish({ notificationTiming: undefined })
     for (const row of await this.vault.entries<DeviceLinkRow>('rows/')) {
       if (row.payload.type === 'notification') await this.vault.set(`rows/${row.route.id}`, undefined)
     }

@@ -160,6 +160,7 @@ export class LinkTaskLifecycle {
   }
 
   async publishPendingNotices() {
+    let changed = false
     for (const row of this.client.getSnapshot().rows) {
       if ((!row.cancelNoticePending && !row.interruptionNoticePending) || row.route.expires <= Date.now()) continue
       const id = row.route.id
@@ -178,8 +179,10 @@ export class LinkTaskLifecycle {
           [rowKey(id)]: { ...current, cancelNoticePending: false, interruptionNoticePending: false },
           [outboxKey(packet.id)]: { packet },
         })
+        changed = true
       })
     }
+    return changed
   }
 
   resumeReceived() {

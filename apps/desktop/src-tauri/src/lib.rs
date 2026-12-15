@@ -3,6 +3,7 @@ mod save_exit;
 mod device_sync;
 mod device_link;
 mod transfer_directory;
+mod link_notice;
 mod config_handoff;
 mod config_handoff_grants;
 mod heart_rate;
@@ -129,6 +130,7 @@ pub fn run() {
         .manage(save_exit::ExitGuard::default())
         .manage(DeviceLinkBackgroundRuntime::new())
         .manage(device_link::DeviceLinkRuntime::default())
+        .manage(link_notice::NoticeState::default())
         .manage(computer::ComputerRuntime::default())
         .manage(managed_browser::ManagedBrowserRuntime::default())
         .setup(|app| {
@@ -146,6 +148,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_exit::library_exit_state,
             device_sync::device_sync_request,
+            link_notice::link_notice_subscribe,
+            link_notice::link_notice_hide,
             device_link::device_link_open_app,
             device_link::device_link_open_url,
             device_link::device_link_default_receive_dir,

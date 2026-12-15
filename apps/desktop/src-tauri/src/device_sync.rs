@@ -44,16 +44,36 @@ fn response_json(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "中枢返回格式无效".into())
 }
 
+// The hub keeps returning an empty long poll when idle. Retain its HTTP
+// connection across those requests. Never cache credentials or per-call deadlines.
+fn http_client(path: &str) -> Result<reqwest::Client, String> {
+    static LINK: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let link = path == "/v1/link";
+    if link {
+        if let Some(client) = LINK.get() { return Ok(client.clone()); }
+    }
+    let builder = reqwest::Client::builder();
+    // The loopback fixtures measure this client's TCP connections, not a
+    // system proxy's separate upstream pool. Keep production proxy discovery.
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    let client = builder.redirect(reqwest::redirect::Policy::none())
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(3)
+        .build().map_err(|_| "无法创建安全同步连接")?;
+    if link {
+        return Ok(LINK.get_or_init(|| client).clone());
+    }
+    Ok(client)
+}
+
 async fn send_json(url: &str, path: &str, token: &str, body: String, timeout: Duration) -> Result<String, String> {
     let target = endpoint(url, path)?;
     validate_request(&token, &body)?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .build().map_err(|_| "无法创建安全同步连接")?;
+    let client = http_client(path)?;
     // serde_json::Value sorts object fields. Parsing is validation only: preserve
     // the original request and response text for HMAC and device-code agreement.
-    let mut response = client.post(target).bearer_auth(token)
+    let mut response = client.post(target).timeout(timeout).bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body).send().await.map_err(|_| "SYNC_NETWORK")?;
     if !response.status().is_success() {
@@ -158,5 +178,36 @@ mod tests {
         ));
         server.join().unwrap();
         assert_eq!(result.unwrap(), incoming);
+    }
+
+    #[test]
+    fn consecutive_link_polls_reuse_one_connection_with_independent_credentials() {
+        use std::io::{BufRead, BufReader};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+            let mut reader = BufReader::new(socket);
+            for token in ["a", "b"] {
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut headers).unwrap() > 0);
+                }
+                assert!(headers.starts_with("POST /v1/link HTTP/1.1"));
+                assert!(headers.to_lowercase().contains(&format!("authorization: bearer {}\r\n", token.repeat(64))));
+                let mut body = [0; 2];
+                reader.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"{}");
+                reader.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+            }
+        });
+        tauri::async_runtime::block_on(async {
+            for token in ["a", "b"] {
+                let reply = send_json(&url, "/v1/link", &token.repeat(64), "{}".into(), Duration::from_secs(5)).await;
+                assert_eq!(reply.unwrap(), "{}");
+            }
+        });
+        server.join().unwrap();
     }
 }

@@ -24,6 +24,7 @@ export interface MobileNative {
   linkReplyNotification?(key: string, text: string): string
   linkMirrorStatus?(): string
   openNotificationListenerSettings?(): void
+  openLinkAppSettings?(): void
   setLinkMirrorConfig?(json: string): boolean
   listLaunchableApps?(): string
   setLinkKeepAlive?(enabled: boolean): boolean

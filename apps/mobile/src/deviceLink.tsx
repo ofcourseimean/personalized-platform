@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useLayoutEffect } from 'react'
+import { AndroidLinkSettings } from './AndroidLinkSettings'
 import {
   decode,
   encode,
@@ -19,20 +20,6 @@ import type { MobileNative } from './native'
 
 type NativeResult = { id: string; status: DeviceTaskOutcome['phase'] | 'received' | 'running'; note: string }
 const nativeTerminal = (status: NativeResult['status']): status is Exclude<DeviceTaskOutcome['phase'], 'waiting'> => finalTaskPhase(status)
-type MirrorStatus = {
-  permissionGranted: boolean
-  enabled: boolean
-  quickReply: boolean
-  keepAlive: boolean
-  packages: string[]
-}
-type LaunchableApp = { pkg: string; label: string }
-
-const PRESET_APPS: LaunchableApp[] = [
-  { pkg: 'com.tencent.mm', label: '微信' },
-  { pkg: 'com.tencent.mobileqq', label: 'QQ' },
-]
-
 function bytesToBase64(bytes: Uint8Array) {
   let binary = ''
   for (let i = 0; i < bytes.length; i += 16_384) {
@@ -239,142 +226,6 @@ function makeExecutor(bridge?: MobileNative): DeviceExecutor {
         }
       : undefined,
   }
-}
-
-function readMirrorStatus(bridge?: MobileNative): MirrorStatus | undefined {
-  if (!bridge?.linkMirrorStatus) return undefined
-  try {
-    return JSON.parse(bridge.linkMirrorStatus()) as MirrorStatus
-  } catch {
-    return undefined
-  }
-}
-
-function AndroidLinkSettings() {
-  const bridge = window.YiyuMobile
-  const [status, setStatus] = useState<MirrorStatus | undefined>(() => readMirrorStatus(bridge))
-  const [showApps, setShowApps] = useState(false)
-  const [apps, setApps] = useState<LaunchableApp[]>([])
-
-  const refresh = () => { setStatus(readMirrorStatus(bridge)) }
-
-  useEffect(() => {
-    const onFocus = () => refresh()
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onFocus)
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onFocus)
-    }
-  }, [])
-
-  if (!bridge?.linkMirrorStatus || !status) return null
-
-  const updateMirror = (patch: Partial<Pick<MirrorStatus, 'enabled' | 'quickReply' | 'packages'>>) => {
-    bridge.setLinkMirrorConfig?.(JSON.stringify(patch))
-    refresh()
-  }
-
-  const togglePackage = (pkg: string) => {
-    const next = status.packages.includes(pkg)
-      ? status.packages.filter(item => item !== pkg)
-      : [...status.packages, pkg]
-    updateMirror({ packages: next })
-  }
-
-  const toggleKeepAlive = (enabled: boolean) => {
-    bridge.setLinkKeepAlive?.(enabled)
-    refresh()
-  }
-
-  const toggleAppPicker = () => {
-    if (!showApps && !apps.length && bridge.listLaunchableApps) {
-      try {
-        setApps(JSON.parse(bridge.listLaunchableApps()) as LaunchableApp[])
-      } catch {
-        setApps([])
-      }
-    }
-    setShowApps(prev => !prev)
-  }
-
-  return (
-    <div style={{ display: 'grid', gap: '8px', fontSize: '.86rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-        <span>系统通知读取权限：{status.permissionGranted ? '已授权' : '未开启'}</span>
-        <button type="button" onClick={() => bridge.openNotificationListenerSettings?.()}>
-          {status.permissionGranted ? '管理通知权限' : '去开启通知权限'}
-        </button>
-      </div>
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <input
-          type="checkbox"
-          checked={status.enabled}
-          onChange={e => updateMirror({ enabled: e.target.checked })}
-        />
-        <span>同步手机通知到电脑和其他端（默认关闭）</span>
-      </label>
-
-      {status.enabled && !status.permissionGranted && (
-        <small style={{ opacity: 0.8 }}>请先点击「去开启通知权限」允许一隅读取通知，才会开始同步。</small>
-      )}
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-        <span>同步应用：</span>
-        {PRESET_APPS.map(app => {
-          const active = status.packages.includes(app.pkg)
-          return (
-            <button
-              key={app.pkg}
-              type="button"
-              aria-pressed={active}
-              onClick={() => togglePackage(app.pkg)}
-              style={{ opacity: active ? 1 : 0.65 }}
-            >
-              {active ? '✓ ' : ''}{app.label}
-            </button>
-          )
-        })}
-        <button type="button" onClick={toggleAppPicker}>
-          {showApps ? '收起应用列表' : '更多应用'}
-        </button>
-      </div>
-
-      {showApps && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '4px 8px', maxHeight: '140px', overflow: 'auto', padding: '6px', border: '1px solid var(--line)', borderRadius: '8px' }}>
-          {apps.map(app => (
-            <label key={app.pkg} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '.8rem' }}>
-              <input
-                type="checkbox"
-                checked={status.packages.includes(app.pkg)}
-                onChange={() => togglePackage(app.pkg)}
-              />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{app.label}</span>
-            </label>
-          ))}
-        </div>
-      )}
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <input
-          type="checkbox"
-          checked={status.quickReply}
-          onChange={e => updateMirror({ quickReply: e.target.checked })}
-        />
-        <span>允许电脑端直接快捷回复收到的通知</span>
-      </label>
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <input
-          type="checkbox"
-          checked={status.keepAlive}
-          onChange={e => toggleKeepAlive(e.target.checked)}
-        />
-        <span>息屏或切后台时保持跨端在线（常驻通知保活）</span>
-      </label>
-    </div>
-  )
 }
 
 const executor = makeExecutor(window.YiyuMobile)

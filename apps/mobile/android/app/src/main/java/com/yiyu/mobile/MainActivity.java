@@ -82,7 +82,6 @@ public class MainActivity extends Activity {
         setContentView(surface);
         applyAppearance();
         surface.requestApplyInsets();
-        LinkKeepAliveService.syncStartup(this);
         web.loadUrl("https://appassets.androidplatform.net/assets/web/index.html");
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
     }
@@ -175,11 +174,13 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        resumed = true; foreground = true; PetService.visibilityChanged(); LinkKeepAliveService.setAppForeground(true);
+        resumed = true; foreground = true; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged();
+        LinkKeepAliveService.syncStartup(this);
+        NotificationMirrorService.reconnectIfNeeded(this);
         if (startWhenResumed) web.post(this::requestVoice);
         if (awaitingOverlay && Settings.canDrawOverlays(this)) { awaitingOverlay = false; requestPet(); }
     }
-    @Override protected void onPause() { resumed = false; foreground = false; PetService.visibilityChanged(); LinkKeepAliveService.setAppForeground(false); super.onPause(); }
+    @Override protected void onPause() { resumed = false; foreground = false; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged(); super.onPause(); }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
         if (request == 201) {

@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -19,8 +20,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -48,13 +47,40 @@ public final class NotificationMirrorService extends NotificationListenerService
         }
     }
 
-    private static final ExecutorService DISPATCH = Executors.newSingleThreadExecutor();
+    private static final NotificationDispatch DISPATCH = new NotificationDispatch();
     private static final Map<String, ReplyTarget> REPLY_CACHE = Collections.synchronizedMap(
         new LinkedHashMap<>(40, 0.75f, true) {
             @Override protected boolean removeEldestEntry(Map.Entry<String, ReplyTarget> eldest) { return size() > 40; }
         }
     );
     private static final Map<String, Long> RECENT_DEDUP = Collections.synchronizedMap(new HashMap<>());
+
+    private static volatile boolean connected;
+    // Only the most recently completed request, without any message or device data.
+    private static volatile NotificationTiming latest;
+
+    static void reconnectIfNeeded(Context context) {
+        if (connected || !context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_ENABLED, false)) return;
+        try {
+            if (isPermissionGranted(context)) requestRebind(new ComponentName(context, NotificationMirrorService.class));
+        } catch (RuntimeException ignored) { /* Report disconnected until the system actually binds. */ }
+    }
+
+    @Override public void onListenerConnected() {
+        super.onListenerConnected();
+        connected = true;
+    }
+
+    @Override public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        connected = false;
+        reconnectIfNeeded(this);
+    }
+
+    @Override public void onDestroy() {
+        connected = false;
+        super.onDestroy();
+    }
 
     static boolean isPermissionGranted(Context context) {
         String enabled = Settings.Secure.getString(context.getContentResolver(), "enabled_notification_listeners");
@@ -81,6 +107,14 @@ public final class NotificationMirrorService extends NotificationListenerService
             obj.put("quickReply", prefs.getBoolean(KEY_QUICK_REPLY, true));
             obj.put("keepAlive", prefs.getBoolean(KEY_KEEP_ALIVE, false));
             obj.put("packages", arr);
+            obj.put("listenerConnected", connected);
+            NotificationTiming sample = latest;
+            if (sample != null && prefs.getBoolean(KEY_ENABLED, false)) {
+                obj.put("lastDelivery", new JSONObject().put("at", sample.at())
+                    .put("listenerMs", sample.listenerMs()).put("prepareMs", sample.prepareMs())
+                    .put("requestMs", sample.requestMs()).put("stored", sample.stored()));
+            }
+            LinkKeepAliveService.describe(context, prefs, obj);
         } catch (Exception ignored) { }
         return obj;
     }
@@ -101,7 +135,10 @@ public final class NotificationMirrorService extends NotificationListenerService
                 }
                 editor.putStringSet(KEY_PACKAGES, pkgs);
             }
-            return editor.commit();
+            boolean saved = editor.commit();
+            if (saved && obj.optBoolean(KEY_ENABLED)) reconnectIfNeeded(context);
+            if (saved && !prefs.getBoolean(KEY_ENABLED, false)) latest = null;
+            return saved;
         } catch (Exception ignored) {
             return false;
         }
@@ -119,6 +156,9 @@ public final class NotificationMirrorService extends NotificationListenerService
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null) return;
+        long now = System.currentTimeMillis();
+        long started = SystemClock.elapsedRealtime();
+        long posted = sbn.getPostTime();
         String pkg = sbn.getPackageName();
         if (pkg == null || pkg.equals(getPackageName())) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -137,7 +177,6 @@ public final class NotificationMirrorService extends NotificationListenerService
         String text = safeText(bigText != null && bigText.length() > 0 ? bigText : plainText, 1200);
         if (title.isEmpty() && text.isEmpty()) return;
 
-        long now = System.currentTimeMillis();
         String dedupKey = pkg + "\n" + title + "\n" + text;
         synchronized (RECENT_DEDUP) {
             Long last = RECENT_DEDUP.get(dedupKey);
@@ -154,9 +193,44 @@ public final class NotificationMirrorService extends NotificationListenerService
             key = pkg + ":" + sbn.getId() + ":" + now;
         }
         boolean canReply = replyTarget != null && prefs.getBoolean(KEY_QUICK_REPLY, true);
-        String appLabel = resolveAppLabel(pkg);
-        String finalKey = key;
-        DISPATCH.execute(() -> LinkBackgroundClient.sendNotification(getApplicationContext(), pkg, appLabel, title, text, finalKey, canReply, now));
+        new Forward(pkg, resolveAppLabel(pkg), title, text, key, canReply, posted, now, started)
+            .enqueue(getApplicationContext(), prefs);
+    }
+
+    private record Forward(String pkg, String app, String title, String text, String key,
+                           boolean canReply, long posted, long at, long started) {
+        void enqueue(Context context, SharedPreferences prefs) {
+            String conversation = pkg + "\n" + title;
+            DISPATCH.submit(conversation, () -> {
+                JSONObject expected = LinkBackgroundClient.readConfig(context);
+                JSONObject peers = expected == null ? null : expected.optJSONObject("peers");
+                if (peers == null) return;
+                for (java.util.Iterator<String> it = peers.keys(); it.hasNext();) {
+                    String peer = it.next();
+                    DISPATCH.submitTarget(conversation, peer, () -> send(context, prefs, expected, peer));
+                }
+            });
+        }
+
+        private void send(Context context, SharedPreferences prefs, JSONObject expected, String peer) {
+            long request = -1;
+            boolean stored = false;
+            try {
+                JSONObject cfg = LinkBackgroundClient.currentPeerConfig(context, expected, peer);
+                if (cfg == null || !prefs.getBoolean(KEY_ENABLED, false) || !allowedPackages(prefs).contains(pkg)
+                        || !isPermissionGranted(context)) return;
+                JSONObject payload = new JSONObject().put("type", "notification").put("pkg", pkg)
+                    .put("app", app).put("title", title).put("text", text).put("key", key)
+                    .put("canReply", canReply && prefs.getBoolean(KEY_QUICK_REPLY, true)).put("at", at);
+                JSONObject envelope = LinkBackgroundClient.sealPayload(context, cfg, peer, payload, 86_400_000L);
+                request = SystemClock.elapsedRealtime();
+                LinkBackgroundClient.sendEnvelope(cfg, envelope);
+                stored = true;
+            } catch (Exception ignored) { /* Never log payloads or retry an ambiguous send. */ }
+            if (request >= 0 && prefs.getBoolean(KEY_ENABLED, false)) {
+                latest = NotificationTiming.sample(posted, at, started, request, SystemClock.elapsedRealtime(), stored);
+            }
+        }
     }
 
     @Override
