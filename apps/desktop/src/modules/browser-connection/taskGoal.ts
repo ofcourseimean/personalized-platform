@@ -15,6 +15,7 @@ export { browserObjective, followedLiveIntent, type BrowserObjective } from './t
 export interface BrowserTaskGoal {
   /** In-memory continuation only. Never a submit permission. */
   localWorkflow?: 'booking'
+  summary?: 'unread_total'
   list?: import('./workflows/listSelection').ListSelection
   inbox?: import('./workflows/mailDate').InboxQuery
   objective: BrowserObjective

@@ -1,3 +1,4 @@
+import { queryUnreadTotal } from './unread'
 import { queryInbox } from './inbox'
 import { mailPlanner } from './mailPlanner'
 import { librarySeatOrigin } from '../librarySeats'
@@ -22,10 +23,10 @@ export function localBrowserTurn(text:string, channel:string, prepared:ReturnTyp
       (companion.permissions.writeActions || companion.permissions.fullAccess)) return () => booking(text,kind,options,channel)
   const chosen=prepared?.chosenTask
   const query=chosen?.inbox
-  if(query && chosen.objective==='mail' && !chosen.clarification && chosen.origins.length===1 && !chosen.stages && !chosen.downloadAllowed){
+  if(chosen && (query||chosen.summary) && chosen.objective==='mail' && !chosen.clarification && chosen.origins.length===1 && !chosen.stages && !chosen.downloadAllowed && chosen.intent!=='review_form'){
     return async()=>{
       const session=localSession(goal,chosen,options)
-      const reply=await queryInbox(session,goal,query)
+      const reply=query?await queryInbox(session,goal,query):(await queryUnreadTotal(session,goal)).reply
       session.guard()
       rememberBrowserTurn(chosen,companion,channel,goal)
       return reply

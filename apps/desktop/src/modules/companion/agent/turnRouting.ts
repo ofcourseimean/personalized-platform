@@ -62,10 +62,10 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
       return {site:undefined,intent:{mode:'clarify' as const,question:'所选网站不是邮箱，请指定要查询的邮箱。'}}
     if(plan?.mode==='browser' && (plan.objective==='followed_live'||plan.objective==='updates') && chosen && chosen.objective!==plan.objective)
       return {site:undefined,intent:{mode:'clarify' as const,question:'网站与查询目标不一致，请明确要查看的列表。'}}
-    if(plan?.mode==='browser' && (plan.inbox||plan.list) && chosen) {
+    if(plan?.mode==='browser' && (plan.inbox||plan.list||plan.summary) && chosen) {
       if(chosen.objective!=='mail'||chosen.stages||chosen.downloadAllowed||chosen.intent==='review_form')
         return {site:undefined,intent:{mode:'clarify' as const,question:'请指定要查询的邮箱。'}}
-      return {site:{...chosen,inbox:plan.inbox,list:plan.list},intent:undefined}
+      return {site:{...chosen,summary:plan.summary,inbox:plan.inbox,list:plan.list},intent:undefined}
     }
     return {site:chosen,intent:chosen?undefined:plan}
   }

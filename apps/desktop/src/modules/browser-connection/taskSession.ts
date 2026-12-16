@@ -13,7 +13,7 @@ const siteAliases: Record<string,string[]> = {
   'https://www.bilibili.com':['B站主页','B站首页'],
 }
 
-type Pending={goal:string;list?:BrowserTaskGoal['list'];inbox?:BrowserTaskGoal['inbox'];kind?:'booking'|'mail'|'page';origin?:string;choices?:string[];signature:string;expires:number}
+type Pending={goal:string;summary?:BrowserTaskGoal['summary'];list?:BrowserTaskGoal['list'];inbox?:BrowserTaskGoal['inbox'];kind?:'booking'|'mail'|'page';origin?:string;choices?:string[];signature:string;expires:number}
 const pending=new Map<string,Pending>()
 const timers=new Map<string,ReturnType<typeof setTimeout>>()
 const signature=(companion:CompanionData)=>JSON.stringify([companion.browser,companion.provider,companion.permissions.fullAccess,companion.permissions.internet])
@@ -26,7 +26,7 @@ export function browserContext(companion:CompanionData,channel:string) {
   }
   return {kind:state.kind??'page',choices:state.choices?.length??0, bound:!!state.origin,
     ordinal:state.inbox?.ordinal??state.list?.ordinal, dated:state.inbox?true:undefined,
-    topic:state.kind==='mail' ? ((state.inbox?.unread??state.list?.unread??/未读/u.test(state.goal))?'未读邮件':'邮箱查询') : undefined}
+    topic:state.kind==='mail' ? ((state.inbox?.unread??state.list?.unread??(!!state.summary||/未读/u.test(state.goal)))?'未读邮件':'邮箱查询') : undefined}
 }
 
 /** Only local task slots. No page/result text, credentials or tab IDs. */
@@ -49,14 +49,14 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
       const task=bindPrevious(previous.goal,companion,previous.origin)
       if(!task || task.origins.length!==1 || task.origins[0]!==previous.origin ||
           task.downloadAllowed||task.intent==='review_form'||task.publicSearch||task.creator)return none
-      if(proposal?.repeat)return {message:previous.goal,resolvedFromClarification:false,chosenTask:{...task,inbox:previous.inbox,list:previous.list}}
+      if(proposal?.repeat)return {message:previous.goal,resolvedFromClarification:false,chosenTask:{...task,summary:previous.summary,inbox:previous.inbox,list:previous.list}}
       if(task.objective!=='mail'||!listRequest)return none
       const {ordinal,limit,unread}=listRequest
       const last=previous.inbox?.ordinal??previous.list?.ordinal
       if(typeof ordinal!=='number' && !last)return none
       const start=typeof ordinal==='number'?ordinal:(last??0)+(ordinal==='next'?(previous.inbox?.limit??previous.list?.limit??1):-1)
       if(start<1||start>36)return none
-      const list={ordinal:start,limit,unread:unread??previous.inbox?.unread??previous.list?.unread??/未读/u.test(previous.goal)}
+      const list={ordinal:start,limit,unread:unread??previous.inbox?.unread??previous.list?.unread??(!!previous.summary||/未读/u.test(previous.goal))}
       const inbox=previous.inbox?{...previous.inbox,answer:'list' as const,...list}:undefined
       return {message:detail,resolvedFromClarification:false,chosenTask:{...task,list,inbox}}
     }
@@ -88,7 +88,7 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
       .some(label => normalizeSiteName(label) === name))
     if (chosen.length === 1) {
       const task=bindBrowserSite(previous.goal,companion,chosen[0])
-      return {message:previous.goal,resolvedFromClarification:true,chosenTask:task.objective==='mail'?{...task,inbox:previous.inbox,list:previous.list}:task}
+      return {message:previous.goal,resolvedFromClarification:true,chosenTask:task.objective==='mail'?{...task,summary:previous.summary,inbox:previous.inbox,list:previous.list}:task}
     }
   }
   if(mode==='choice' || mode==='continue' && previous?.choices)
@@ -121,7 +121,7 @@ export function rememberBrowserTurn(task:BrowserTaskGoal|undefined,companion:Com
   // Replace the old URL on clarification; mail and mails are not aliases.
   const safeGoal=goal.replace(/https?:\/\/[^\s，。；;]+/gu,'').trim().slice(0,800)||'读取我的授权网站页面'
   forgetBrowserTurn(channel)
-  pending.set(channel,{list:task.list,inbox:task.inbox,kind:kind??(task.objective==="mail"||task.objective==="page"?task.objective:undefined),goal:safeGoal,origin:task.origins.length===1?task.origins[0]:undefined,...(task.siteChoice?{choices:task.candidates}:{}),signature:signature(companion),expires:Date.now()+300000})
+  pending.set(channel,{summary:task.summary,list:task.list,inbox:task.inbox,kind:kind??(task.objective==="mail"||task.objective==="page"?task.objective:undefined),goal:safeGoal,origin:task.origins.length===1?task.origins[0]:undefined,...(task.siteChoice?{choices:task.candidates}:{}),signature:signature(companion),expires:Date.now()+300000})
   timers.set(channel,setTimeout(()=>forgetBrowserTurn(channel),300000))
 }
 export function forgetBrowserTurn(channel='main'){pending.delete(channel);clearTimeout(timers.get(channel));timers.delete(channel)}

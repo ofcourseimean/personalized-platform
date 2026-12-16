@@ -1,5 +1,5 @@
 import { listInstruction, parseList, type ListSelection } from '../../browser-connection/workflows/listSelection'
-import { inboxInstruction, parseInboxQuery, type InboxQuery } from '../../browser-connection/workflows/mailDate'
+import { hasReceiptPeriod, inboxInstruction, parseInboxQuery, type InboxQuery } from '../../browser-connection/workflows/mailDate'
 import { quotedName, workflowInstruction, workflowIntent, type WorkflowIntent } from './workflowIntent'
 import type { AgentToolDefinition, AgentModelProvider, AgentContextSnapshot } from './types'
 import type { AgentActionIntent } from './directActions'
@@ -8,7 +8,7 @@ import type { AgentActionIntent } from './directActions'
 // paths, URLs or model-written instructions for a subsequent model.
 export type IntentPlan =
   | { mode:'chat'|'schedule'|'plan' }
-  | { mode:'browser'; objective?:'mail'|'page'|'followed_live'|'updates'; inbox?:InboxQuery; list?:ListSelection; creator?:string }
+  | { mode:'browser'; objective?:'mail'|'page'|'followed_live'|'updates'; summary?:'unread_total'; inbox?:InboxQuery; list?:ListSelection; creator?:string }
   | { mode:'read'|'act'; tools:string[] }
   | { mode:'live'|'live_room'|'folder'; subject:string }
   | { mode:'clarify'; question:string; missing?:keyof typeof questions }
@@ -53,7 +53,13 @@ export function validateIntent(raw:unknown, text:string, definitions: AgentToolD
   if (mode==='browser' && size===2 && 'objective' in raw && (raw.objective==='mail'||raw.objective==='page'||raw.objective==='followed_live'||raw.objective==='updates'))return {mode,objective:raw.objective}
   if(mode==='browser' && size===3 && 'objective' in raw && raw.objective==='mail' && 'inbox' in raw){
     const inbox=parseInboxQuery(raw.inbox,text)
-    return inbox ? {mode,objective:'mail',inbox} : undefined
+    if(!inbox)return
+    // A well-formed but ungrounded date is not permission to filter.
+    // Retain only the mailbox binding and offer the scoped local tools.
+    return hasReceiptPeriod(text,raw.inbox)?{mode,objective:'mail',inbox}:{mode,objective:'mail'}
+  }
+  if(mode==='browser' && size===3 && 'objective' in raw && raw.objective==='mail' && 'summary' in raw && raw.summary==='unread_total'){
+    return hasReceiptPeriod(text)?{mode,objective:'mail'}:{mode,objective:'mail',summary:raw.summary}
   }
   if(mode==='browser' && size===3 && 'objective' in raw && raw.objective==='mail' && 'list' in raw){
     const list=parseList(raw.list)

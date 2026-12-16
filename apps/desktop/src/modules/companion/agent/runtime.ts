@@ -1,4 +1,5 @@
-import { inboxTool,listTool } from '../../browser-connection/workflows/inboxTool'
+import { hasReceiptPeriod } from '../../browser-connection/workflows/mailDate'
+import { inboxTool,listTool,unreadTool } from '../../browser-connection/workflows/inboxTool'
 import { reconsiderObservation } from './reconsiderObservation'
 import { browserAdvisor } from '../../browser-connection/vision/session'
 import { controlDecision } from './decisionControl'
@@ -73,7 +74,7 @@ export interface RunAgentInput {
   browserDelivery?: AgentToolCall
   localBrowserReview?: boolean
   mail?: MailPlanner
-  verifyInbox?:(raw:unknown,rows?:boolean)=>Promise<string>
+  verifyInbox?:(raw:unknown,name:string)=>Promise<string|{reply:string;verified?:boolean}>
 }
 
 function toolResultMessage(call: AgentToolCall, result: AgentToolResult): AgentMessage {
@@ -221,7 +222,10 @@ export async function runAgent(input: RunAgentInput) {
   const adaptive = new AdaptiveTurn(experience ? undefined : plan,toolDefinitions,Boolean(browserFlow && !input.operation && !formTurn))
   if(browserFlow&&!formTurn&&input.localBrowserReview)advisor=await browserAdvisor(input,messages,guard,session.id,audit)
   const canQueryInbox=()=>input.verifyInbox && browserFlow?.requiresVerification && !browserFlow.observationOnly && !actionUncertain
-  if(input.verifyInbox)messages.push({role:'system',content:'按邮件列表位置或未读顺序查信时使用 browser.query_mail_rows，按收件日期查信时优先调用 browser.query_inbox，由本机读取和核对日期。未读总数不能回答收件时间，不必反复点击收件箱。'})
+  const scopeTool=hasReceiptPeriod(input.message)?inboxTool:unreadTool
+  if(input.verifyInbox)messages.push({role:'system',content:scopeTool===inboxTool?
+    '用户指定了收件时间，用 browser.query_inbox 核对日期，不用未读总数回答。':
+    '核实当前未读总数用 browser.unread_total，不补收件日期。按列表位置查某封信时用 browser.query_mail_rows。'})
   const assistance = () => browserFlow?.observationOnly || publicReads.active && !browserFlow ? undefined : adaptive.definition(modelToolDefinitions)
   if (browserFlow || plan?.mode==='read' || plan?.mode==='act') messages.push({role:'system',content:requestPrompt})
   if (input.mail) messages.push({role:'system',content:'请根据当前布局定位邮件列表。只使用最新观察的控件，支持收件箱、未读、邮件列表、筛选、滚动和刷新。导航后程序将在本机核验顺序、未读状态与邮件字段，核验成功即结束。不要点击具体邮件或猜测标题，计数和文件夹都不是邮件。找不到列表时请求补充入口。'})
@@ -264,7 +268,7 @@ export async function runAgent(input: RunAgentInput) {
       const available = modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : !verificationOnly(tool.name) && publicReads.allows(tool) && browserReads.allows(tool))
       const support = assistance()
       if (support) available.push(support)
-      if(canQueryInbox())available.push(inboxTool,listTool)
+      if(canQueryInbox())available.push(...(scopeTool===inboxTool?[inboxTool]:[unreadTool,listTool]))
       const visual=!browserFlow?.observationOnly?advisor?.vision?.tool(adaptive.view):undefined
       if(visual)available.push(visual)
       const buffer = intentExecution.pending || formTurn || !!input.mail || !!browserFlow?.requiresVerification ||
@@ -332,9 +336,12 @@ export async function runAgent(input: RunAgentInput) {
     toolSteps += 1
     toolAttempted = true
     const call = response.call
-    if((call.name===inboxTool.name||call.name===listTool.name) && canQueryInbox() && input.verifyInbox){
+    if((call.name===scopeTool.name||scopeTool===unreadTool && call.name===listTool.name) && canQueryInbox() && input.verifyInbox){
       guard()
-      return finishLocal(await withCancellation(input.verifyInbox(call.arguments,call.name===listTool.name),input.signal),true)
+      const answer=await withCancellation(input.verifyInbox(call.arguments,call.name),input.signal)
+      if(typeof answer==='string')return finishLocal(answer,true)
+      if(answer.verified)execution.transition('verified')
+      return finishLocal(answer.reply,true)
     }
     const control=await controlDecision(call,{adaptive,intent:intentExecution,advisor,allowRequest:!!assistance(),
       observeOnly:!!browserFlow?.observationOnly,tools:modelToolDefinitions,messages,signal:input.signal})

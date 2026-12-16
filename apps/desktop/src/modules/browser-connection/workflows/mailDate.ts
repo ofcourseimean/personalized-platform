@@ -40,11 +40,23 @@ export type InboxQuery = {
   ordinal?:number
 }
 
-export const inboxInstruction='对于按收件日期或日期范围查邮件，在 route 内返回 {"mode":"browser","objective":"mail","inbox":{"start":"YYYY-MM-DD","end":"YYYY-MM-DD","answer":"exists","unread":false}}。按提供的北京时间理解原意和相对日期，起止含当天，单日两者相同。answer 用 exists（有没有）、count（数量）、list（列出）。仅限未读时 unread=true。可选 sender、subject 仅填用户原话中明确指定的发件人或主题关键词，ordinal 为从1开始的列表序号。仅适用于收件箱列表查询，不用于正文、发送、下载、小时范围或其他无法表达的条件。'
+// A new plan quotes the requested receipt period verbatim. Legacy plans
+// without a quote may only use a recognizable calendar reference.
+export function hasReceiptPeriod(goal:string,raw?:unknown) {
+  if(raw && typeof raw==='object' && 'period' in raw) {
+    const period=raw.period
+    return typeof period==='string' && period.length>0 && period.length<=64 && period.trim()===period &&
+      goal.includes(period) && !/^(?:现在|目前|当前|此刻|刚才|now|currently)$/iu.test(period)
+  }
+  return !!goal.normalize('NFKC').match(dayPattern) || /昨儿|(?:本|上|这)(?:个)?(?:周|星期|月)|\b(?:last|this) (?:week|month)\b/iu.test(goal)
+}
+
+export const inboxInstruction='邮箱目前未读总数、还有没有未读（未限定收件时间、发件人或主题）用 {"mode":"browser","objective":"mail","summary":"unread_total"}，不填日期，不列单封邮件。现在、目前、当前是查询时点，不能自行缩小为今日收信。只有用户明确按收件日期或日期范围查邮件，在 route 内返回 {"mode":"browser","objective":"mail","inbox":{"period":"用户原话里的收件时间片段","start":"YYYY-MM-DD","end":"YYYY-MM-DD","answer":"exists","unread":false}}。按提供的北京时间理解原意和相对日期，起止含当天，单日两者相同。answer 用 exists（有没有）、count（数量）、list（列出）。仅限未读时 unread=true。可选 sender、subject 仅填用户原话中明确指定的发件人或主题关键词，ordinal 为从1开始的列表序号。仅适用于收件箱列表查询，不用于正文、发送、下载、小时范围或其他无法表达的条件。'
 
 export function parseInboxQuery(raw:unknown,goal:string):InboxQuery|undefined {
   if(!raw || typeof raw!=='object' || Array.isArray(raw) ||
-    Object.keys(raw).some(k=>!['start','end','answer','unread','sender','subject','ordinal'].includes(k)))return
+    Object.keys(raw).some(k=>!['period','start','end','answer','unread','sender','subject','ordinal'].includes(k)))return
+  if('period' in raw && !hasReceiptPeriod(goal,raw))return
   const {start,end,answer,unread,sender,subject,ordinal}=raw as Record<string,unknown>
   const valid=(s:unknown):s is string=>typeof s==='string' && /^20\d\d-\d\d-\d\d$/u.test(s) &&
     Number.isFinite(Date.parse(s)) && new Date(s).toISOString().startsWith(s)

@@ -146,6 +146,7 @@ it.each(['查看一下我的邮箱昨天有收到邮件吗','昨儿有信进来�
 it('offers inbox verification after a site-only decision and keeps results local',async()=>{
   generate.mockResolvedValueOnce(plan(mail)).mockImplementationOnce((request:AgentModelRequest)=>{
     expect(request.tools.map(t=>t.name)).toContain('browser.query_inbox')
+    expect(request.tools.map(t=>t.name)).not.toContain('browser.unread_total')
     return {type:'tool_call',call:{name:'browser.query_inbox',id:'inbox',arguments:{
       start:'2026-12-15',end:'2026-12-15',answer:'exists',unread:false,
     }}}
@@ -210,3 +211,36 @@ it('accepts a model status decision without requiring the old exact phrase',asyn
   await sendCompanionTurn('小鱼连得上自己的网页环境不',options)
   expect(invoke.mock.calls.map(([name])=>name)).toEqual(['managed_browser_configure'])
 })
+
+const countPlan={...mail,summary:'unread_total'}
+function mockCounter() {
+  let revision=0
+  invoke.mockImplementation(async(name,{request})=>{
+    if(name==='managed_browser_configure')return {enabled:true,mode:'background',epoch:2}
+    expect(name).toBe('managed_browser_request')
+    expect(['ensure','observe','tabs','page']).toContain(request.kind)
+    return {verified:true,origin,privateBrowser:true,data:['observe','page'].includes(request.kind)?{
+      tabId:5,origin,url:origin+'/',observationId:'counter'+(++revision),loginState:revision===1?'continued':undefined,
+      text:'收件箱 523\n邮件\n42\n封未读邮件\nPRIVATE-BODY',controls:[]}:[{tabId:5}]}
+  })
+}
+it('checks a split mailbox badge twice, repeats privately, and never opens a message',async()=>{
+  mockCounter()
+  generate.mockResolvedValueOnce(plan(countPlan)).mockResolvedValueOnce(plan({...resume,repeat:true}))
+  expect(await sendCompanionTurn('查一下邮箱里有几封未读邮件',options)).toBe('目前有 42 封未读邮件。')
+  expect(await sendCompanionTurn('再帮我确认一遍',options)).toBe('目前有 42 封未读邮件。')
+  expect(invoke.mock.calls.filter(([,args])=>args.request?.kind==='observe')).toHaveLength(4)
+  expect(JSON.stringify(generate.mock.calls)).not.toMatch(/PRIVATE-BODY|42 封未读/)
+  expect(JSON.stringify(useLibraryStore.getState().data.companion.messages)).not.toContain('42 封未读')
+})
+it.each([mail,{...mail,inbox:{start:'2026-12-16',end:'2026-12-16',answer:'count',unread:true}}])(
+  'allows an undated count after a site-only decision or invented date %#',async first=>{
+    mockCounter()
+    generate.mockResolvedValueOnce(plan(first)).mockImplementationOnce((request:AgentModelRequest)=>{
+      expect(request.tools.map(tool=>tool.name)).not.toContain('browser.query_inbox')
+      expect(request.tools.map(tool=>tool.name)).toContain('browser.unread_total')
+      expect(JSON.stringify(request)).not.toContain('PRIVATE-BODY')
+      return {type:'tool_call',call:{name:'browser.unread_total',id:'total',arguments:{}}}
+    })
+    expect(await sendCompanionTurn('现在信箱里有多少没读的',options)).toBe('目前有 42 封未读邮件。')
+  })
