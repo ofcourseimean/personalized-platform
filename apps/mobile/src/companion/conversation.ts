@@ -1,6 +1,7 @@
 import type { Records } from '@yiyu/sync'
 import { changeRecords, getSnapshot } from '../repository'
 import { requestModel } from '../model'
+import { resetCaption } from './stage/state'
 import { resetTurnHistory, routeTurn } from './turnRouter'
 import { getActiveDeviceLink, getRecentMirroredNotifications } from '../../../desktop/src/modules/device-link/runtime'
 import { PrivacySession } from '../../../desktop/src/modules/privacy/privacySession'
@@ -81,6 +82,7 @@ export function conversationMessages(records: Records, local = snapshot.private,
 }
 export function setConversationPrivate(value: boolean) {
   if (snapshot.busy) return
+  resetCaption()
   localStorage.setItem(modeKey, String(value))
   emit({ private: value, error: '' })
 }
@@ -102,7 +104,7 @@ export function stopConversation() {
   window.YiyuMobile?.stopVoice?.()
 }
 export function cancelConversation() { controller?.abort() }
-export async function sendConversation(input: string, voice = false, beforePhone?: () => void): Promise<string> {
+export async function sendConversation(input: string, voice = false, beforePhone?: () => void, present?: (mood?: import('./stage/presentation').Mood) => void): Promise<string> {
   const content = input.trim()
   if (snapshot.busy) throw new Error('上一轮还在进行，请先结束它。')
   if (!content || content.length > 3000) throw new Error('请说短一点，这轮最多3000字。')
@@ -128,7 +130,7 @@ export async function sendConversation(input: string, voice = false, beforePhone
     const handled = await routeTurn({
       prompt: content, history: history.filter(message => message.role === 'user').map(message => message.content), local,
       signal: abort.signal, native: window.YiyuMobile, link: getActiveDeviceLink(),
-      notifications: getRecentMirroredNotifications(30), beforePhone,
+      notifications: getRecentMirroredNotifications(30), beforePhone, present,
     })
     if (abort.signal.aborted) throw new Error('本轮已结束。')
     if (handled) {
@@ -168,6 +170,7 @@ export async function sendConversation(input: string, voice = false, beforePhone
 export async function clearConversation() {
   if (snapshot.busy) return
   const lane = snapshot.private ? 'local' : 'shared'
+  resetCaption()
   resetTurnHistory(snapshot.private)
   emit({ activity: { ...snapshot.activity, [lane]: [] } })
   if (snapshot.private) {

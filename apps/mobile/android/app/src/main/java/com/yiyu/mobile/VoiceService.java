@@ -35,11 +35,20 @@ public final class VoiceService extends Service {
     private String session;
     private MediaPlayer player;
     private MemoryAudio playback;
+    private SpeechEnvelope envelope;
+    private void sample(MediaPlayer source) {
+        if (source!=player || !active || envelope==null) return;
+        try {
+            float value=envelope.at(source.getCurrentPosition());
+            if (value>=0) RoseStage.mouth(session,value);
+        } catch (IllegalStateException ignored) { return; }
+        main.postDelayed(() -> sample(source),50);
+    }
     private AudioFocusRequest focus;
     private long turn;
     private boolean answering;
     private boolean observing;
-    private final BroadcastReceiver screen = new BroadcastReceiver() { @Override public void onReceive(Context context, Intent intent) { end("锁屏后已结束语音。", false); } };
+    private final BroadcastReceiver screen = new BroadcastReceiver() { @Override public void onReceive(Context context, Intent intent) { if (active) end("锁屏后已结束语音。", false); } };
     static boolean running() { VoiceService service = current; return service != null && service.active; }
     static void reply(String id, String text) {
         VoiceService service = current;
@@ -54,7 +63,10 @@ public final class VoiceService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) { end("语音已结束。", false); return START_NOT_STICKY; }
         if (active) return START_NOT_STICKY;
+        turn=0;
+        answering=false;
         session = java.util.UUID.randomUUID().toString();
+        final String started=session;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || !VoiceBackend.configured(this)) { end("请先授权麦克风并配置手机的ElevenLabs密钥与声音。", true); return START_NOT_STICKY; }
         try {
             NotificationManager manager = getSystemService(NotificationManager.class);
@@ -63,17 +75,27 @@ public final class VoiceService extends Service {
             Notification notification = new Notification.Builder(this, "yiyu-voice").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("小鱼 · 语音会话")
                 .setContentText("音频用于ElevenLabs识别；轻点结束。锁屏后停止。").setOngoing(true).setContentIntent(stop).addAction(new Notification.Action.Builder(null, "结束语音", stop).build()).build();
             if (Build.VERSION.SDK_INT >= 30) startForeground(19, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE); else startForeground(19, notification);
-            active = true;
             AudioManager audioManager = getSystemService(AudioManager.class);
             focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setOnAudioFocusChangeListener(change -> { if (active && change < 0) end("通话或其他音频接管后，语音已停止。", false); }, main).build();
+                .setOnAudioFocusChangeListener(change -> { if (valid(started) && change < 0) end("通话或其他音频接管后，语音已停止。", false); }, main).build();
             if (audioManager.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { end("当前音频被占用，未开始采集。", true); return START_NOT_STICKY; }
             IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED); else registerReceiver(screen, filter);
             observing = true;
-            main.postDelayed(() -> { if (active) end("本次语音已达十分钟，请需要时重新开启。", false); }, 600_000);
-            listen();
+            main.postDelayed(() -> { if (valid(started)) end("本次语音已达十分钟，请需要时重新开启。", false); }, 600_000);
+            String first = intent == null ? null : intent.getStringExtra("greeting");
+            if (!getSystemService(android.os.PowerManager.class).isInteractive()
+                    || getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
+                    || (first != null && !MainActivity.foreground)) {
+                end("手机已锁定或已离开唤醒页。",false);
+                return START_NOT_STICKY;
+            }
+            active = true;
+            if (first != null) {
+                VoiceEvents.emit("thinking",session,"",first);
+                main.postDelayed(() -> { if (valid(started) && !answering && turn==0) end("唤醒后未收到回复。",true); },90000);
+            } else listen();
         } catch (RuntimeException error) { end("系统未允许启动后台语音，请在一隅内重新开启。", true); }
         return START_NOT_STICKY;
     }
@@ -95,7 +117,7 @@ public final class VoiceService extends Service {
                 if (!valid(id)) return;
                 if (transcript.isEmpty()) { main.post(() -> { if (valid(id)) listen(); }); return; }
                 publish(id, "thinking", transcript);
-                main.postDelayed(() -> { if (valid(id) && round == turn && "thinking".equals(VoiceEvents.phase)) end("这轮返回较慢，已停止采集；可查看对话后重试。", true); }, 90_000);
+                main.postDelayed(() -> { if (valid(id) && !answering && round == turn && "thinking".equals(VoiceEvents.phase)) end("这轮返回较慢，已停止采集；可查看对话后重试。", true); }, 90_000);
             } catch (Exception error) { main.post(() -> { if (valid(id)) end("语音没有接通，已停止采集。请检查麦克风、手机密钥和网络。", true); }); }
         });
     }
@@ -113,26 +135,35 @@ public final class VoiceService extends Service {
                     try {
                         player = new MediaPlayer();
                         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                        if (RoseStage.visible()) {
+                            envelope=new SpeechEnvelope(audio);
+                            worker.execute(envelope);
+                        }
                         playback = new MemoryAudio(audio); player.setDataSource(playback);
-                        player.setOnPreparedListener(ready -> { if (valid(id)) { VoiceEvents.emit("speaking", id, "", ""); ready.start(); } });
-                        player.setOnCompletionListener(done -> { releasePlayer(); if (valid(id)) listen(); });
-                        player.setOnErrorListener((broken, what, extra) -> { end("朗读未能播放，已结束语音。", true); return true; });
+                        player.setOnPreparedListener(ready -> { if (ready==player && valid(id)) { VoiceEvents.emit("speaking", id, "", ""); ready.start(); sample(ready); } });
+                        player.setOnCompletionListener(done -> { if (done==player && valid(id)) { releasePlayer(); listen(); } });
+                        player.setOnErrorListener((broken, what, extra) -> { if (broken==player && valid(id)) end("朗读未能播放，已结束语音。", true); return true; });
                         player.prepareAsync();
                     } catch (Exception error) { java.util.Arrays.fill(audio, (byte)0); end("朗读没有准备好，已结束语音。", true); }
                 });
             } catch (Exception error) { main.post(() -> { if (valid(id)) end("朗读未接通，回复仍可在对话里查看。", true); }); }
         });
     }
-    private void releasePlayer() { if (player != null) { try { player.stop(); } catch (IllegalStateException ignored) { } player.release(); player = null; } if (playback != null) { playback.close(); playback = null; } }
-    private void end(String note, boolean error) {
+    private void releasePlayer() {
+        if (envelope!=null) { envelope.stop(); envelope=null; }
+        if (player != null) { try { player.stop(); } catch (IllegalStateException ignored) { } player.release(); player = null; } if (playback != null) { playback.close(); playback = null; } }
+    private void releaseSession() {
         active = false; microphone.stop(); backend.cancel(); releasePlayer(); main.removeCallbacksAndMessages(null);
+        if (observing) { unregisterReceiver(screen); observing=false; }
         abandonFocus();
+    }
+    private void end(String note, boolean error) {
+        releaseSession();
         VoiceEvents.emit(error ? "error" : "idle", session == null ? "" : session, note, ""); stopSelf();
     }
     @Override public void onDestroy() {
-        active = false; microphone.stop(); backend.cancel(); releasePlayer(); main.removeCallbacksAndMessages(null); worker.shutdownNow();
-        if (observing) unregisterReceiver(screen);
-        abandonFocus();
+        releaseSession();
+        worker.shutdownNow();
         if (current == this) current = null;
         if (!"error".equals(VoiceEvents.phase)) VoiceEvents.emit("idle", session == null ? "" : session, "语音已结束。", "");
         stopForeground(STOP_FOREGROUND_REMOVE); super.onDestroy();

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import './chat.css'
+import { Appearance } from './stage/Appearance'
 import { DesktopSenseSettings } from './DesktopSenseSettings'
 export function CompanionSettings() {
   const [mode, setMode] = useState(
@@ -38,6 +39,7 @@ export function CompanionSettings() {
           <p className="footnote">独立于软件页面，正常比例的小鱼。</p>
         </div>
       </div>
+      <Appearance />
       <div className="segments" aria-label="伙伴形态">
         {[
           ['mark', '轻墨'],

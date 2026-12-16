@@ -1,0 +1,335 @@
+dialog.rose {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  isolation: isolate;
+  color: #fff3ee;
+  background: radial-gradient(
+    ellipse at 49% 32%,
+    #fff6ec 0%,
+    #ffe3e3 30%,
+    #f3c0cc 57%,
+    #b36e8d 77%,
+    #543148 100%
+  );
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rose::backdrop {
+  background: #432738;
+}
+.rose canvas,
+.rose-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.rose canvas {
+  animation: rose-enter 0.45s ease-out;
+}
+.rose-fallback {
+  position: absolute;
+  inset: 6% 0;
+  margin: auto;
+  height: 88%;
+  max-width: 100%;
+  object-fit: contain;
+}
+.rose-art {
+  pointer-events: none;
+  transform: translateX(var(--pan, 0));
+  color: #c67a91;
+}
+.rose-halo {
+  position: absolute;
+  inset: 0 -20px;
+  background:
+    radial-gradient(ellipse at 50% 31%, transparent 36%, #fff8ed55 54%, transparent 65%),
+    linear-gradient(transparent 76%, #46183275 97%);
+  transition: filter 0.7s;
+}
+.rose[data-phase='speaking'] .rose-halo {
+  filter: brightness(1.19);
+}
+.rose-lace {
+  position: absolute;
+  width: min(135vw, 103vh);
+  max-width: none;
+  left: 50%;
+  top: 31%;
+  transform: translate(-50%, -50%);
+  opacity: 0.53;
+  animation: rose-turn 180s linear infinite;
+}
+.rose-chain {
+  position: absolute;
+  top: -2vh;
+  left: -10px;
+  width: min(48vw, 39vh);
+  opacity: 0.88;
+}
+.rose-chain.reverse {
+  left: auto;
+  right: -10px;
+  transform: scaleX(-1) translateY(-4vh);
+}
+.rose-art i {
+  position: absolute;
+  display: block;
+  aspect-ratio: 1;
+  background: white;
+  animation: rose-float 6s ease-in-out infinite alternate;
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+}
+.rose-art i:nth-of-type(3n) {
+  border-radius: 100%;
+  box-shadow: 0 0 16px 5px #fffbf1;
+  clip-path: none;
+  background: #fffcf4a8;
+}
+.rose-floor {
+  position: absolute;
+  left: 50%;
+  top: var(--feet, 94%);
+  width: min(60vw, 35vh);
+  height: 4%;
+  transform: translate(-50%, -72%);
+  background: radial-gradient(ellipse, #5422388c 0%, transparent 67%);
+}
+.rose-kiss {
+  position: absolute;
+  font-size: 28px;
+  color: white;
+  text-shadow: 0 0 6px #a93666;
+  animation: rose-kiss 1s both;
+  pointer-events: none;
+}
+.rose-nav,
+.rose-dock {
+  position: absolute;
+  display: flex;
+  pointer-events: none;
+  left: 0;
+  right: 0;
+  align-items: center;
+}
+.rose-nav {
+  top: 0;
+  padding: 16px;
+  justify-content: space-between;
+}
+.rose-dock {
+  bottom: max(18px, 3vh);
+  flex-direction: column;
+  gap: 14px;
+}
+.rose-dock > div:not(.rose-sub) {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.rose-nav button,
+.rose-dock button,
+.rose-collapse {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
+  border-radius: 50%;
+  pointer-events: auto;
+  box-shadow: 0 3px 18px #32122721;
+  padding: 0;
+  color: #fff6ed;
+  background: #4d2c40a6;
+  border: 1px solid #fff6;
+}
+.rose-nav svg,
+.rose-dock svg {
+  width: 20px;
+  stroke-width: 1.6;
+}
+.rose-dock .rose-voice {
+  background: #3c2536;
+  color: #ffdce9;
+  border: 1px solid #fbd3e2;
+  box-shadow: 0 0 0 4px #fff4;
+}
+.rose-dock small,
+.rose-phase:not(:empty),
+.rose-sub {
+  display: block;
+  padding: 7px 15px;
+  background: #392430ce;
+  color: #fff7f4;
+  border-radius: 20px;
+  font-size: 13px;
+  max-width: 90%;
+}
+.rose-phase {
+  position: absolute;
+  left: calc(100% + 14px);
+  white-space: nowrap;
+}
+.rose-phase:not(:empty) {
+  max-width: none;
+}
+.rose-sub {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 23vh;
+  max-width: min(86%, 30em);
+  font-size: 16px;
+  line-height: 1.65;
+  pointer-events: auto;
+  user-select: text;
+}
+.rose[data-phase='listening'] .rose-voice,
+.rose[data-phase='speaking'] .rose-voice {
+  animation: rose-pulse 1.65s ease-in-out infinite;
+}
+.rose[data-phase='thinking'] .rose-voice {
+  border: 2px dashed pink;
+}
+.rose-shade {
+  position: absolute;
+  inset: 0;
+  background: #28182755;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+}
+.rose-sheet {
+  background: var(--paper, #fff7f5);
+  color: var(--ink, #392431);
+  max-height: 82%;
+  overflow: auto;
+  width: min(100%, 580px);
+  padding: 0 20px 24px;
+  border-radius: 26px 26px 0 0;
+  user-select: text;
+  overscroll-behavior: contain;
+}
+.rose-sheet .rose-collapse {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: auto;
+  background: inherit;
+  color: inherit;
+  box-shadow: none;
+}
+.rose-sheet .phone-chat {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+}
+.rose-sheet .chat-thread {
+  max-height: 34vh;
+  overflow: auto;
+}
+.rose-tools {
+  display: grid;
+  gap: 12px;
+}
+.rose-tools h2,
+.rose-tools p {
+  margin: 0;
+}
+.rose-tools p {
+  font-size: 14px;
+  opacity: 0.8;
+  line-height: 1.7;
+}
+.rose-tools div,
+.rose-tools label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rose-tools label {
+  min-height: 42px;
+}
+.rose-tools input[type='checkbox'] {
+  width: 20px;
+  min-height: 20px;
+  accent-color: #a55a72;
+}
+.rose-tools button {
+  flex: 1;
+}
+@media (min-aspect-ratio: 6/5) {
+  .rose-shade {
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .rose-sheet {
+    max-height: 100%;
+    width: min(48%, 570px);
+    height: 100%;
+    border-radius: 24px 0 0 24px;
+  }
+  .rose-dock {
+    left: auto;
+    right: 4%;
+    max-width: 30%;
+  }
+  .rose-phase:not(:empty) {
+    left: auto;
+    right: calc(100% + 12px);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .rose-sheet {
+    background: #30252d;
+    color: #ffebe9;
+  }
+}
+@keyframes rose-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+@keyframes rose-turn {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+@keyframes rose-kiss {
+  to {
+    transform: translate(18px, -70px) scale(1.6);
+    opacity: 0;
+  }
+}
+@keyframes rose-float {
+  from {
+    opacity: 0.3;
+    transform: translateY(18px) scale(0.68);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-23px) scale(1.05);
+  }
+}
+@keyframes rose-pulse {
+  50% {
+    box-shadow:
+      0 0 0 7px #ffe9ee66,
+      0 0 0 14px #ffc4ce33;
+  }
+}
+.rose[data-motion='false'] :is(.rose-art i, .rose-lace, .rose-voice, canvas) {
+  animation: none;
+}

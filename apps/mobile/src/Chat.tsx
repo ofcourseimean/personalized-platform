@@ -13,10 +13,12 @@ import { VoiceControl } from './companion/voice'
 import { useVoice, voiceActive } from './companion/voiceState'
 import { PhoneTaskControl } from './companion/PhoneTaskControl'
 import './companion/chat.css'
-export function Chat() {
+import { useStage, visit } from './companion/stage/state'
+export function Chat({ visitEnabled = false }: { visitEnabled?: boolean } = {}) {
   const library = useSyncExternalStore(subscribe, getSnapshot)
   const conversation = useSyncExternalStore(subscribeConversation, conversationSnapshot)
   const voice = useVoice()
+  const stage = useStage()
   const [input, setInput] = useState(''),
     [error, setError] = useState(''),
     [writing, setWriting] = useState(false)
@@ -43,6 +45,7 @@ export function Chat() {
         <div>
           <p className="eyebrow">一段对话，也是一处归处</p>
           <h1>小鱼在这里。</h1>
+          {visitEnabled && stage.enabled && stage.view === 'closed' && <button className="text-button" onClick={visit}>见见小鱼</button>}
         </div>
         <button
           className="text-button"

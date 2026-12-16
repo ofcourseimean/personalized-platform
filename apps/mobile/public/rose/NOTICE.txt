@@ -1,0 +1,15 @@
+Rose appearance for Yiyu
+Artwork and layout.p2lrt from the user's jirai_girl release_v1.0.
+Player and runtime from the standalone web export of PSD2Live 3.14.0
+https://github.com/tsunehimatoi/psd2live
+
+p2l.js carries the MIT License header. Local modification 2026-12-16
+caps the drawing buffer at approximately 1.8 million pixels on mobile.
+p2l_runtime.wasm is the unmodified WebAssembly artifact of that export.
+Upstream source and notices
+https://github.com/tsunehimatoi/psd2live/tree/v3.14.0
+https://github.com/tsunehimatoi/psd2live/blob/v3.14.0/THIRD_PARTY_NOTICES.md
+
+## Runtime decompression crates
+
+The PSD2Live runtime (`runtime/`, and the `p2l_runtime` library and WebAssembly module built from it) reads compressed `.p2lrt` chunks with [miniz_oxide](https://github.com/Frommi/miniz_oxide) (MIT, Zlib or Apache-2.0) and its dependency adler2 (0BSD, MIT or Apache-2.0), and with [ruzstd](https://github.com/KillingSpark/zstd-rs) (MIT) and its dependency twox-hash (MIT).

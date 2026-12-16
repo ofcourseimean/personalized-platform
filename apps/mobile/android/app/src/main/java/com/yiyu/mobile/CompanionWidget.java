@@ -48,7 +48,7 @@ public class CompanionWidget extends AppWidgetProvider {
                 view.setImageViewBitmap(R.id.widget_character, Bitmap.createBitmap(sheet, x, y, width, height));
             } catch (IOException | org.json.JSONException ignored) { /* Keep the safe app-open action. */ }
         }
-        Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent open = new Intent(context, MainActivity.class).setAction(RoseStage.VISIT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent action = PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         view.setOnClickPendingIntent(R.id.widget_root, action);
         manager.updateAppWidget(id, view);

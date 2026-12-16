@@ -1,3 +1,4 @@
+import { beginSpeech } from './stage/state'
 import { useEffect, useSyncExternalStore } from 'react'
 import {
   sendConversation,
@@ -26,18 +27,22 @@ export function VoiceCoordinator() {
         return
       }
       if (!value.transcript || processing) return
+      handingOff = false
+      const scene = beginSpeech(value.transcript)
       processing = true
       void sendConversation(value.transcript, true, () => {
         handingOff = true
         window.YiyuMobile?.stopVoice?.()
-      })
+      }, scene.present)
         .then((reply) => {
           if (
             !closed &&
             currentVoice().session === value.session &&
             currentVoice().phase === 'thinking'
-          )
+          ) {
+            scene.caption(reply)
             window.YiyuMobile?.voiceReply?.(value.session, reply)
+          }
         })
         .catch(() => {
           if (!closed && currentVoice().session === value.session)

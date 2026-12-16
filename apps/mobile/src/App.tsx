@@ -22,6 +22,7 @@ import { mobilePage, pageLabels, parentPage } from './navigation'
 import { PageIndex } from './components/PageIndex'
 import { FolioLinks } from './components/FolioLinks'
 import './native'
+import { StageHost } from './companion/stage/StageHost'
 import { VoiceCoordinator } from './companion/voice'
 const IdeasPage = lazy(() => import('./pages/IdeasPage'))
 const MoodPage = lazy(() => import('./pages/MoodPage'))
@@ -122,6 +123,7 @@ export default function App() {
   const secondary = page !== 'home'
   return (
     <div className="mobile-app" data-page={page} data-margin={marginOpen ? 'open' : 'closed'}>
+      <StageHost />
       <VoiceCoordinator />
       <header className="app-bar">
         <div className="brand">
@@ -226,7 +228,7 @@ export default function App() {
             ) : page === 'moods' ? (
               <MoodPage key={target} records={snapshot.records} action={action} target={target} />
             ) : page === 'chat' ? (
-              <Chat />
+              <Chat visitEnabled />
             ) : (
               <SettingsPage snapshot={snapshot} action={action} />
             )}

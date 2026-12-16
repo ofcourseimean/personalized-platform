@@ -12,6 +12,26 @@ public class MobileBridge extends ModelBridge {
     private final PhoneTaskStatus.Listener phoneTask = this::publishPhoneTask;
     MobileBridge(MainActivity activity, WebView web) { super(activity, web); this.activity = activity; this.web = web; VoiceEvents.add(voice); PhoneTaskStatus.add(phoneTask); }
     private void publishVoice(org.json.JSONObject event) { web.post(() -> { if (!closed) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-voice',{detail:" + event.toString() + "}))", null); }); }
+    @JavascriptInterface public void stageVisible(boolean open, boolean motion, boolean keep) {
+        activity.runOnUiThread(() -> { if (!closed) activity.stage.set(open,motion,keep); });
+    }
+    @JavascriptInterface public boolean offerStage() {
+        if (MainActivity.foreground) return true;
+        activity.runOnUiThread(() -> { if (!closed) activity.stage.offer(); });
+        return false;
+    }
+    @JavascriptInterface public void stageTap() {
+        activity.runOnUiThread(() -> { if (!closed && RoseStage.visible()) web.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); });
+    }
+    @JavascriptInterface public void stageCamera(boolean enabled) {
+        activity.runOnUiThread(() -> { if (!closed) activity.stage.camera(enabled); });
+    }
+    @JavascriptInterface public void wakeListen(boolean start) {
+        activity.runOnUiThread(() -> {
+            if (closed) return;
+            if (start) activity.stage.greeting.start(); else activity.stage.greeting.stop("");
+        });
+    }
     @JavascriptInterface public void voiceReady() { activity.runOnUiThread(() -> { publishVoice(VoiceEvents.snapshot()); activity.voiceReady(); }); }
     @JavascriptInterface public void startVoice() { activity.runOnUiThread(activity::requestVoice); }
     @JavascriptInterface public void stopVoice() { activity.stopService(new Intent(activity, VoiceService.class)); }

@@ -1,4 +1,9 @@
 export interface MobileNative {
+  offerStage?(): boolean
+  stageVisible?(visible: boolean, motion: boolean, keep: boolean): void
+  stageCamera?(on: boolean): void
+  stageTap?(): void
+  wakeListen?(start: boolean): void
   linkCapabilities?(): string
   linkRun?(id: string, action: string, value: string): void
   linkRunConfirmed?(id: string, action: string, value: string, confirmedBySender: boolean): void

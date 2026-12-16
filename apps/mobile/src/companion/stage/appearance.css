@@ -1,0 +1,62 @@
+.rose-choice {
+  display: grid;
+  gap: 10px;
+  margin-block: 12px 22px;
+}
+.rose-choice label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.rose-choice input[type='checkbox'] {
+  width: 18px;
+  min-height: 18px;
+  accent-color: #a85c79;
+}
+.rose-print {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  padding: 20px 22px;
+  color: #fff4ee;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 77% 50%, #ffdbde 0%, #ebadc2 20%, transparent 52%),
+    linear-gradient(112deg, #2a1c2b, #5a3046 49%, #ba7f93);
+}
+.rose-print::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px solid #ffebd940;
+  border-radius: 14px;
+  pointer-events: none;
+}
+.rose-print img {
+  position: absolute;
+  right: 0;
+  top: 4px;
+  width: min(48%, 230px);
+  z-index: -1;
+}
+.rose-print strong {
+  font: 24px serif;
+  letter-spacing: 0.15em;
+}
+.rose-print span {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+.rose-print button {
+  background: #fff3f1;
+  color: #562e43;
+  font-size: 14px;
+  min-height: 38px;
+  margin-top: 10px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 22px;
+}

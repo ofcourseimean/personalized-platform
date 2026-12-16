@@ -2,6 +2,7 @@ const actions = ['find_file', 'open_app', 'open_url', 'browser_query', 'assist']
 const capabilityRequests = ['goal', 'device', 'application', 'phone_task', 'notifications', 'browser_query', 'find_file', 'file_choice'] as const
 export type RoutedAction = (typeof actions)[number]
 export type TurnIntent =
+  | { mode: 'social'; mood: import('./stage/presentation').Mood }
   | { mode: 'none' | 'phone_task' | 'status' | 'resume_device' | 'resume_phone' | 'resume_query' | 'forget' }
   | { mode: 'need_capability'; capability: (typeof capabilityRequests)[number] }
   | { mode: 'notifications'; app: string; query: string }
@@ -37,6 +38,12 @@ export function readTurnIntent(raw: string, current: string, restore: (value: st
   const value = JSON.parse(raw) as Record<string, unknown> | null
   const mode = value?.mode
   if (!value || typeof mode !== 'string' || Array.isArray(value)) return ordinary
+  if (mode === 'social' && Object.keys(value).length === 2) {
+    const mood = value.mood
+    if (mood === 'warm' || mood === 'joy' || mood === 'gentle' || mood === 'sleepy' || mood === 'bye')
+      return { mode, mood }
+    return ordinary
+  }
   const fields = mode === 'device_run' ? ['action', 'goal', ...(value.action === 'find_file' ? ['folder'] : [])]
     : mode === 'notifications' ? ['app', 'query'] : mode === 'choose_file' ? ['choice'] : []
   // A clarification renders only a local capability hint. Drop any provider

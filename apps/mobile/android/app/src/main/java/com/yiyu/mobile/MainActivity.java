@@ -33,11 +33,13 @@ public class MainActivity extends Activity {
     private WebView web;
     private FrameLayout surface;
     private MobileBridge bridge;
+    RoseStage stage;
     DeviceLinkActions deviceLink;
     private boolean awaitingOverlay = false;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         web = new WebView(this);
+        stage = new RoseStage(this,web);
         surface = new FrameLayout(this);
         surface.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
@@ -139,9 +141,16 @@ public class MainActivity extends Activity {
     }
     void voiceReady() {
         voiceClientReady = true;
+        stage.visit(getIntent());
         if (consumeVoiceIntent(getIntent())) requestVoice();
     }
+    void startGreeting(String text) {
+        if (!voiceClientReady || !stage.available() || VoiceService.running()) return;
+        try { startForegroundService(new Intent(this, VoiceService.class).putExtra("greeting", text)); }
+        catch (RuntimeException error) { VoiceEvents.emit("error","","系统未允许语音会话。",""); }
+    }
     void requestVoice() {
+        stage.greeting.stop("");
         if (!voiceClientReady || isFinishing()) return;
         if (!resumed) { startWhenResumed = true; return; }
         startWhenResumed = false;
@@ -156,6 +165,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
+        if (voiceClientReady) stage.visit(intent);
         if (voiceClientReady && consumeVoiceIntent(intent)) web.post(this::requestVoice);
     }
     @Override public void onBackPressed() { handleBack(); }
@@ -177,12 +187,17 @@ public class MainActivity extends Activity {
         resumed = true; foreground = true; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged();
         LinkKeepAliveService.syncStartup(this);
         NotificationMirrorService.reconnectIfNeeded(this);
+        stage.resume(); stage.greeting.resume();
         if (startWhenResumed) web.post(this::requestVoice);
         if (awaitingOverlay && Settings.canDrawOverlays(this)) { awaitingOverlay = false; requestPet(); }
     }
-    @Override protected void onPause() { resumed = false; foreground = false; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged(); super.onPause(); }
+    @Override protected void onPause() { stage.pause(); resumed = false; foreground = false; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged(); super.onPause(); }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == 203 || request == 204) {
+            stage.permission(request,grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED);
+            return;
+        }
         if (request == 201) {
             boolean allowed = pendingVoice && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
             pendingVoice = false;
@@ -197,6 +212,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         stopService(new Intent(this, VoiceService.class));
+        stage.release();
         if (bridge != null) bridge.dispose();
         if (deviceLink != null) deviceLink.close();
         if (web != null) { web.removeJavascriptInterface("YiyuMobile"); web.destroy(); }

@@ -51,6 +51,7 @@ export async function routeTurn(options: {
   native?: MobileNative
   link?: DeviceLinkClient
   notifications: readonly DeviceLinkRow[]
+  present?: (mood?: import('./stage/presentation').Mood) => void
   beforePhone?: () => void
 }): Promise<HandledTurn | undefined> {
   const { prompt, history, local, signal, native, link, notifications, beforePhone } = options
@@ -117,6 +118,12 @@ export async function routeTurn(options: {
   if (!valid()) return expiredReply
   // Model decisions are mandatory even for literal filenames, ordinals and
   // progress questions. Only check authority and grounded references here.
+  if (plan.mode === 'social' && !file) {
+    options.present?.(plan.mood)
+    return
+  }
+  options.present?.()
+  if (plan.mode === 'social') return { reply: capabilityReply('file_choice', facts) }
   if (plan.mode === 'forget') {
     resetTurnHistory(local)
     return { reply: '已清除本会话的待续任务。已派发的任务请在设备联动或手机代办查看和取消。' }
