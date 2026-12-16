@@ -1,3 +1,4 @@
+import { modelMessages } from './modelMessages'
 import { companionIdentityPrompt, normalizeCompanionName } from '../domain/companionIdentity'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { AgentMessage, AgentModelProvider, AgentModelRequest, AgentModelResponse, AgentToolResult } from '../modules/companion/agent/types'
@@ -133,7 +134,7 @@ class CustomCompanionModel implements AgentModelProvider {
     ].filter(Boolean).join('\n')
     const messages = [
       { role: 'system', content: `以下是应用提供的受控上下文摘要，不代表额外授权：\n${context}` },
-      ...request.messages.map((message) => {
+      ...modelMessages(request.messages).map((message) => {
         if (message.role === 'assistant' && message.toolCall) {
           return { role: 'assistant', content: null, tool_calls: [{ id: message.toolCall.id, type: 'function', function: { name: message.toolCall.name.replaceAll('.', '__'), arguments: JSON.stringify(message.toolCall.arguments) } }] }
         }

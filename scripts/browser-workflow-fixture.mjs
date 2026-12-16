@@ -69,6 +69,14 @@ try {
   assert.deepEqual(messages.rows.map(row=>[row.sender,row.title,row.unread]),[['甲','已阅通知',false],['乙','最近通知',false],['丙','会议通知',true]])
   assert(!JSON.stringify(messages).includes('PRIVATE-BODY'))
   await release(table)
+  await inbox.setContent('<h1>收件箱</h1><table><tr><th>发件人</th><th>主题</th><th>收件时间</th></tr>'+
+    '<tr><td>甲</td><td>通知</td><td>昨天 12:31</td></tr>'+
+    '<tr><td>乙</td><td>公告</td><td><time datetime="2026-12-15T21:00:00+08:00">21:00</time></td></tr></table>')
+  const dated=await observe(inbox,3,mail,true)
+  engine.observations.set(3,dated)
+  const received=await workflow(engine,{kind:'rows',tabId:3,origin:mail,observationId:dated.observationId})
+  assert.deepEqual(received.rows.map(row=>[row.folder,row.stamp]),[['inbox','昨天 12:31'],['inbox','2026-12-15T21:00:00+08:00']])
+  await release(dated)
   const request={kind:'seats',venue:89,day,zone:'C',floor:2,seats:[],preferences:['window']}
   const reserve=preview=>workflow(engine,{kind:'reserve',ticket:preview.ticket,confirmed:true})
   for(mode of ['alternate','structured','hydrating','selected','selectedMap','challenge','conflict','unknown','expired']) {

@@ -56,6 +56,11 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   const resolve = (plan?:TurnPlan, site?:ReturnType<typeof modelBrowserTask>) => {
     if(plan && plan.mode!=='browser')return {site:undefined,intent:plan}
     const chosen=site??(plan?.mode==='browser'?modelBrowserTask(message,data.companion,plan.objective):undefined)
+    if(plan?.mode==='browser' && plan.inbox && chosen) {
+      if(chosen.objective!=='mail'||chosen.stages||chosen.downloadAllowed||chosen.intent==='review_form')
+        return {site:undefined,intent:{mode:'clarify' as const,question:'请指定要查询的邮箱。'}}
+      return {site:{...chosen,inbox:plan.inbox},intent:undefined}
+    }
     return {site:chosen,intent:chosen?undefined:plan}
   }
   const pending=routeBrowserTurn(message,data,localTime,{

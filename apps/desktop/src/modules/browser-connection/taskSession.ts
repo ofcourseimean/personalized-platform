@@ -12,7 +12,7 @@ const siteAliases: Record<string,string[]> = {
   'https://www.bilibili.com':['B站主页','B站首页'],
 }
 
-type Pending={goal:string;kind?:'booking'|'mail'|'page';origin?:string;choices?:string[];signature:string;expires:number}
+type Pending={goal:string;inbox?:BrowserTaskGoal['inbox'];kind?:'booking'|'mail'|'page';origin?:string;choices?:string[];signature:string;expires:number}
 const pending=new Map<string,Pending>()
 const timers=new Map<string,ReturnType<typeof setTimeout>>()
 const signature=(companion:CompanionData)=>JSON.stringify([companion.browser,companion.provider,companion.permissions.fullAccess,companion.permissions.internet])
@@ -43,13 +43,14 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
     }
     if ((previous.kind==='mail'||previous.kind==='page') && listFollowup(detail) &&
         (previous.kind==='mail' || /通知|公告|列表|表格/u.test(previous.goal))) {
-      const n=position(detail,position(previous.goal))
+      const n=position(detail,previous.inbox?.ordinal??position(previous.goal))
       const label=previous.kind==='mail' ? '封'+(/未读/u.test(previous.goal+detail)?'未读':'')+'邮件' :
         '条'+(previous.goal.match(/通知|公告|列表|表格/u)?.[0]??'列表')
       const next='查看第'+Math.max(1,n)+label+(/内容/u.test(detail)?'的内容':'')
       const chosenTask=bindPrevious(next,companion,previous.origin)
       if(chosenTask?.origins.length===1 && chosenTask.origins[0]===previous.origin)
-        return {message:next,resolvedFromClarification:false,chosenTask}
+        return {message:next,resolvedFromClarification:false,chosenTask:previous.inbox && !/内容/u.test(detail)?
+          {...chosenTask,inbox:{...previous.inbox,answer:'list' as const,unread:previous.inbox.unread||detail.includes('未读'),ordinal:Math.max(1,n)}}:chosenTask}
     }
   }
   if (previous?.choices && companion.browser && previous.expires > Date.now() && previous.signature === current) {
@@ -63,7 +64,8 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
     }).filter(card => [card.label, card.origin, `${card.origin}/`, new URL(card.origin).hostname, ...(card.aliases ?? []), ...(siteAliases[card.origin] ?? [])]
       .some(label => normalizeSiteName(label) === name))
     if (chosen.length === 1) {
-      return { message: previous.goal, resolvedFromClarification: true, chosenTask: bindBrowserSite(previous.goal, companion, chosen[0]) }
+      const task=bindBrowserSite(previous.goal,companion,chosen[0])
+      return {message:previous.goal,resolvedFromClarification:true,chosenTask:previous.inbox&&task.objective==='mail'?{...task,inbox:previous.inbox}:task}
     }
   }
   if(mode==='choice' || mode==='continue' && previous?.choices)
@@ -73,7 +75,7 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
     const chosenTask=bindPrevious(previous.goal,companion,previous.origin)
     if(chosenTask?.origins[0]===previous.origin && !chosenTask.downloadAllowed){
       const next=/^(继续|重试|再查一下)[。！!？?]*$/u.test(message.trim())?previous.goal:message
-      return {message:next,resolvedFromClarification:false,chosenTask}
+      return {message:next,resolvedFromClarification:false,chosenTask:next===previous.goal&&previous.inbox?{...chosenTask,inbox:previous.inbox}:chosenTask}
     }
   }
   const attachmentDetail=previous&&requestsAttachment(previous.goal)&&/^(?:课程(?:是|叫|[:：])|资料(?:是|叫|[:：])|就选|我说的是|去找的是)/u.test(message.trim())
@@ -90,7 +92,7 @@ export function rememberBrowserTurn(task:BrowserTaskGoal|undefined,companion:Com
   // Replace the old URL on clarification; mail and mails are not aliases.
   const safeGoal=goal.replace(/https?:\/\/[^\s，。；;]+/gu,'').trim().slice(0,800)||'读取我的授权网站页面'
   forgetBrowserTurn(channel)
-  pending.set(channel,{kind:kind??(task.objective==="mail"||task.objective==="page"?task.objective:undefined),goal:safeGoal,origin:task.origins.length===1?task.origins[0]:undefined,...(task.siteChoice?{choices:task.candidates}:{}),signature:signature(companion),expires:Date.now()+300000})
+  pending.set(channel,{inbox:task.inbox,kind:kind??(task.objective==="mail"||task.objective==="page"?task.objective:undefined),goal:safeGoal,origin:task.origins.length===1?task.origins[0]:undefined,...(task.siteChoice?{choices:task.candidates}:{}),signature:signature(companion),expires:Date.now()+300000})
   timers.set(channel,setTimeout(()=>forgetBrowserTurn(channel),300000))
 }
 export function forgetBrowserTurn(channel='main'){pending.delete(channel);clearTimeout(timers.get(channel));timers.delete(channel)}

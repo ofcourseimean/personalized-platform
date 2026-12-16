@@ -119,3 +119,46 @@ it.each(['QQ邮箱呢','那 mail.qq.com 有几封未读','换成Outlook呢'])('d
   expect(await sendCompanionTurn(message,options)).toContain('待续任务')
   expect(invoke).not.toHaveBeenCalled()
 })
+
+it.each(['查看一下我的邮箱昨天有收到邮件吗','昨儿有信进来没','Did any mail arrive yesterday?'])('uses model supplied inbox dates without requiring query phrasing %s',async text=>{
+  vi.useFakeTimers({toFake:['Date']})
+  vi.setSystemTime(new Date('2026-12-16T03:00:00Z'))
+  const inbox={start:'2026-12-15',end:'2026-12-15',answer:'exists',unread:false}
+  generate.mockResolvedValueOnce(plan({...mail,inbox})).mockResolvedValueOnce(plan(resume))
+  let revision=0
+  invoke.mockImplementation(async(name,{request})=>{
+    if(name==='managed_browser_configure')return {enabled:true,mode:'background',epoch:2}
+    if(name==='managed_browser_workflow')return {rows:[
+      {mail:true,folder:'inbox',sender:'私人发件人',title:'私密通知',stamp:'昨天 10:30',knownRead:true,unread:false},
+      {mail:true,folder:'inbox',sender:'其他',title:'其他',stamp:'今天 08:00',unread:true},
+    ]}
+    expect(['observe','ensure']).toContain(request.kind)
+    return {verified:true,origin,data:request.kind==='ensure'?[{tabId:5}]:{
+      tabId:5,url:origin+'/',observationId:'rev'+(++revision),text:'未读邮件（55）',controls:[]}}
+  })
+  expect(await sendCompanionTurn(text,options)).toBe('有，2026-12-15 收到了邮件。')
+  expect(generate).toHaveBeenCalledTimes(1)
+  expect(await sendCompanionTurn('第一封呢',options)).toContain('私密通知')
+  expect(JSON.stringify(generate.mock.calls)).not.toMatch(/私密通知|私人发件人/)
+  expect(JSON.stringify(useLibraryStore.getState().data.companion.messages)).not.toContain('私密通知')
+})
+
+it('offers inbox verification after a site-only decision and keeps results local',async()=>{
+  generate.mockResolvedValueOnce(plan(mail)).mockImplementationOnce((request:AgentModelRequest)=>{
+    expect(request.tools.map(t=>t.name)).toContain('browser.query_inbox')
+    return {type:'tool_call',call:{name:'browser.query_inbox',id:'inbox',arguments:{
+      start:'2026-12-15',end:'2026-12-15',answer:'exists',unread:false,
+    }}}
+  })
+  let revision=0
+  invoke.mockImplementation(async(name,{request})=>{
+    if(name==='managed_browser_configure')return {enabled:true,mode:'background',epoch:2}
+    if(name==='managed_browser_workflow')return {rows:[
+      {mail:true,folder:'inbox',sender:'私人发件人',title:'私密通知',stamp:'2026-12-15 10:30',unread:false},
+    ]}
+    return {verified:true,origin,privateBrowser:true,data:['ensure','tabs'].includes(request.kind)?[{tabId:5}]:{
+      tabId:5,origin,url:origin+'/',observationId:'rev'+(++revision),text:'未读邮件（55）',controls:[]}}
+  })
+  expect(await sendCompanionTurn('查看一下我的邮箱昨天有收到邮件吗',options)).toContain('有，2026-12-15')
+  expect(JSON.stringify(generate.mock.calls)).not.toContain('私密通知')
+})

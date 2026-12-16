@@ -3,18 +3,18 @@ import type { LocalSession } from './local'
 import { position } from './requests'
 import { browserInterruptionMessages } from '../taskInterruption'
 
-type Item = { title:string; sender:string; stamp:string; excerpt:string; unread:boolean; knownRead?:boolean; mail?:boolean }
+export type Item = { folder?:'inbox'|'other'; title:string; sender:string; stamp:string; excerpt:string; unread:boolean; knownRead?:boolean; mail?:boolean }
 type Snapshot = { tabId:number; data:unknown }
 type Control = { name:string; operation:'navigate'|'invoke'; id:string }
-type Page = { tabId?:number; observationId:string; loginState?:string; text:string; loading:boolean; controls?:Control[]; url:string }
-function validPage(data:unknown,origin:string,tabId:number): data is Page {
+type Page = { truncated?:boolean; title?:string; tabId?:number; observationId:string; loginState?:string; text:string; loading:boolean; controls?:Control[]; url:string }
+export function validPage(data:unknown,origin:string,tabId:number): data is Page {
   const page=data as Page | undefined
   if (!page?.observationId || page.loading || page.loginState && page.loginState!=='continued' ||
     typeof page.text!=='string' || page.tabId!==undefined && page.tabId!==tabId) return false
   try { return new URL(page.url).origin===origin } catch { return false }
 }
-const safe = (s:string) => s.replace(/[\r\n]/gu,' ').replace(/[\\*_~<>[\]#\x60]/gu,'').replace(/https?:\/\/\S+/giu,'[链接]').trim().slice(0,220)
-function mailItem(row:Item) {
+export const safe = (s:string) => s.replace(/[\r\n]/gu,' ').replace(/[\\*_~<>[\]#\x60]/gu,'').replace(/https?:\/\/\S+/giu,'[链接]').trim().slice(0,220)
+export function mailItem(row:Item) {
   // Unread describes a state, not the kind of row. Never promote an
   // arbitrary excerpt, number or folder name to a subject.
   if (row.mail === false || (!row.sender && !row.title)) return false

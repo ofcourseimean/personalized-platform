@@ -10,9 +10,8 @@ import { configureManagedBrowser, stopManagedBrowser } from '../managed/native'
 import type { CompanionTurnOptions } from '../../companion/companionConversation'
 import { armBrowserHandoff } from '../managed/handoff'
 
-export function localSession(message: string, task: BrowserTaskGoal, options: CompanionTurnOptions) {
+export function localSession(message: string, task: BrowserTaskGoal, options: CompanionTurnOptions, services=createBrowserServices(message,options.signal,task)) {
   const origin = task.origins[0]
-  const services = createBrowserServices(message,options.signal,task)
   const guard = services.assertBrowserAuthority!
   let epoch: number | undefined
   async function request<T>(request: Record<string,unknown>) {

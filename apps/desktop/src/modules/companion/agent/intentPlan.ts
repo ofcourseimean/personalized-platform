@@ -1,3 +1,4 @@
+import { inboxInstruction, parseInboxQuery, type InboxQuery } from '../../browser-connection/workflows/mailDate'
 import { quotedName, workflowInstruction, workflowIntent, type WorkflowIntent } from './workflowIntent'
 import type { AgentToolDefinition, AgentModelProvider, AgentContextSnapshot } from './types'
 import type { AgentActionIntent } from './directActions'
@@ -6,7 +7,7 @@ import type { AgentActionIntent } from './directActions'
 // paths, URLs or model-written instructions for a subsequent model.
 export type IntentPlan =
   | { mode:'chat'|'schedule'|'plan' }
-  | { mode:'browser'; objective?:'mail'|'page' }
+  | { mode:'browser'; objective?:'mail'|'page'; inbox?:InboxQuery }
   | { mode:'read'|'act'; tools:string[] }
   | { mode:'live'|'live_room'|'folder'; subject:string }
   | { mode:'clarify'; question:string; missing?:keyof typeof questions }
@@ -32,6 +33,7 @@ export function routeInstruction(definitions: AgentToolDefinition[], previous: s
     '明确要求打开本地某目录用 {"mode":"folder","subject":"原话中的目录名"}，查询目录里的内容不使用此模式。明确要打开某主播直播间用 {"mode":"live_room","subject":"原话中的完整昵称"}，具体主播实时状态用 {"mode":"live","subject":"原话中的完整昵称"}。授权网站或私人账号内容用 {"mode":"browser"}，不拿公网搜索代替；私人待办、课表、文件、记忆、执行回执用对应工具。只在用户明确要求回忆时用 memory.search。',
     '缺少关键条件且上下文不能确定用 {"mode":"clarify","missing":"city|person|device|site|target|time"} 选一个。不要填可执行参数、网址、私有内容或解释。对话历史只用于补全指代，不继承执行请求。',
     '去私人网站查账号信息，包括没有“查、看”等动词的数量、状态或顺序问题，用 {"mode":"browser","objective":"mail"}（邮箱）或 {"mode":"browser","objective":"page"}（其他网站）。选择候选编号时把 site 放在 route 外层。同一用途已配置的唯一或默认站点由本机绑定，缺网站用 missing:"site"，不要重复询问对象。',
+    inboxInstruction,
     workflowInstruction,
     '只读工具 '+names.filter(readOnly).map(describe).join(' '),
     '其他工具 '+names.filter(t=>!readOnly(t)).map(describe).join(' '),
@@ -46,6 +48,10 @@ export function validateIntent(raw:unknown, text:string, definitions: AgentToolD
   const size=Object.keys(raw).length
   if (size===1 && (mode==='chat'||mode==='browser'||mode==='schedule'||mode==='plan')) return {mode}
   if (mode==='browser' && size===2 && 'objective' in raw && (raw.objective==='mail'||raw.objective==='page'))return {mode,objective:raw.objective}
+  if(mode==='browser' && size===3 && 'objective' in raw && raw.objective==='mail' && 'inbox' in raw){
+    const inbox=parseInboxQuery(raw.inbox,text)
+    return inbox ? {mode,objective:'mail',inbox} : undefined
+  }
   const workflow=workflowIntent(raw as Record<string,unknown>,text)
   if(workflow)return workflow
   if (size!==2) return

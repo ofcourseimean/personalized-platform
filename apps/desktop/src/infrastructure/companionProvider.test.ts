@@ -64,3 +64,22 @@ it('makes self-introduction use current identity both offline and in controlled 
   const args = invokeMock.mock.calls.at(-1)![1]
   expect(args.messages[0].content).toContain('唯一伙伴名字是 "阿璃"')
 })
+
+it('bounds long browser turns at the native boundary without orphaning results or dropping actions',async()=>{
+  const provider=createCompanionProvider({providerId:'deepseek',endpoint:'https://api.deepseek.com',model:'deepseek-chat'})
+  invokeMock.mockImplementationOnce(streamChunks({choices:[{delta:{content:'完成'}}]}))
+  const history=Array.from({length:32},(_,i)=>{
+    const id='op'+i,name=i===0?'browser.act':'browser.observe'
+    return [{role:'assistant' as const,content:'',toolCall:{id,name,arguments:{}}},
+      {role:'tool' as const,toolCallId:id,content:String(i)},{role:'system' as const,content:'核实证据'}]
+  }).flat()
+  await provider.generate({messages:[{role:'user',content:'查询'},...history],
+    context:{page:'home',companion:{name:'小鱼'},localTime},tools:[]})
+  const messages=invokeMock.mock.calls.at(-1)![1].messages
+  expect(messages.length).toBeLessThanOrEqual(80)
+  expect(messages[1].content).toBe('查询')
+  expect(JSON.stringify(messages)).toContain('browser__act')
+  expect(JSON.stringify(messages)).toContain('op31')
+  for(const [i,m] of messages.entries())if(m.role==='tool')expect(messages[i-1].tool_calls[0].id).toBe(m.tool_call_id)
+  expect(history).toHaveLength(96)
+})

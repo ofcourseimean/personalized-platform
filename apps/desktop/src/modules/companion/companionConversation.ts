@@ -1,3 +1,4 @@
+import { inboxVerifier } from '../browser-connection/workflows/inboxTool'
 import { isCapabilityQuestion } from './agent/adaptiveTurn'
 import type { MailPlanner } from '../browser-connection/workflows/mailPlanner'
 import { localBrowserFailure } from '../browser-connection/nativeError'
@@ -222,6 +223,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       folderFlow,
       browserDelivery,
       mail,
+      verifyInbox: !scheduled && !operation && !folderFlow && !formTurn && !browserDelivery && !mail ? inboxVerifier(services,taskText,options) : undefined,
     })
     if (scheduleTurn && result.execution.phase==='clarifying' && !result.audit.length && !options.signal?.aborted)
       scheduleTurn.remember(pendingUser.id)

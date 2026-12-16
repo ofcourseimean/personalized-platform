@@ -1,3 +1,4 @@
+import { inboxTool } from '../../browser-connection/workflows/inboxTool'
 import { reconsiderObservation } from './reconsiderObservation'
 import { browserAdvisor } from '../../browser-connection/vision/session'
 import { controlDecision } from './decisionControl'
@@ -72,6 +73,7 @@ export interface RunAgentInput {
   browserDelivery?: AgentToolCall
   localBrowserReview?: boolean
   mail?: MailPlanner
+  verifyInbox?:(raw:unknown)=>Promise<string>
 }
 
 function toolResultMessage(call: AgentToolCall, result: AgentToolResult): AgentMessage {
@@ -119,7 +121,9 @@ export async function runAgent(input: RunAgentInput) {
   const finishStopped = (reason: string) => {
     guard()
     execution.transition('handoff')
-    const text = browserJourney ? browserJourney.finish(reason) : reply.stopped(reason)
+    const briefMailStop=browserTask?.objective==='mail' && !requestsExecutionDetails(input.message) && !input.browserDelivery && !browserTask.downloadAllowed && !input.operation
+    const text = browserJourney ? browserJourney.finish(reason) : briefMailStop ?
+      '没能从当前邮箱页面核实结果。'+reason : reply.stopped(reason)
     input.onStatus?.({ phase: 'responding' })
     session.events.push({ type: 'assistant', content: text, timestamp: new Date().toISOString() })
     return { text, session, audit,execution:execution.snapshot, ...browserState() }
@@ -216,6 +220,8 @@ export async function runAgent(input: RunAgentInput) {
     ? toolDefinitions.filter((tool) => tool.name === 'task.create') : toolDefinitions).filter(tool => (!input.operation || operationAllows(input.operation.scope, tool)) && (!experience || operationAllows(experience.scope, tool)) && (!input.mail || mailTools.has(tool.name)) && !browserBlock(tool.name) && !browserPurposeBlock(input.message, {id:'definition',name:tool.name,arguments:{}}, browserTask)))
   const adaptive = new AdaptiveTurn(experience ? undefined : plan,toolDefinitions,Boolean(browserFlow && !input.operation && !formTurn))
   if(browserFlow&&!formTurn&&input.localBrowserReview)advisor=await browserAdvisor(input,messages,guard,session.id,audit)
+  const canQueryInbox=()=>input.verifyInbox && browserFlow?.requiresVerification && !browserFlow.observationOnly && !actionUncertain
+  if(input.verifyInbox)messages.push({role:'system',content:'按收件日期查信时优先调用 browser.query_inbox，由本机读取和核对日期。未读总数不能回答收件时间，不必反复点击收件箱。'})
   const assistance = () => browserFlow?.observationOnly || publicReads.active && !browserFlow ? undefined : adaptive.definition(modelToolDefinitions)
   if (browserFlow || plan?.mode==='read' || plan?.mode==='act') messages.push({role:'system',content:requestPrompt})
   if (input.mail) messages.push({role:'system',content:'请根据当前布局定位邮件列表。只使用最新观察的控件，支持收件箱、未读、邮件列表、筛选、滚动和刷新。导航后程序将在本机核验顺序、未读状态与邮件字段，核验成功即结束。不要点击具体邮件或猜测标题，计数和文件夹都不是邮件。找不到列表时请求补充入口。'})
@@ -258,6 +264,7 @@ export async function runAgent(input: RunAgentInput) {
       const available = modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : !verificationOnly(tool.name) && publicReads.allows(tool) && browserReads.allows(tool))
       const support = assistance()
       if (support) available.push(support)
+      if(canQueryInbox())available.push(inboxTool)
       const visual=!browserFlow?.observationOnly?advisor?.vision?.tool(adaptive.view):undefined
       if(visual)available.push(visual)
       const buffer = intentExecution.pending || formTurn || !!input.mail || !!browserFlow?.requiresVerification ||
@@ -325,6 +332,10 @@ export async function runAgent(input: RunAgentInput) {
     toolSteps += 1
     toolAttempted = true
     const call = response.call
+    if(call.name===inboxTool.name && canQueryInbox() && input.verifyInbox){
+      guard()
+      return finishLocal(await withCancellation(input.verifyInbox(call.arguments),input.signal),true)
+    }
     const control=await controlDecision(call,{adaptive,intent:intentExecution,advisor,allowRequest:!!assistance(),
       observeOnly:!!browserFlow?.observationOnly,tools:modelToolDefinitions,messages,signal:input.signal})
     guard()

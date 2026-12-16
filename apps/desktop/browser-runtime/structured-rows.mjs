@@ -8,6 +8,10 @@ export function renderedRows(site) {
     && (node.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? getComputedStyle(node).visibility === 'visible')
   const text = node => visible(node) ? (node.innerText || node.getAttribute('aria-label') || '').replace(/\s+/gu, ' ').trim().slice(0, 180) : ''
   const rows = []
+  const folderNames = [...document.querySelectorAll('h1,h2,[role=heading],[aria-current=page],[aria-selected=true],nav .active,.folder.selected,.folder.active')]
+    .filter(visible).map(text).map(s => s.replace(/[()（）\s\d]/gu, ''))
+  const folder = folderNames.some(s => /^(?:已发送|已发邮件|发件箱|草稿箱|垃圾邮件|已删除|sent|drafts|trash|spam)$/iu.test(s))
+    ? 'other' : folderNames.some(s => /^(?:收件箱|inbox)$/iu.test(s)) ? 'inbox' : undefined
   const selector = 'tr,[role=row],[role=listitem],li,article,[data-unread],[data-mail-id],.mail-item,.mailItem,.mail-row,.item-unread,.unread,.unRead,.gWel-list-item,.nui-list-item'
   const containers = 'tr,[role=row],[role=listitem],li,article,[data-mail-id],.mail-item,.mailItem,.mail-row,.gWel-list-item,.nui-list-item'
   // A generic grid can describe mail fields through its visible column headers.
@@ -36,7 +40,10 @@ export function renderedRows(site) {
     const title = subject || field('[data-field=title],.title,.nui-list-item-title,h2,h3,h4')
     const sender = field('[data-field=from],[data-field=sender],[class*=sender i],.from,[class*=mailfrom i],.nui-list-item-from') ||
       column(row, cells, /^(?:发件人|寄件人|from|sender)$/iu)
-    const stamp = field('time,[data-field=date],[class*=date i],.time')
+    const time = [...row.querySelectorAll('time,[data-field=date],[data-field=received],[class*=date i],.time,.nui-list-item-time,.mailTime')].find(visible)
+    const detail = time?.getAttribute('datetime') || time?.getAttribute('title') || ''
+    const stamp = (/^20\d\d[-./年]\d{1,2}[-./月]\d{1,2}日?(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/u.test(detail) ? detail : text(time)) ||
+      column(row, cells, /^(?:收件时间|接收时间|收到时间|日期|时间|date|received|time)$/iu)
     // An unread badge alone identifies neither a message nor a list item.
     const mail = Boolean(sender || subject || title && row.matches('[data-mail-id],.mail-item,.mailItem,.mail-row'))
     if (!mail && row.closest('aside,[role=complementary]')) continue
@@ -56,7 +63,7 @@ export function renderedRows(site) {
     if (!title && !sender && excerpt.length < 3) continue
     if (!mail && /^(?:\d+)?(?:未读邮件|收件箱|inbox|unread)(?:\d+)?$/iu.test((title || excerpt).replace(/[\s·()（）]/gu,''))) continue
     const box = row.getBoundingClientRect()
-    rows.push({ title, sender, stamp, excerpt, unread, knownRead, mail, top: box.top, left: box.left })
+    rows.push({ title, sender, stamp, excerpt, unread, knownRead, mail, folder, top: box.top, left: box.left })
   }
   return rows.sort((a,b) => a.top - b.top || a.left - b.left)
     .map(({top: _top, left: _left, ...item}) => item)
