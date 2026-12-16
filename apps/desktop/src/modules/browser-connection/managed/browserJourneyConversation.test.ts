@@ -277,3 +277,43 @@ it.each(['发给我的平板', '添加到待办'] as const)('prepares the truste
     expect.objectContaining({action:'result.deliver',deliveryKind:destination.includes('平板')?'device':'todo',source:'{{steps.0.browserResult}}'}),
   ]})})}))
 })
+
+it.each(['stable','drift','reordered','duplicate','section'])('navigates an unfamiliar site and verifies a private row on the live tab (%s)',async mode=>{
+  const origin='https://lab.example.com'
+  useLibraryStore.getState().setCompanionBrowser({
+    sites:[origin],interactionSites:[origin],semanticRouting:false,profiles:[{origin,label:'运行台',role:'portal'}],
+  })
+  let detail=false,reads=0
+  calls.native.mockImplementation(async(command,{request}={})=>{
+    if(command==='managed_browser_configure')return {epoch:7}
+    if(request.kind==='act'){
+      expect(request.interaction.elementId).toBe('nav2')
+      detail=true
+    }
+    const changed=reads>1
+    const row='东翼\t'+(mode==='drift'&&changed?'六格':'七格')
+    const other='西翼\t一格'
+    const text=(changed&&mode==='section'?'新工作区':'原工作区')+'\n机组\n试验舱\t余量\n'+(mode==='reordered'&&changed?other+'\n'+row:row+'\n'+other)+
+      (changed&&mode==='duplicate'?'\n东翼\t三格':'')
+    const data=request.kind==='tabs'?[{tabId:3}]:request.kind==='act'?{actionStatus:'dispatched'}:{
+      tabId:3,origin,url:origin+'/',observationId:'r'+(++reads),text:detail?text:'目录',
+      controls:detail?[]:['机组','试验舱'].map((s,i)=>({id:'nav'+(i+1),operation:'navigate',name:'PRIVATE-'+s})),
+    }
+    return {verified:true,privateBrowser:true,origin,data}
+  })
+  calls.generate.mockImplementation(async(request:AgentModelRequest)=>{
+    expect(JSON.stringify(request)).not.toMatch(/PRIVATE|西翼|一格|七格|六格|三格/)
+    const page=JSON.parse(request.messages.findLast(m=>m.role==='tool')!.content).data.data
+    const args={origin,tabId:3,observationId:page.observationId}
+    if(!detail){
+      const link=page.controls.find((c:{requestSpans:unknown[]})=>c.requestSpans.length)
+      return {type:'tool_call',call:{id:'nav',name:'browser.act',arguments:{...args,operation:'navigate',elementId:link.id}}}
+    }
+    if(reads>2)return {type:'text',text:'无法确认'}
+    return {type:'tool_call',call:{id:'field',name:'browser.extract',arguments:{...args,fieldId:page.fields[0].fieldId,phrase:'余量'}}}
+  })
+  const answer=await sendCompanionTurn('去运行台查试验舱东翼的余量')
+  expect(reads).toBeGreaterThanOrEqual(3)
+  if(mode==='stable')expect(answer).toBe('东翼 · 余量：七格')
+  else expect(answer).not.toMatch(/七格|六格|一格|三格/)
+})

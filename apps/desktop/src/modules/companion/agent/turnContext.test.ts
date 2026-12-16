@@ -244,3 +244,25 @@ it.each([mail,{...mail,inbox:{start:'2026-12-16',end:'2026-12-16',answer:'count'
     })
     expect(await sendCompanionTurn('现在信箱里有多少没读的',options)).toBe('目前有 42 封未读邮件。')
   })
+
+it.each([countPlan,mail])('uses the generic verifier when the counter reader declines this layout %#',async route=>{
+  let revision=0
+  invoke.mockImplementation(async(name,{request})=>{
+    if(name==='managed_browser_configure')return {enabled:true,mode:'background',epoch:2}
+    expect(['ensure','observe','tabs','page']).toContain(request.kind)
+    return {verified:true,origin,privateBrowser:true,data:['observe','page'].includes(request.kind)?{
+      tabId:5,origin,url:origin+'/',observationId:'revision'+(++revision),
+      text:'未读邮件 = 35\nPRIVATE-BODY',controls:[]}:[{tabId:5}]}
+  })
+  generate.mockResolvedValueOnce(plan(route))
+  if(route===mail)generate.mockResolvedValueOnce({type:'tool_call',call:{name:'browser.unread_total',id:'attempt',arguments:{}}})
+  generate.mockImplementationOnce((request:AgentModelRequest)=>{
+    expect(request.tools.map(t=>t.name)).not.toContain('browser.unread_total')
+    const message=request.messages.findLast(m=>m.role==='tool')!
+    expect(message.content).not.toMatch(/PRIVATE-BODY|未读邮件 = 35/)
+    const page=JSON.parse(message.content).data.data
+    return {type:'tool_call',call:{name:'browser.extract',id:'generic',arguments:{origin,tabId:5,
+      observationId:page.observationId,phrase:'未读邮件',fieldId:page.fields[0].fieldId}}}
+  })
+  expect(await sendCompanionTurn(goal,options)).toBe('未读邮件：35')
+})

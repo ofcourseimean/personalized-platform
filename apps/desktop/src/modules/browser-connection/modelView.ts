@@ -1,3 +1,4 @@
+import { fieldView, requestSpans } from './pageStructure'
 import type { AgentModelRequest } from '../companion/agent/types'
 import { attachmentDate } from './attachmentSelection'
 
@@ -23,19 +24,21 @@ function matchesRequest(raw:unknown,goal:string){
 }
 function pageView(value:unknown,content=false,goal=''){
   const page=object(value),controls=Array.isArray(page.controls)?page.controls:[]
-  return {tabId:page.tabId,origin:page.origin,observationId:page.observationId,title:'授权页面',text:content&&typeof page.text==='string'?page.text.slice(0,2000):statisticalEvidence(page.text),loading:page.loading,truncated:page.truncated,loginState:page.loginState,
+  const fields=typeof page.text==='string'?fieldView(page.text,goal):[]
+  return {tabId:page.tabId,origin:page.origin,observationId:page.observationId,title:'授权页面',text:content&&typeof page.text==='string'?page.text.slice(0,2000):fields.length?'':statisticalEvidence(page.text),loading:page.loading,truncated:page.truncated,loginState:page.loginState,
+    fields:!page.truncated && !page.loading && (!page.loginState||page.loginState==='continued') ? fields : [],
     controls:controls.map((value,index)=>{
-      const control=object(value),name=String(control.name??''),choices=control.operation==='select'&&name.includes('（')&&name.endsWith('）')?name.slice(name.indexOf('（')+1,-1).split('、').slice(0,20).map((option,index)=>({value:`option:${index}`,label:controlLabel(option,index),matchesRequest:matchesRequest(option,goal)})):undefined
+      const control=object(value),name=String(control.name??''),choices=control.operation==='select'&&name.includes('（')&&name.endsWith('）')?name.slice(name.indexOf('（')+1,-1).split('、').slice(0,20).map((option,index)=>({value:`option:${index}`,label:controlLabel(option,index),matchesRequest:matchesRequest(option,goal),requestSpans:requestSpans(option,goal)})):undefined
       const documentDate=control.operation==='download'?attachmentDate(name):undefined
       const dateControl = control.operation === 'invoke' && /日期|日期范围|日历|哪天|今天|昨天|明天|上周|本周|下周|本月|下月|\d月/iu.test(goal)
         && /^日期 \d{4}(?:[-/]\d{1,2}[-/]\d{1,2}|年\d{1,2}月\d{1,2}日)$/u.test(name)
-      return {id:control.id,operation:control.operation,name:control.operation==='download'?`附件 ${index+1}`:dateControl?name:controlLabel(name,index),matchesRequest:matchesRequest(name,goal),...(documentDate?{documentDate}:{}),...(choices?{choices}:{})}
+      return {id:control.id,operation:control.operation,name:control.operation==='download'?`附件 ${index+1}`:dateControl?name:controlLabel(name,index),matchesRequest:matchesRequest(name,goal),requestSpans:requestSpans(name.split("（")[0],goal),...(documentDate?{documentDate}:{}),...(choices?{choices}:{})}
     }),privacyView:content?'reviewed_excerpt':'controls_and_statistics',bodyWithheld:!content}
 }
 function envelopeView(value:unknown,goal:string){
   const envelope=object(value)
   if(envelope.privateBrowser!==true)return value
-  if(Array.isArray(envelope.pages))return {privateBrowser:true,verified:envelope.verified,collectionId:envelope.collectionId,origin:envelope.origin,tabId:envelope.tabId,visitedPages:envelope.visitedPages,stopReason:envelope.stopReason,coverage:envelope.coverage,pages:envelope.pages.map((value,index)=>{const page=object(value);return {page:index+1,text:statisticalEvidence(page.text)}}),bodyWithheld:true}
+  if(Array.isArray(envelope.pages))return {privateBrowser:true,verified:envelope.verified,collectionId:envelope.collectionId,origin:envelope.origin,tabId:envelope.tabId,visitedPages:envelope.visitedPages,stopReason:envelope.stopReason,coverage:envelope.coverage,pages:envelope.pages.map((value,index)=>{const page=object(value);return {page:index+1,text:typeof page.text==='string' && fieldView(page.text,goal).length?'':statisticalEvidence(page.text)}}),bodyWithheld:true}
   const data=envelope.data
   if(Array.isArray(data))return {...envelope,data:data.map(value=>{const tab=object(value);return {tabId:tab.tabId,origin:tab.origin,title:'授权标签页'}})}
   if(typeof object(data).observationId==='string')return {privateBrowser:true,verified:envelope.verified,origin:envelope.origin,data:pageView(data,envelope.contentReview===true,goal),...(envelope.contentReview===true?{contentReview:true}:{})}
@@ -72,6 +75,7 @@ export function projectBrowserRequest(request:AgentModelRequest){
     const result = JSON.parse(message.content)
     const page = result.data?.data
     if (!page?.observationId) continue
+    delete page.fields
     delete page.controls
     delete page.observationId
     page.superseded = true

@@ -1,3 +1,4 @@
+import { resolveField } from './pageStructure'
 import { ExecutionSession } from '../task-kernel/session'
 import type { BrowserReadRequest,BrowserSnapshot } from './native'
 import type { BrowserTaskGoal } from './taskGoal'
@@ -6,12 +7,12 @@ import { checkBrowserParameter } from './parameters'
 import { browserNativeError } from './nativeError'
 import { BROWSER_AGENT_LIMITS } from './agentPolicy'
 import { assertAttachmentChoice } from './attachmentSelection'
-import { extractPageEvidence, type PageEvidenceRequest } from './pageEvidence'
+import { extractPageEvidence, supportsSummary, type PageEvidenceRequest } from './pageEvidence'
 import { BrowserProgress } from './progress'
 
 import { locateControls, type LocateRequest } from './locate'
 
-interface Observation {observationId:string;text:string;url:string;title:string;loading:boolean;truncated:boolean;loginState?:string;controls:Array<{id:string;operation:string;name?:string}>}
+interface Observation {origin?:string;tabId?:number;observationId:string;text:string;url:string;title:string;loading:boolean;truncated:boolean;loginState?:string;controls:Array<{id:string;operation:string;name?:string}>}
 export interface BrowserEvidenceRequest {origin:string;tabId:number;observationId:string;quotes:string[];answer:string}
 export class BrowserExecution {
   readonly session=new ExecutionSession('browser',BROWSER_AGENT_LIMITS.requests + 1)
@@ -72,6 +73,15 @@ export class BrowserExecution {
     if (!page || page.observationId !== input.observationId || page.loading || page.loginState && page.loginState !== 'continued') {
       throw browserNativeError('BROWSER_STALE:')
     }
+    if(input.fieldId!==undefined){
+      if(page.origin!==input.origin || page.tabId!==input.tabId || page.truncated || new URL(page.url).origin!==input.origin)
+        return {excerpts:[],truncated:page.truncated}
+      const field=resolveField(page.text,this.goal,input.fieldId,input.phrase)
+      if(!supportsSummary(this.task?.summary,input.phrase,field?.value))
+        return {excerpts:[],truncated:page.truncated}
+      return {excerpts:field?[field.display]:[],anchor:field && JSON.stringify([page.title,field.anchor]),truncated:false}
+    }
+    if(this.task?.summary)return {excerpts:[],truncated:page.truncated}
     return { excerpts: extractPageEvidence(this.goal, page.text, input.phrase), truncated: page.truncated }
   }
   verify(input:BrowserEvidenceRequest){

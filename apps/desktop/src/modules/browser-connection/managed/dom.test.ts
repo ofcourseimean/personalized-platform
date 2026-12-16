@@ -60,3 +60,16 @@ it('does not expose account switching or credential autofill fields as filters',
     for(const element of document.querySelectorAll('select,input,button,a'))expect(describeElement(element)).toBeNull()
   }finally{vi.unstubAllGlobals()}
 })
+
+it('preserves field alignment only in complete tables of rendered text',()=>{
+  document.body.innerHTML='<table><tr><th>舱段</th><th>余量</th></tr><tr><th scope="row">东翼</th><td><input value="SECRET">七格</td></tr></table>'
+  const text=pageText().text
+  expect(text).toContain('舱段\t余量\n东翼\t七格')
+  expect(text).not.toContain('SECRET')
+  const heading=document.querySelector('th[scope]')!
+  heading.removeAttribute('scope')
+  expect(pageText().text).not.toContain('\t')
+  heading.setAttribute('scope','row')
+  document.querySelector('td')!.hidden=true
+  expect(pageText().text).not.toContain('\t')
+})

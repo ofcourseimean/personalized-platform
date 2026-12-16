@@ -1,7 +1,7 @@
 import { parseList } from './listSelection'
 import { queryList } from './list'
 import type { CompanionTurnOptions } from '../../companion/companionConversation'
-import type { AgentToolDefinition } from '../../companion/agent/types'
+import type { AgentMessage, AgentToolCall, AgentToolDefinition } from '../../companion/agent/types'
 import { localBrowserFailure } from '../nativeError'
 import type { BrowserServices } from '../services'
 import { queryInbox } from './inbox'
@@ -46,7 +46,7 @@ export function inboxVerifier(services:BrowserServices,goal:string,options:Compa
         const session=localSession(goal,task,options,services)
         const answer=await queryUnreadTotal(session,goal)
         session.guard()
-        if(answer.verified)task.summary='unread_total'
+        if(answer.verified||answer.unsupported)task.summary='unread_total'
         return answer
       }catch(error){
         options.signal?.throwIfAborted()
@@ -80,4 +80,25 @@ export function inboxVerifier(services:BrowserServices,goal:string,options:Compa
       return localBrowserFailure(error)
     }
   }
+}
+
+// A local reader can decline unfamiliar markup once. The model resumes
+// within the same authorized task, without another shot at that adapter.
+export type MailboxResult=string|{reply:string;verified?:boolean;unsupported?:boolean}
+
+export function mailboxOptions(goal:string,adapterMiss:boolean){
+  const dated=hasReceiptPeriod(goal)
+  const tools=adapterMiss?[]:dated?[inboxTool]:[unreadTool,listTool]
+  function fallback(){
+    tools.length=0
+    return '未识别现成计数布局。在原邮箱重新观察并核对未读字段，可用 browser.extract 的 fieldId，或用 browser.verify 核对明确统计。不要打开单封邮件、用列表行数代替总数或假设收件日期。'
+  }
+  function resume(messages:AgentMessage[],call:AgentToolCall) {
+    messages.push({role:'assistant',content:'',toolCallId:call.id,toolName:call.name,toolCall:call},
+      {role:'tool',toolCallId:call.id,toolName:call.name,content:JSON.stringify({success:true,data:{supported:false}})},
+      {role:'system',content:fallback()})
+  }
+  return {tools,resume,instruction:adapterMiss?fallback():dated?
+    '用户指定了收件时间，用 browser.query_inbox 核对日期，不用未读总数回答。':
+    '核实当前未读总数可用 browser.unread_total，不补收件日期。按列表位置查某封信时用 browser.query_mail_rows。'}
 }

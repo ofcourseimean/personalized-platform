@@ -61,3 +61,18 @@ it('retires superseded control lists while retaining current controls and past s
   expect(result.messages[2].content).toContain('current')
   expect(first.content).toContain('outdated')
 })
+
+it('does not duplicate structural fields through statistics or older projections',()=>{
+  const input=request()
+  input.messages[0].content='查看通知'
+  const msg=input.messages[1]
+  const tool=JSON.parse(msg.content)
+  tool.data.data.text='通知：5376'
+  msg.content=JSON.stringify(tool)
+  const view=projectBrowserRequest(input).request
+  expect(JSON.stringify(view)).not.toContain('5376')
+  expect(JSON.parse(view.messages[1].content).data.data.fields).toHaveLength(1)
+  tool.data.pages=[tool.data.data]
+  msg.content=JSON.stringify(tool)
+  expect(JSON.stringify(projectBrowserRequest(input))).not.toContain('5376')
+})

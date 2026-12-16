@@ -1,6 +1,6 @@
 import type { PageEvidenceRequest } from './pageEvidence'
 
-export type LocateRequest = Omit<PageEvidenceRequest, 'phrase'> & { terms: string[] }
+export type LocateRequest = Omit<PageEvidenceRequest, 'phrase'|'fieldId'> & { terms: string[] }
 interface Control { id: string; operation: string; name?: string }
 const fold = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')
 const sensitive = /密码|验证码|密钥|令牌|password|bearer|secret|token|https?:|@|[\p{Cc}]/iu

@@ -3,6 +3,15 @@ export interface PageEvidenceRequest {
   tabId: number
   observationId: string
   phrase: string
+  fieldId?: string
+}
+
+// This is a constraint on the requested result, not a selector for how
+// to get it. A time, a row title or an arbitrary snippet is not a total.
+export function supportsSummary(summary:'unread_total'|undefined,phrase:string,value?:string) {
+  if(!summary)return true
+  return /^(?:未读(?:邮件)?|unread(?: mail)?)$/iu.test(phrase) &&
+    !!value && /^\s*\d{1,6}\s*(?:封)?$/u.test(value.normalize('NFKC'))
 }
 
 const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
@@ -23,6 +32,7 @@ export function extractPageEvidence(goal: string, text: string, raw: string) {
     const next = lines[index + 1]
     if (next && next.length <= 120 && !unsafe.test(next)
       && /^(?:\d{1,4}[.年月日:/ -]|今天|明天|昨天|截止|发布|状态|可用|暂无|剩余)/u.test(next)) context.push(next)
+    if(context.length===1 && normalized(line)===match)continue
     excerpts.add(context.join(' · '))
     if (excerpts.size >= 3) break
   }
@@ -35,8 +45,9 @@ export const escapePageText = (value: string) => value.replace(/[\r\n\u2028\u202
 export class LocalEvidenceFlow {
   private misses = 0
   advance(request: PageEvidenceRequest, data: unknown, canExplore: boolean) {
-    const evidence = data as { excerpts?: string[]; truncated?: boolean } | undefined
+    const evidence = data as { excerpts?: string[]; truncated?: boolean; fieldVerified?: boolean } | undefined
     if (evidence?.excerpts?.length) {
+      if(evidence.fieldVerified) return { verified:true, reply: escapePageText(evidence.excerpts[0]) } as const
       const snippets = evidence.excerpts.map(value => `> ${escapePageText(value)}`).join('\n\n')
       return { verified: true, reply: `当前页核对到以下内容。\n\n${snippets}${evidence.truncated ? '\n\n页面较长，以上是当前可见节选。' : ''}` } as const
     }
@@ -46,7 +57,7 @@ export class LocalEvidenceFlow {
     const { origin, tabId } = request
     return {
       next: { id: crypto.randomUUID(), name: 'browser.observe', arguments: { origin, tabId } },
-      instruction: '当前页面没有匹配证据，原引用已失效。请根据新观察改用搜索、翻页或其他相关详情。无可用路径时说明限制。',
+      instruction: '字段未匹配、存在歧义或复读发生变化，原引用已失效。不要重复猜测或改用关键词片段替代冲突的字段。请根据新观察改用搜索、翻页或其他相关详情。无可用路径时说明限制。',
     } as const
   }
 }

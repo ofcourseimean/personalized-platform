@@ -25,7 +25,7 @@ export function requireEvidence(state:{
     reason:'还没有下载到能确认符合要求的附件。请告诉我课程或资料名称，或提供网站里的资料页链接。',clarify:true,concise:true,
   }
   return {
-    retry:'已读取页面但任务尚无核验证据。请根据当前正文调用browser.verify，或在授权内继续观察、导航或请求补充信息，证据不足不能假装查完。',
+    retry:'已读取页面但任务尚无核验证据。请根据当前fields调用browser.extract核对字段，或用browser.verify核对明确证据，或在授权内继续观察、导航或请求补充信息，证据不足不能假装查完。',
     reason:'已读取目标页面，但没有取得符合本次目标的核验证据，暂不能确认查询结论。没有保存私人正文或继续操作其他网站。',concise:false,
   }
 }

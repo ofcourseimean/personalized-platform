@@ -26,8 +26,11 @@ export function localBrowserTurn(text:string, channel:string, prepared:ReturnTyp
   if(chosen && (query||chosen.summary) && chosen.objective==='mail' && !chosen.clarification && chosen.origins.length===1 && !chosen.stages && !chosen.downloadAllowed && chosen.intent!=='review_form'){
     return async()=>{
       const session=localSession(goal,chosen,options)
-      const reply=query?await queryInbox(session,goal,query):(await queryUnreadTotal(session,goal)).reply
+      const result=query?{reply:await queryInbox(session,goal,query)}:await queryUnreadTotal(session,goal)
       session.guard()
+      if('unsupported' in result && result.unsupported && companion.provider.providerId!=='mock')
+        return {continueWith:chosen,mail:undefined}
+      const {reply}=result
       rememberBrowserTurn(chosen,companion,channel,goal)
       return reply
     }

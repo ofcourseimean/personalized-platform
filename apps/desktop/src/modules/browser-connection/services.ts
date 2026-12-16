@@ -146,13 +146,18 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
       guard()
       const expected = execution.observedLocation(request)
       if (!acceptsOrigin(request.origin) || !expected) throw browserNativeError('BROWSER_STALE:', 'managed_browser_request')
+      const prior = execution.extract(request)
       const fresh = await services.browserRead!({ kind: 'observe', origin: request.origin, tabId: request.tabId })
       const page = fresh.data as { observationId?: string; url?: string } | undefined
       if (fresh.verified !== true || !page?.observationId || page.url !== expected) throw browserNativeError('BROWSER_STALE:', 'managed_browser_request')
       guard()
       const evidence = execution.extract({ ...request, observationId: page.observationId })
-      if (evidence.excerpts.length) stageVerified = true
-      return evidence
+      // Never put local anchors (which can include adjacent private text)
+      // into a tool result, even when the caller will display it locally.
+      const stable = page.observationId!==request.observationId && evidence.excerpts.length>0 &&
+        evidence.anchor===prior.anchor && JSON.stringify(evidence.excerpts)===JSON.stringify(prior.excerpts)
+      stageVerified = stable
+      return { excerpts:stable?evidence.excerpts:[], truncated:evidence.truncated, fieldVerified:stable && request.fieldId!==undefined }
     },
     async browserCreatorActivity() {
       guard()
