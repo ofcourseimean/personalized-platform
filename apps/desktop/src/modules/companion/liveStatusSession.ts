@@ -26,9 +26,15 @@ export function continueLiveStatusTurn(message: string, companionName: string, c
   return `查询「${name}」现在是否开播`
 }
 
-export function rememberLiveStatusTarget(message: string, companionName: string, channel: string) {
+export function consumeLiveTarget(channel:string){
+  const target=targets.get(channel)
+  clearLiveStatusTarget(channel)
+  return target?.name
+}
+
+export function rememberLiveStatusTarget(message: string, companionName: string, channel: string, subject?:string) {
   const text = stripCompanionAddress(message, companionName)
-  const name = parseLiveStatusIntent(text)
+  const name = subject ?? parseLiveStatusIntent(text)
   if (!name && !needsLiveStatusTarget(text)) return
   clearLiveStatusTarget(channel)
   targets.set(channel, { name, timer: setTimeout(() => clearLiveStatusTarget(channel), 300_000) })

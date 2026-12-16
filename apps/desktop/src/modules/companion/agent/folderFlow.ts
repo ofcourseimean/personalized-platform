@@ -1,3 +1,4 @@
+import { referencesChoice } from './continuation'
 import type { CompanionComputerSettings } from '../../../domain/models'
 import type { AgentToolCall, AgentToolResult } from './types'
 import { fileCountAnswer } from '../replies/fileCount'
@@ -37,12 +38,18 @@ export function clearFolderChoice(channel: string) {
 }
 
 export function prepareFolderFlow(message: string, computer: CompanionComputerSettings, channel: string,
-  selection?: {subject:string;prefix?:string;documents?:boolean} | null) {
+  selection?: {subject:string;prefix?:string;documents?:boolean} | null, choice?:number) {
   const previous = choices.get(channel)
-  clearFolderChoice(channel)
+  if(choice===undefined)clearFolderChoice(channel)
   const policy = JSON.stringify([computer.enabled, computer.profile, computer.grants])
   if (selection) return new FolderFlow({ computer,channel,policy,name:selection.subject,
     count:selection.prefix ? {query:selection.prefix,...(selection.documents?{extensions:documents}:{})} : undefined })
+  if(choice!==undefined) {
+    if (!previous || previous.expires<=Date.now() || previous.policy!==policy ||
+      !previous.folders[choice-1] || !referencesChoice(message,choice))return
+    clearFolderChoice(channel)
+    return new FolderFlow({computer,channel,policy,name:'',path:previous.folders[choice-1].path,count:previous.count})
+  }
   const selected = /^(?:打开|就选|选|用)?\s*第\s*([1-5一二三四五])\s*(?:个|项)?(?:文件夹)?[。！!]?$/u.exec(message.trim())
   const sameFolder = /^(?:再)?打开(?:一下)?(?:刚才|上次)(?:的|那个)?(?:文件夹|目录)[。！!]?$/u.test(message.trim())
   if ((selected || sameFolder && previous?.folders.length === 1) && previous && previous.expires > Date.now() && previous.policy === policy) {

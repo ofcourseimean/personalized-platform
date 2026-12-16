@@ -63,7 +63,7 @@ export function turnContext(data:LibraryData,channel:string,message:string) {
     .reduce((text,{label,index})=>label?text.replace(new RegExp(label.replace(/[.*+?^$()|[\]\\{}]/gu,'\\$&'),'giu'),'[候选'+(index+1)+']'):text,message)
   const instruction=browser||folder||live||current||schedule?
     '\n本会话可续接的任务摘要 '+JSON.stringify(slots)+
-    '\n若本轮补充条件、选择候选或继续先前任务，返回 {"mode":"continue","task":"browser"}，task 只能选摘要中的 browser、transfer、folder、live 或 schedule。选网站、补充楼层属于 browser。若有待补充的定时任务，本轮仅回答执行时间或周期时用 {"mode":"continue","task":"schedule"}。明确放弃待续任务用 {"mode":"cancel"}。普通插话、独立新问题按新请求判断，不要擅自续接。': ''
+    '\n若本轮补充条件、选择候选或继续先前任务，返回 {"mode":"continue","task":"browser"}，task 只能选摘要中的 browser、transfer、folder、live 或 schedule。选网站、补充楼层属于 browser。选择列出的文件、设备或目录时在 continue 内增加 choice（从 1 开始，仅依据本轮明确序号或候选占位符，不能猜）。同一个主播再次查询用 continue 和 live，换人或补充昵称用新 live 并引用原话。若有待补充的定时任务，本轮仅回答执行时间或周期时用 {"mode":"continue","task":"schedule"}。明确放弃待续任务用 {"mode":"cancel"}。普通插话、独立新问题按新请求判断，不要擅自续接。': ''
   const active=()=>identities.get(channel)===generation
   function scheduleTurn(resume:boolean) {
     const previous=resume?draft:undefined

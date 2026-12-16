@@ -26,14 +26,22 @@ function filteredRead(prompt: string, goal: string) {
   const exclusions = parts.filter(part => /^(?:不用|不要|不必|无需|别)(?:查|看|搜).+/u.test(part))
   if (!exclusions.length || !exclusions.every(part => goal.includes(part))) return false
   const include = parts.filter(part => !exclusions.includes(part))
+  // The provider already classified the full goal as a read. Require a
+  // distinct, non-refusal clause, without prescribing its verb or word order.
   return include.every(isExecutableTurn) && clauses(goal).some(part =>
-    /查|看|搜|核对/u.test(part) && include.some(original => original.endsWith(part)))
+    !exclusions.includes(part) && /[\p{L}\p{N}]/u.test(part) && include.some(original => original.endsWith(part)))
 }
 
 export function readTurnIntent(raw: string, current: string, restore: (value: string) => string): TurnIntent {
   if (raw.length > 4200) return ordinary
   const value = JSON.parse(raw) as Record<string, unknown> | null
   const mode = value?.mode
+  if (!value || typeof mode !== 'string' || Array.isArray(value)) return ordinary
+  const fields = mode === 'device_run' ? ['action', 'goal', ...(value.action === 'find_file' ? ['folder'] : [])]
+    : mode === 'notifications' ? ['app', 'query'] : mode === 'choose_file' ? ['choice'] : []
+  // A clarification renders only a local capability hint. Drop any provider
+  // commentary, while rejecting unknown fields on executable proposals.
+  if (mode !== 'need_capability' && Object.keys(value).some(key => key !== 'mode' && !fields.includes(key))) return ordinary
   const text = (field: string, max: number) => {
     const item = value?.[field]
     return typeof item === 'string' && item.length <= max ? restore(item.trim()) : ''
@@ -52,7 +60,16 @@ export function readTurnIntent(raw: string, current: string, restore: (value: st
     return capability ? { mode, capability } : ordinary
   }
   if (mode === 'status') return { mode }
-  if (mode === 'notifications') return { mode, app: text('app', 60), query: text('query', 100) }
+  if (mode === 'notifications') {
+    const app = text('app', 60), query = text('query', 100)
+    // Invalid filters must not silently turn into "read every notification".
+    for (const [key, filter, max] of [['app',app,60], ['query',query,100]] as const) {
+      if (value[key] === undefined || value[key] === '') continue
+      if (!filter.replace(/[\s\p{P}]/gu,'') || filter.length > max || !current.toLowerCase().includes(filter.toLowerCase()))
+        return { mode:'need_capability', capability:'notifications' }
+    }
+    return { mode, app, query }
+  }
   if (mode === 'phone_task' || mode === 'resume_device' || mode === 'resume_phone' || mode === 'resume_query') return { mode }
   if (mode === 'choose_file' && Number.isInteger(value?.choice) && Number(value!.choice) >= 1 && Number(value!.choice) <= 12) {
     return { mode, choice: Number(value!.choice) }
@@ -65,7 +82,7 @@ export function readTurnIntent(raw: string, current: string, restore: (value: st
       const valid = (name: string) => !!name && name.length <= 255 && name !== '.' && name !== '..'
         && !/[\\/:*?"<>|\p{C}]/u.test(name) && current.includes(name)
       if (!valid(goal)) return ordinary
-      if (value?.folder !== undefined || /文件夹|目录/u.test(current)) {
+      if (value?.folder !== undefined || /文件夹|目录/u.test(current.replace(goal, ''))) {
         if (!valid(folder)) return { mode: 'need_capability', capability: 'find_file' }
         return { mode, action, goal: folder + '/' + goal }
       }
@@ -87,8 +104,12 @@ export function requestedOrdinal(text: string): number | undefined {
 }
 
 export function mentionsOrdinal(text: string, choice: number) {
+  text = text.normalize('NFKC')
+  if (!isExecutableTurn(text) || /不要|别选|不选|或者|同时|并且|然后|都要|比较|区别/u.test(text)) return false
   if (requestedOrdinal(text) === choice) return true
   const word = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'][choice - 1]
-  const explicit = [...text.matchAll(/第\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*(?:个|项|份|条|号)/gu)]
-  return explicit.length === 1 && (explicit[0][1] === String(choice) || explicit[0][1] === word)
+  const explicit = [...text.matchAll(/第\s*(\d+|[一二三四五六七八九十]+)|(?<![\p{L}\d])(\d+)(?![\p{L}\d])/gu)]
+  if (explicit.length !== 1 || !explicit[0][1]) return false
+  const token = explicit[0][1] ?? explicit[0][2]
+  return token === String(choice) || token === word
 }

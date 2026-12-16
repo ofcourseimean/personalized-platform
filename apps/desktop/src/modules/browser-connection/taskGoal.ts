@@ -4,7 +4,7 @@ import { creatorActivityTarget, type CreatorActivityTarget } from '../../domain/
 import { bilibiliReference } from '../../domain/liveStatusIntent'
 import { matchOperations } from '../../domain/operations/catalog'
 import type { CompanionData } from '../../domain/models'
-import { isMailHost } from './siteProfile'
+import { isMailHost, websiteRole } from './siteProfile'
 import { siteDirectory, type BrowserSiteCardData } from './siteDirectory'
 import { buildBrowserJourney, explicitlyRequestsJourney, namedBrowserCards, type BrowserJourneyStage } from './journeyPlan'
 import { explicitBrowserTargets } from './targets'
@@ -15,6 +15,7 @@ export { browserObjective, followedLiveIntent, type BrowserObjective } from './t
 export interface BrowserTaskGoal {
   /** In-memory continuation only. Never a submit permission. */
   localWorkflow?: 'booking'
+  list?: import('./workflows/listSelection').ListSelection
   inbox?: import('./workflows/mailDate').InboxQuery
   objective: BrowserObjective
   origins: string[]
@@ -71,7 +72,7 @@ export function bindBrowserSite(message: string, companion: CompanionData, card:
     && !requestsAttachment(message) && !['review','possible'].includes(classifyFormIntent(message))
   return { objective, origins: [origin], candidates: [origin], interactionAllowed, ...(entry && new URL(entry).pathname!=='/' ? {explicitPage:true} : {}), ...(downloadAllowed ? { downloadAllowed } : {}), ...(publicSearch ? { publicSearch: true } : {}) }
 }
-export function resolveBrowserTask(message: string, companion: CompanionData, proposed?: 'mail'|'page'): BrowserTaskGoal | undefined {
+export function resolveBrowserTask(message: string, companion: CompanionData, proposed?: BrowserObjective, creatorName?:string): BrowserTaskGoal | undefined {
   message = stripCompanionAddress(message, companion.name)
   const browser = companion.browser
   const sites = browser?.sites ?? []
@@ -80,7 +81,10 @@ export function resolveBrowserTask(message: string, companion: CompanionData, pr
   const namedCards = cards.filter(item => explicit.includes(item.card.origin) || !cards.some(other => other.match === item.match
     && other.index === item.index && explicit.includes(other.card.origin)))
   const onlyBilibili = [...explicit, ...namedCards.map(card => card.card.origin)].every(origin => bilibiliFamily.host.test(new URL(origin).hostname))
-  const creator = !parsed.invalid && onlyBilibili && creatorActivityTarget(message,
+  if(creatorName && (parsed.invalid || !onlyBilibili || explicit.length || !message.includes(creatorName) ||
+    families.some(f=>f!==bilibiliFamily && f.names.test(parsed.namesOnly))))
+    return {objective:'page',origins:[],candidates:[],clarification:'创作者查询与指定网站冲突，请核对昵称和目标网站。'}
+  const creator = creatorName ? {name:creatorName} : !proposed && !parsed.invalid && onlyBilibili && creatorActivityTarget(message,
     sites.some(site => bilibiliSetupSites.includes(site) || bilibiliCreatorSites.some(origin => origin === site)))
   if (creator) {
     const candidates = creator.uid ? [bilibiliCreatorSites[1]] : [...bilibiliCreatorSites]
@@ -101,6 +105,11 @@ export function resolveBrowserTask(message: string, companion: CompanionData, pr
   const namedProfiles=companion.browser?.profiles?.filter(profile=>profile.label&&profile.label.length>=2&&message.toLocaleLowerCase().includes(profile.label.toLocaleLowerCase()))??[]
   const combined = [...new Set([...parsed.positions, ...namedCards.map(({ card, index }) => [card.origin,index] as const)]
     .sort((a,b) => a[1] - b[1]).map(([origin]) => origin))]
+  if((objective==='followed_live'||objective==='updates') &&
+    (namedCards.some(({card})=>!bilibiliFamily.host.test(new URL(card.origin).hostname)) ||
+      namedFamilies.some(family=>family!==bilibiliFamily) || parsed.paths.size>0)){
+    return {objective,origins:[],candidates:[],clarification:'所选的关注列表与指定网站或页面不一致，请指定一个查询目标。'}
+  }
   const multiple = ['page','mail'].includes(objective) && explicitlyRequestsJourney(message) && combined.length > 1
   if (multiple) {
     const ambiguous = namedCards.some(({ card, index, match }) => namedCards.some(other => other.index === index && other.match === match && other.card.origin !== card.origin)
@@ -135,6 +144,8 @@ export function resolveBrowserTask(message: string, companion: CompanionData, pr
     return namedFamilies.length ? namedFamilies.some(family => family.host.test(host)) : objective === 'mail'
   })
   if (!explicit.length && !candidates.length && objective !== 'updates') candidates = [...new Set(learned.filter(site => !namedFamilies.length || namedFamilies.some(family => family.host.test(new URL(site).hostname))))]
+  if (proposed==='mail' && candidates.some(origin=>websiteRole(origin,browser?.profiles?.find(p=>p.origin===origin))!=='mail'))
+    return {objective,origins:[],candidates:[],clarification:'指定网站未标为邮箱，请核对邮箱站点。'}
   if (objective === 'followed_live') candidates = [...bilibiliBrowserSites]
   if (implicitBilibiliPage) {
     candidates = candidates.filter(origin => !bilibiliLiveApiOrigins.includes(origin))
@@ -143,7 +154,7 @@ export function resolveBrowserTask(message: string, companion: CompanionData, pr
     else if (/(?:B\s*站|哔哩哔哩|bilibili)(?:的)?动态(?:页)?/iu.test(message)) candidates = ['https://t.bilibili.com']
   }
   const privateCue = /(?:浏览器|Edge|已登录|我的|我关注|账号|账户|私人|通知|订单|收藏|邮箱)/iu.test(message)
-  if(objective==='page'&&/(?:公开|匿名|全站|热门|推荐|新闻)/u.test(message)&&!privateCue)return
+  if(!proposed&&objective==='page'&&/(?:公开|匿名|全站|热门|推荐|新闻)/u.test(message)&&!privateCue)return
   if(objective==='page'&&!explicit.length&&!candidates.length&&!namedFamilies.length&&privateCue){
     // Metadata-only choice, never visit websites to discover which account.
     candidates=sites.filter(site=>companion.browser?.profiles?.some(profile=>profile.origin===site&&profile.role==='general'))

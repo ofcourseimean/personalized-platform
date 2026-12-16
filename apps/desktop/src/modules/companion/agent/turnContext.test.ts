@@ -124,7 +124,7 @@ it.each(['查看一下我的邮箱昨天有收到邮件吗','昨儿有信进来�
   vi.useFakeTimers({toFake:['Date']})
   vi.setSystemTime(new Date('2026-12-16T03:00:00Z'))
   const inbox={start:'2026-12-15',end:'2026-12-15',answer:'exists',unread:false}
-  generate.mockResolvedValueOnce(plan({...mail,inbox})).mockResolvedValueOnce(plan(resume))
+  generate.mockResolvedValueOnce(plan({...mail,inbox})).mockResolvedValueOnce(plan(text.startsWith('查看')?resume:{...resume,list:{ordinal:1}}))
   let revision=0
   invoke.mockImplementation(async(name,{request})=>{
     if(name==='managed_browser_configure')return {enabled:true,mode:'background',epoch:2}
@@ -161,4 +161,52 @@ it('offers inbox verification after a site-only decision and keeps results local
   })
   expect(await sendCompanionTurn('查看一下我的邮箱昨天有收到邮件吗',options)).toContain('有，2026-12-15')
   expect(JSON.stringify(generate.mock.calls)).not.toContain('私密通知')
+})
+
+function mockRows(){
+  let revision=0
+  invoke.mockImplementation(async(name,{request})=>{
+    if(name==='managed_browser_configure')return {enabled:true,mode:'background',epoch:2}
+    if(name==='managed_browser_workflow')return {rows:[
+      {mail:true,folder:'other',sender:'别处',title:'不应采用',unread:true},
+      {mail:true,folder:'inbox',sender:'甲',title:'已读通知',knownRead:true,unread:false},
+      {mail:true,folder:'inbox',sender:'乙',title:'私密乙标题',unread:true},
+      {mail:true,folder:'inbox',sender:'丙',title:'私密丙标题',unread:true},
+    ]}
+    return {verified:true,origin,privateBrowser:true,data:['ensure','tabs'].includes(request.kind)?[{tabId:5}]:{
+      tabId:5,origin,url:origin+'/',observationId:'revision'+(++revision),text:'未读邮件（2）',controls:[]}}
+  })
+}
+
+it('carries the actual list filter through relative positions and repeats',async()=>{
+  mockRows()
+  generate.mockResolvedValueOnce(plan({...mail,list:{ordinal:1,unread:true}}))
+    .mockResolvedValueOnce(plan({...resume,list:{ordinal:'next'}}))
+    .mockResolvedValueOnce(plan({...resume,repeat:true}))
+    .mockResolvedValueOnce(plan({...resume,list:{ordinal:'previous'}}))
+  expect(await sendCompanionTurn('哪封还躺着没点过？从最上面开始',options)).toContain('私密乙标题')
+  expect(await sendCompanionTurn('往后挪一格呢',options)).toContain('私密丙标题')
+  expect(await sendCompanionTurn('还是刚才那个，再来一遍',options)).toContain('私密丙标题')
+  expect(await sendCompanionTurn('退回一格吧',options)).toContain('私密乙标题')
+  expect(JSON.stringify(generate.mock.calls)).not.toContain('私密')
+  expect(JSON.stringify(useLibraryStore.getState().data.companion.messages)).not.toContain('私密')
+})
+it('offers a local list verifier when the first plan only specifies the mailbox',async()=>{
+  mockRows()
+  generate.mockResolvedValueOnce(plan(mail)).mockImplementationOnce((request:AgentModelRequest)=>{
+    expect(request.tools.map(tool=>tool.name)).toContain('browser.query_mail_rows')
+    return {type:'tool_call',call:{id:'rows',name:'browser.query_mail_rows',arguments:{ordinal:2,unread:true}}}
+  })
+  expect(await sendCompanionTurn('没点过的信里排在头一封后面的是啥',options)).toContain('私密丙标题')
+  expect(JSON.stringify(generate.mock.calls)).not.toContain('私密')
+})
+it.each([{ordinal:37,unread:false},{ordinal:1,unread:false,origin},{ordinal:1,limit:11,unread:true}])('rejects invalid list selection %#',async list=>{
+  generate.mockResolvedValueOnce(plan({...mail,list}))
+  await sendCompanionTurn(goal,options)
+  expect(invoke).not.toHaveBeenCalled()
+})
+it('accepts a model status decision without requiring the old exact phrase',async()=>{
+  generate.mockResolvedValueOnce(plan({mode:'browser_status'})).mockResolvedValue(chat)
+  await sendCompanionTurn('小鱼连得上自己的网页环境不',options)
+  expect(invoke.mock.calls.map(([name])=>name)).toEqual(['managed_browser_configure'])
 })

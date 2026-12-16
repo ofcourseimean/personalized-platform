@@ -88,7 +88,7 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
     return { phase: 'waiting', browserInterruption: 'target', answer: '尚未识别出可在目标设备执行的操作，请补充具体目标。' }
   }
   // Never ask local browser matching to reinterpret an unrelated model decision.
-  const browserGoal = chosen || intent?.mode === 'browser' ? message : ''
+  const browserGoal = chosen ? message : ''
   const services = createLiveCompanionApplicationServices(data, access, requestPrivacyReview, signal, browserGoal, chosen)
   const browser = services.browserTaskGoal
   if (action === 'browser_query' && browser?.downloadAllowed) {

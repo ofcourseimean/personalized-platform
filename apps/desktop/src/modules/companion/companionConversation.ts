@@ -124,7 +124,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
   const intent = chosenSite ? undefined : entry.intent
   const localAction = !intent && !chosenSite && !folderFlow ? resolveDirectAction(taskText, registry.definitions(), data.companion.name) : undefined
   if (!folderFlow && (!localAction || !localRitualTools.has(localAction.name))) assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
-  const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled || (intent && intent.mode!=='browser') ? '' : taskText, chosenSite)
+  const services = createLiveCompanionApplicationServices(data, access, options.requestPrivacyReview, options.signal, scheduled || intent ? '' : taskText, chosenSite)
   const browserDelivery = requestedDelivery ? prepareBrowserDelivery(requestedDelivery, services.browserTaskGoal) : undefined
   const formGoal = prepared?.chosenTask || prepared?.resolvedFromClarification ? taskText : userText
   const formIntent = classifyFormIntent(stripCompanionAddress(formGoal, data.companion.name))
@@ -231,7 +231,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
     else if (!formTurn && !scheduled && !folderFlow && !browserDelivery && !services.browserTaskGoal?.stages && !result.browserActionUncertain) offerOperationTraining(clean, result)
     const askingForStreamer = result.execution.phase === 'clarifying' && needsLiveStatusTarget(stripCompanionAddress(clean, data.companion.name))
     if (!operation && !options.signal?.aborted && (askingForStreamer || result.audit.some(entry => entry.toolName === 'web.live_status' || entry.toolName === 'web.search'))) {
-      rememberLiveStatusTarget(clean, data.companion.name, taskChannel)
+      rememberLiveStatusTarget(clean, data.companion.name, taskChannel,intent?.mode==='live'?intent.subject:undefined)
     }
     const browserTask = services.browserTaskGoal
     if(data.companion.operationLearning?.enabled!==false&&prepared?.resolvedFromClarification&&browserTask?.origins.length===1&&result.audit.some(item=>item.toolName==='browser.verify'&&item.resultStatus==='success')){

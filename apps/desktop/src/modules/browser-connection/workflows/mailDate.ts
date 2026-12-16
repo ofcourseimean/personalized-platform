@@ -36,6 +36,7 @@ export type InboxQuery = {
   unread:boolean
   sender?:string
   subject?:string
+  limit?:number
   ordinal?:number
 }
 

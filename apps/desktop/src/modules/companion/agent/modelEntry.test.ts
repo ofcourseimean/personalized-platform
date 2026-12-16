@@ -89,7 +89,7 @@ it('restricts scheduling to the task registry, even without an old schedule patt
   await sendCompanionTurn('等下个礼拜到了，再给我念一下日程',options)
   expect(generate.mock.calls[1][0].tools.map((t:{name:string})=>t.name)).toEqual(['task.create'])
 })
-it('can route a fresh seat request when its verb has no matching local phrase',async()=>{
+it.each(['二楼','我想坐二楼，麻烦啦'])('routes a seat request with the floor reply %s',async detail=>{
   generate.mockResolvedValueOnce(route({mode:'seat',action:'book'}))
   expect(await sendCompanionTurn('给我在文科图书馆留个座儿',options)).toContain('几楼')
   expect(invoke).not.toHaveBeenCalled()
@@ -99,7 +99,7 @@ it('can route a fresh seat request when its verb has no matching local phrase',a
     return {state:'existing'}
   })
   generate.mockResolvedValueOnce(route({mode:'continue',task:'browser'}))
-  expect(await sendCompanionTurn('二楼',options)).toContain('已有预约')
+  expect(await sendCompanionTurn(detail,options)).toContain('已有预约')
   expect(generate).toHaveBeenCalledTimes(2)
 })
 it('prevents a bad or rejected model decision from dispatching a local file action',async()=>{
@@ -178,4 +178,27 @@ it('does not consume a candidate on chat and never sends the filename to routing
   expect(await sendCompanionTurn('数学-3-解析.pdf',options)).toContain('未确认发送')
   expect(JSON.stringify(generate.mock.calls[3][0])).not.toMatch(/数学-3|LOCAL-PHONE|LOCAL-KEY/)
   expect(permission.mock.calls[0][0].call.arguments.path).toContain('解析.pdf')
+})
+
+it.each([
+  ['两份之中我要的是第二份，麻烦了',2,true],
+  ['两份之中我要的是第二份，麻烦了',1,false],
+  ['不要第二份',2,false],
+  ['第一个或第二个',1,false],
+  ['第二十份',2,false],
+] as const)('checks each displayed choice locally %s %i',async(message,choice,allowed)=>{
+  search.mockResolvedValue({hits:[entry('数学-3.docx'),entry('数学-3-解析.pdf')],complete:true})
+  generate.mockResolvedValueOnce(route(transfer)).mockResolvedValueOnce(route({mode:'continue',task:'transfer',choice}))
+  expect(await sendCompanionTurn(text,options)).toContain('哪份文件')
+  await sendCompanionTurn(message,options)
+  expect(permission).toHaveBeenCalledTimes(allowed?1:0)
+  if(allowed)expect(permission.mock.calls[0][0].call.arguments.path).toContain('解析.pdf')
+  expect(read).not.toHaveBeenCalled()
+  expect(client.offer).not.toHaveBeenCalled()
+})
+it('allows literal file titles while retaining refusal checks',()=>{
+  const query='翻译目录.docx'
+  const plan={mode:'transfer',device:'手机',query}
+  expect(validateIntent(plan,'发到手机的是'+query,definitions)).toMatchObject({mode:'transfer'})
+  expect(validateIntent(plan,'不要发到手机的是'+query,definitions)).toBeUndefined()
 })

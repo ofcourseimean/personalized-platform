@@ -55,11 +55,17 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
   assertAllowed()
   const resolve = (plan?:TurnPlan, site?:ReturnType<typeof modelBrowserTask>) => {
     if(plan && plan.mode!=='browser')return {site:undefined,intent:plan}
-    const chosen=site??(plan?.mode==='browser'?modelBrowserTask(message,data.companion,plan.objective):undefined)
-    if(plan?.mode==='browser' && plan.inbox && chosen) {
+    if(plan?.mode==='browser' && plan.creator && site)
+      return {site:undefined,intent:{mode:'clarify' as const,question:'请确认要查的 B 站创作者昵称。'}}
+    const chosen=site??(plan?.mode==='browser'?modelBrowserTask(message,data.companion,plan.objective,plan.creator):undefined)
+    if(plan?.mode==='browser' && plan.objective==='mail' && chosen && chosen.objective!=='mail')
+      return {site:undefined,intent:{mode:'clarify' as const,question:'所选网站不是邮箱，请指定要查询的邮箱。'}}
+    if(plan?.mode==='browser' && (plan.objective==='followed_live'||plan.objective==='updates') && chosen && chosen.objective!==plan.objective)
+      return {site:undefined,intent:{mode:'clarify' as const,question:'网站与查询目标不一致，请明确要查看的列表。'}}
+    if(plan?.mode==='browser' && (plan.inbox||plan.list) && chosen) {
       if(chosen.objective!=='mail'||chosen.stages||chosen.downloadAllowed||chosen.intent==='review_form')
         return {site:undefined,intent:{mode:'clarify' as const,question:'请指定要查询的邮箱。'}}
-      return {site:{...chosen,inbox:plan.inbox},intent:undefined}
+      return {site:{...chosen,inbox:plan.inbox,list:plan.list},intent:undefined}
     }
     return {site:chosen,intent:chosen?undefined:plan}
   }

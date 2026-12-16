@@ -1,7 +1,6 @@
-import { parseLiveStatusIntent } from '../../../domain/liveStatusIntent'
 import type { LibraryData } from '../../../domain/models'
 import type { CompanionTurnOptions } from '../companionConversation'
-import { continueLiveStatusTurn } from '../liveStatusSession'
+import { consumeLiveTarget,continueLiveStatusTurn } from '../liveStatusSession'
 import { forgetBrowserTurn,prepareBrowserTurn } from '../../browser-connection/taskSession'
 import { localBrowserTurn } from '../../browser-connection/workflows/turn'
 import { parseBrowserDelivery } from '../../browser-connection/deliveryPlan'
@@ -50,15 +49,18 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
     const canResume=next && context.slots[next]
     const scheduleTurn=(plan?.mode==='schedule' || plan?.mode==='clarify' && plan.missing==='time' ||
       next==='schedule' && canResume) ? context.scheduleTurn(next==='schedule') : undefined
-    const choice=fallback||next==='transfer'&&canResume ? prepareTransferTurn(directText,channel,options,null):undefined
-    let folderFlow=!choice&&(fallback||next==='folder'&&canResume)?prepareFolderFlow(userText,companion.computer,channel,null):undefined
+    const follow=plan?.mode==='continue'?plan:undefined
+    const selected=follow?.task==='folder'||follow?.task==='transfer'?follow.choice:undefined
+    const liveSubject=next==='live'&&canResume?consumeLiveTarget(channel):undefined
+    const choice=fallback||next==='transfer'&&canResume ? prepareTransferTurn(directText,channel,options,null,selected):undefined
+    let folderFlow=!choice&&(fallback||next==='folder'&&canResume)?prepareFolderFlow(userText,companion.computer,channel,null,selected):undefined
     const resolvedText=scheduleTurn?.messages ? [...scheduleTurn.messages,userText].join('\n补充执行条件：') :
-      !choice&&!folderFlow&&(fallback||next==='live'&&canResume)
+      !choice&&!folderFlow&&fallback
       ?continueLiveStatusTurn(userText,companion.name,channel):userText
     const selectingSite=!!context.slots.browser?.choices && (plan?.mode==='browser'||!!routing?.site)
     const prepared=resuming?{message:userText,resolvedFromClarification:false,chosenTask:resuming}:
       !choice&&!folderFlow&&(fallback||selectingSite||next==='browser'&&canResume)
-        ?prepareBrowserTurn(resolvedText,companion,channel,selectingSite?'choice':next?'continue':'local'):undefined
+        ?prepareBrowserTurn(resolvedText,companion,channel,selectingSite?'choice':next?'continue':'local',follow?.task==='browser'?follow:undefined):undefined
     const clean=prepared?.message??resolvedText
     const continuing=!!prepared?.chosenTask || !!prepared?.booking || clean!==userText
     const ordinal=fallback && !continuing && !choice && !folderFlow &&
@@ -72,7 +74,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
       transfer=async()=>'已清除本次对话的待续任务。已发出的操作请在任务记录中核对。'
     }else if(!fallback && context.text!==directText && next!=='transfer'){
       transfer=async()=>'文件候选仍保留在本机。要继续发送，请回复对应的序号。'
-    }else if(next && !choice && !folderFlow && !continuing){
+    }else if(next && !choice && !folderFlow && !continuing && !liveSubject && !scheduleTurn?.messages){
       transfer=async()=>'没有能与这条回复对应的待续任务。请补充原目标或重新选择。'
     }else if(plan?.mode==='folder'||plan?.mode==='count'){
       folderFlow=prepareFolderFlow(userText,companion.computer,channel,plan)
@@ -97,7 +99,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
       (!data.settings.trust.retainConversationHistory || !data.settings.trust.shareRecentConversation)){
       intent={...plan,question:'当前未开启历史对话续接。请把要做的事和具体执行时间写在同一条消息里。'}
     }else if(next==='live'){
-      const subject=parseLiveStatusIntent(resolvedText)
+      const subject=liveSubject
       intent=subject?{mode:'live',subject}:{mode:'clarify',question:'请补充要查询的主播昵称。'}
     }else if(ordinal)intent={mode:'chat'}
     else if(plan?.mode==='browser_status')intent={mode:'read',tools:['browser.status']}

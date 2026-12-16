@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSeedLibrary } from '../../domain/seed'
-import { bilibiliSetupSites, normalizeBrowser } from '../../domain/browser'
+import { bilibiliCreatorSites,bilibiliSetupSites, normalizeBrowser } from '../../domain/browser'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { sendCompanionTurn } from '../companion/companionConversation'
 import type { AgentModelRequest } from '../companion/agent/types'
@@ -134,17 +134,39 @@ describe('website purpose choices through companion chat', () => {
     expect(calls.native).not.toHaveBeenCalled()
   })
 
-  it('routes the follow list once without sending the list to the model', async () => {
+  it.each([
+    ['现在B站有谁开播',{mode:'browser'}],
+    ['我的关注里面哪几位此刻亮着直播灯？',{mode:'browser',objective:'followed_live'}],
+  ] as const)('routes the follow list privately %s', async (message, route) => {
     setup([...bilibiliSetupSites])
-    calls.generate.mockResolvedValueOnce(response({route:{mode:'browser'}}))
+    calls.generate.mockResolvedValueOnce(response({route}))
     calls.native.mockImplementation(async (name, args) => {
       if (name === 'managed_browser_configure') return { epoch: 4 }
       expect(args.request.kind).toBe('followed_live')
       return { verified: true, data: { loggedIn: true, complete: true, rooms: [{ name: '测试主播', roomId: 18, liveStatus: 1 }] } }
     })
-    expect(await sendCompanionTurn('现在B站有谁开播')).toContain('测试主播')
+    expect(await sendCompanionTurn(message)).toContain('测试主播')
     expect(calls.generate).toHaveBeenCalledOnce()
-    expect(calls.generate.mock.calls[0][0]).toMatchObject({context:{page:'intent-routing'},tools:[]})
+    expect(calls.generate.mock.calls[0][0]).toMatchObject({tools:[]})
+  })
+
+  it('binds the quoted creator without re-parsing a stock question',async()=>{
+    setup([...bilibiliCreatorSites])
+    calls.generate.mockResolvedValueOnce(response({route:{mode:'browser',objective:'page',creator:'测试作者'}}))
+    calls.native.mockImplementation(async(name,args)=>{
+      if(name==='managed_browser_configure')return {epoch:4}
+      expect(name).toBe('managed_browser_creator_activity')
+      expect(args).toMatchObject({name:'测试作者'})
+      return {verified:true,data:{status:'found',name:'测试作者',published:'昨天',text:'测试原文',profileUrl:'https://space.bilibili.com/123/dynamic'}}
+    })
+    expect(await sendCompanionTurn('B站测试作者刚冒泡说了点啥')).toContain('测试原文')
+    expect(calls.generate).toHaveBeenCalledOnce()
+  })
+  it.each(['这位作者发了什么','测试作者在 https://example.com/ 说了什么'])('rejects invented names and conflicting targets %s',async message=>{
+    setup([...bilibiliCreatorSites])
+    calls.generate.mockResolvedValueOnce(response({route:{mode:'browser',objective:'page',creator:'测试作者'}}))
+    await sendCompanionTurn(message)
+    expect(calls.native).not.toHaveBeenCalled()
   })
 
   it('preserves the exact public live-room opener when semantic routing is enabled', async () => {

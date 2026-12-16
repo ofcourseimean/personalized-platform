@@ -1,4 +1,4 @@
-import { inboxTool } from '../../browser-connection/workflows/inboxTool'
+import { inboxTool,listTool } from '../../browser-connection/workflows/inboxTool'
 import { reconsiderObservation } from './reconsiderObservation'
 import { browserAdvisor } from '../../browser-connection/vision/session'
 import { controlDecision } from './decisionControl'
@@ -73,7 +73,7 @@ export interface RunAgentInput {
   browserDelivery?: AgentToolCall
   localBrowserReview?: boolean
   mail?: MailPlanner
-  verifyInbox?:(raw:unknown)=>Promise<string>
+  verifyInbox?:(raw:unknown,rows?:boolean)=>Promise<string>
 }
 
 function toolResultMessage(call: AgentToolCall, result: AgentToolResult): AgentMessage {
@@ -211,7 +211,7 @@ export async function runAgent(input: RunAgentInput) {
   messages.push({ role: 'system', content: PUBLIC_READ_PROMPT })
   if (liveRoomFlow?.unavailableReply) return finishLocal(liveRoomFlow.unavailableReply)
   const browserBlock = (name: string) => input.services.assertBrowserAuthority && !browserTask && input.operation?.scope !== 'browser'
-    ? unboundBrowserToolBlock(command, name) : undefined
+    ? unboundBrowserToolBlock(command, name,plan?.mode==='read' && plan.tools.includes('browser.status')) : undefined
   const browserCheck: AgentToolCall | undefined = !input.operation && !browserTask && input.registry.lookup('browser.status') &&
     ((!plan && isBrowserConnectionCheck(command)) || (plan?.mode==='read' && plan.tools.length===1 && plan.tools[0]==='browser.status'))
     ? { id: `browser-check-${crypto.randomUUID()}`, name: 'browser.status', arguments: {} } : undefined
@@ -221,7 +221,7 @@ export async function runAgent(input: RunAgentInput) {
   const adaptive = new AdaptiveTurn(experience ? undefined : plan,toolDefinitions,Boolean(browserFlow && !input.operation && !formTurn))
   if(browserFlow&&!formTurn&&input.localBrowserReview)advisor=await browserAdvisor(input,messages,guard,session.id,audit)
   const canQueryInbox=()=>input.verifyInbox && browserFlow?.requiresVerification && !browserFlow.observationOnly && !actionUncertain
-  if(input.verifyInbox)messages.push({role:'system',content:'按收件日期查信时优先调用 browser.query_inbox，由本机读取和核对日期。未读总数不能回答收件时间，不必反复点击收件箱。'})
+  if(input.verifyInbox)messages.push({role:'system',content:'按邮件列表位置或未读顺序查信时使用 browser.query_mail_rows，按收件日期查信时优先调用 browser.query_inbox，由本机读取和核对日期。未读总数不能回答收件时间，不必反复点击收件箱。'})
   const assistance = () => browserFlow?.observationOnly || publicReads.active && !browserFlow ? undefined : adaptive.definition(modelToolDefinitions)
   if (browserFlow || plan?.mode==='read' || plan?.mode==='act') messages.push({role:'system',content:requestPrompt})
   if (input.mail) messages.push({role:'system',content:'请根据当前布局定位邮件列表。只使用最新观察的控件，支持收件箱、未读、邮件列表、筛选、滚动和刷新。导航后程序将在本机核验顺序、未读状态与邮件字段，核验成功即结束。不要点击具体邮件或猜测标题，计数和文件夹都不是邮件。找不到列表时请求补充入口。'})
@@ -264,7 +264,7 @@ export async function runAgent(input: RunAgentInput) {
       const available = modelToolDefinitions.filter(tool => publicSite ? publicSite.allowsTool(tool.name) : !verificationOnly(tool.name) && publicReads.allows(tool) && browserReads.allows(tool))
       const support = assistance()
       if (support) available.push(support)
-      if(canQueryInbox())available.push(inboxTool)
+      if(canQueryInbox())available.push(inboxTool,listTool)
       const visual=!browserFlow?.observationOnly?advisor?.vision?.tool(adaptive.view):undefined
       if(visual)available.push(visual)
       const buffer = intentExecution.pending || formTurn || !!input.mail || !!browserFlow?.requiresVerification ||
@@ -332,9 +332,9 @@ export async function runAgent(input: RunAgentInput) {
     toolSteps += 1
     toolAttempted = true
     const call = response.call
-    if(call.name===inboxTool.name && canQueryInbox() && input.verifyInbox){
+    if((call.name===inboxTool.name||call.name===listTool.name) && canQueryInbox() && input.verifyInbox){
       guard()
-      return finishLocal(await withCancellation(input.verifyInbox(call.arguments),input.signal),true)
+      return finishLocal(await withCancellation(input.verifyInbox(call.arguments,call.name===listTool.name),input.signal),true)
     }
     const control=await controlDecision(call,{adaptive,intent:intentExecution,advisor,allowRequest:!!assistance(),
       observeOnly:!!browserFlow?.observationOnly,tools:modelToolDefinitions,messages,signal:input.signal})

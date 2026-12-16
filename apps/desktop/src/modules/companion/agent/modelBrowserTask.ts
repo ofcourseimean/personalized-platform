@@ -6,9 +6,9 @@ import { explicitBrowserTargets } from '../../browser-connection/targets'
 
 // Only called after a browser decision. Old clients can omit the objective.
 // The task resolver binds destinations and still enforces exact URLs and grants.
-export function modelBrowserTask(message:string, companion:CompanionData, objective?:'mail'|'page') {
-  const task=resolveBrowserTask(message,companion,objective)
-  if(task)return task
+export function modelBrowserTask(message:string, companion:CompanionData, objective?:BrowserTaskGoal['objective'],creator?:string) {
+  const task=resolveBrowserTask(message,companion,objective,creator)
+  if(task||objective)return task
   return resolveBrowserTask(message,companion, /邮箱|邮件|收件箱|inbox|email/iu.test(message)?'mail':'page')
 }
 

@@ -14,9 +14,9 @@ const parameterInstruction = '本次参数未通过现场控件或用户原话�
 const budgetInstruction = '本轮页面操作预算已用完。请核验现有证据，证据不足时说明结果仍待核对。'
 type BrowserFlowStep = { nextCall?: AgentToolCall; reconsider?: AgentToolCall; reply?: string; instruction?: string; interruption?: BrowserInterruption }
 
-export function unboundBrowserToolBlock(message: string, name: string) {
+export function unboundBrowserToolBlock(message: string, name: string, statusRequested=false) {
   if (!name.startsWith('browser.')) return
-  if (name === 'browser.status' && isBrowserConnectionCheck(message)) return
+  if (name === 'browser.status' && (statusRequested || isBrowserConnectionCheck(message))) return
   return /(?:开播|直播|在播)/u.test(message)
     ? '你想查哪位主播？告诉我直播昵称就可以。'
     : '请告诉我要查看的网站和需要查询的内容。'

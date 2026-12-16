@@ -35,10 +35,11 @@ function plainRows(page: Page, mail:boolean): Item[] {
 }
 export async function queryList(session:LocalSession, goal:string, mail:boolean, snapshotOnly?:Snapshot):Promise<string | {reply:string}> {
   const {origin,read}=session
-  const unread=mail && /未读/u.test(goal)
-  const limit=/前([一二三四五六七八九十\d]+)封/u.exec(goal)
-  const count=limit ? Math.min(10,position('第'+limit[1]+'封')) : /列出/.test(goal) ? 5 : 1
-  const index=position(goal)-1
+  const slice=session.task?.list
+  const unread=mail && (slice?.unread ?? /未读/u.test(goal))
+  const limit=!slice && /前([一二三四五六七八九十\d]+)封/u.exec(goal)
+  const count=slice?.limit ?? (limit ? Math.min(10,position('第'+limit[1]+'封')) : /列出/.test(goal) ? 5 : 1)
+  const index=(slice?.ordinal ?? position(goal))-1
   if(index<0 || index>35) {
     const reply='请指定当前列表中第 1 到 36 项。'
     return snapshotOnly ? {reply} : reply
@@ -51,7 +52,7 @@ export async function queryList(session:LocalSession, goal:string, mail:boolean,
   const line=(row:Item)=>[...new Set([row.sender,row.title || (!mail ? row.excerpt : ''),row.stamp].filter(Boolean).map(safe))].join(' · ')
   const rows=async(page:Page,tabId:number)=>{
     const current = (await session.request<{rows:Item[]}>({kind:'rows',origin,tabId,observationId:page.observationId})).rows
-    const candidates=mail ? current.filter(mailItem) : current
+    const candidates=mail ? current.filter(row=>row.folder!=='other' && mailItem(row)) : current
     const list=candidates.length ? candidates : plainRows(page,mail).filter(row=>!mail || mailItem(row))
     const onlyUnread=/^(?:仅看未读[（(]已选[）)]|当前筛选[：:]未读)$/mu.test(page.text) || filtered && /^未读列表$/mu.test(page.text)
     const items=list.filter(row=> (!unread || !row.knownRead && (row.unread || onlyUnread && row.title && row.sender)) && line(row))

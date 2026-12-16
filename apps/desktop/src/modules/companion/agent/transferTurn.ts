@@ -1,3 +1,4 @@
+import { referencesChoice } from './continuation'
 import { FILE_LIMIT } from '@yiyu/sync'
 import { moduleStatus } from '../../../domain/moduleAvailability'
 import { useLibraryStore } from '../../../state/useLibraryStore'
@@ -62,7 +63,7 @@ function inFolder(file: NativeFileEntry, folder?: string) {
 }
 
 // A choice is single-use, local to this chat lane and bound to the original device key.
-export function prepareTransferTurn(text: string, channel: string, options: Options, selection?: Target | null) {
+export function prepareTransferTurn(text: string, channel: string, options: Options, selection?: Target | null, choice?:number) {
   const previous = pending.get(channel)
   clearTransferTurn(channel)
   const target = selection === undefined ? outboundFile(text) : selection
@@ -71,8 +72,14 @@ export function prepareTransferTurn(text: string, channel: string, options: Opti
   if (previous.expires <= Date.now() || previous.client !== getActiveDeviceLink() || previous.policy !== policy())
     return ordinalIndex(text) === undefined ? undefined : async () => '上次的选择已失效，请重新指定文件和设备。'
   const labels = previous.files?.map(f => f.name) ?? previous.devices.map(p => p.name)
-  const index = ordinalIndex(text)
   const exact = labels.indexOf(clean(text))
+  if(choice!==undefined){
+    const selected=choice-1
+    if(selected>=labels.length || !(exact===selected && labels.lastIndexOf(clean(text))===selected ||
+        exact===-1 && referencesChoice(text,choice)))return async()=>prompt(channel,previous)
+    return ()=>execute(channel,options,previous.target,previous,selected)
+  }
+  const index = ordinalIndex(text)
   if (index === undefined && (exact < 0 || labels.lastIndexOf(clean(text)) !== exact)) {
     if (exact >= 0 || /^第[零一二三四五六七八九十0-9]+[份台个项部]?$/u.test(text.trim()))
       return async () => prompt(channel, previous)

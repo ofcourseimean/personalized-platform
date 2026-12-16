@@ -184,7 +184,7 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
       if (labels.length < 2) return
       publishRoute()
       return {
-        objective: existing?.objective ?? 'page', origins: [], candidates: choices.map(card => card.origin), siteChoice: true,
+        objective: choices.every(card=>card.role==='mail')?'mail':'page', origins: [], candidates: choices.map(card => card.origin), siteChoice: true,
         clarification: `你想用${labels.map(label => `「${label}」`).join('，还是')}？`,
       }
     }

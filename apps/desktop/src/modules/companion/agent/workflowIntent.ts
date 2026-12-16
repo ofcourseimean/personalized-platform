@@ -1,9 +1,10 @@
+import { continuation, type Continuation } from './continuation'
 import type { Target } from './transferChoices'
 
 // Routing may quote spans of this turn. It cannot supply a path, an identity,
 // browser origin, ticket, authorization, or a rewritten instruction.
 export type WorkflowIntent =
-  | { mode:'continue'; task:'browser'|'transfer'|'folder'|'live'|'schedule' }
+  | Continuation
   | { mode:'cancel' }
   | { mode:'file_lookup'; query:string; folder?:string }
   | { mode:'transfer'; target:Target }
@@ -29,7 +30,7 @@ export function workflowIntent(raw:Record<string,unknown>,text:string):WorkflowI
   const {mode,device,query,folder,action,subject,prefix,documents}=raw
   const size=Object.keys(raw).length
   if(mode==='cancel' && size===1)return {mode}
-  if(mode==='continue' && size===2 && (raw.task==='browser'||raw.task==='transfer'||raw.task==='folder'||raw.task==='live'||raw.task==='schedule'))return {mode,task:raw.task}
+  if(mode==='continue')return continuation(raw)
   if(mode==='browser_status' && size===1)return {mode}
   if(mode==='count' && size===4 && quotedName(subject,text) && quotedName(prefix,text,100) && typeof documents==='boolean')
     return {mode,subject,prefix,documents}
@@ -41,10 +42,11 @@ export function workflowIntent(raw:Record<string,unknown>,text:string):WorkflowI
     if(size===2 && !/文件夹|目录/u.test(command))return {mode,query}
     if(size===3 && quotedName(folder,text))return {mode,query,folder}
   }
+  const command=mode==='transfer' && quotedName(query,text) ? text.replace(query,'').replace(quotedName(folder,text)?folder:'','') : text
   if(/不要|不用|不需要|不必|别(?:再|给|帮|发|传|订|约)|不发|不传|取消|如果|假如|怎么|如何|为什么|举例|解释/u.test(text))return
   if(mode==='transfer' && quotedName(device,text,100) && quotedName(query,text) && device!==query){
-    if(/^我的?$/u.test(device) || /教程|翻译|示例|并且|然后|同时|再发|也发/u.test(text))return
-    if(size===3 && !/文件夹|目录/u.test(text))return {mode,target:{device,query}}
+    if(/^我的?$/u.test(device) || /教程|翻译|示例|并且|然后|同时|再发|也发/u.test(command))return
+    if(size===3 && !/文件夹|目录/u.test(command))return {mode,target:{device,query}}
     if(size===4 && quotedName(folder,text))return {mode,target:{device,query,folder}}
   }
   if(mode==='seat' && size===2 && (action==='book'||action==='preference') &&

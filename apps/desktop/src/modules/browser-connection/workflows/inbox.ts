@@ -29,6 +29,11 @@ function format(query:InboxQuery, rows:Item[], complete:boolean) {
   const item=(row:Item)=>[row.sender,row.title,row.stamp].filter(Boolean).map(safe).join(' · ')
   if(query.answer==='exists')return '有，'+date+' 收到了'+(query.unread||query.sender||query.subject?label:'邮件')+'。'
   if(query.answer==='count')return date+' 收到了'+(complete?'':'至少 ')+rows.length+' 封'+label+'。'
+  if(query.ordinal && query.limit && query.limit>1){
+    const start=query.ordinal-1
+    const selected=rows.slice(start,start+query.limit)
+    if(selected.length)return date+' 核实到的'+label+'如下。\n\n'+selected.map((row,i)=>'第'+(start+i+1)+'封 '+item(row)).join('\n\n')
+  }
   if(query.ordinal)return rows[query.ordinal-1] ? date+' 第'+query.ordinal+'封'+label+'是 '+item(rows[query.ordinal-1]) : '没能核实 '+date+' 的第'+query.ordinal+'封'+label+'。'
   return date+' 核实到的'+label+'如下。\n\n'+rows.slice(0,10).map(item).join('\n\n')
 }
@@ -80,7 +85,7 @@ export async function queryInbox(session:LocalSession,goal:string,query:InboxQue
       }
       const complete=seen.size===1 && reportedSize(page)===rows.length && dates.every(Boolean) &&
         rows.every(row=>(!query.unread||row.unread||row.knownRead)&&(!query.sender||row.sender)&&(!query.subject||row.title))
-      if(complete || found.length && query.answer==='exists' || query.ordinal && found.length>=query.ordinal)return format(query,found,complete)
+      if(complete || found.length && query.answer==='exists' || query.ordinal && found.length>=query.ordinal+(query.limit??1)-1)return format(query,found,complete)
       // The second observation invalidated the earlier control IDs.
       page=fresh.data
     }

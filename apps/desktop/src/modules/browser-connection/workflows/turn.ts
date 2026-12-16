@@ -31,7 +31,9 @@ export function localBrowserTurn(text:string, channel:string, prepared:ReturnTyp
       return reply
     }
   }
-  const task=localListTask(goal,companion,prepared?.chosenTask)
+  const task=chosen?.list && chosen.objective==='mail' && chosen.origins.length===1 && !chosen.clarification &&
+    !chosen.stages && !chosen.downloadAllowed && chosen.intent!=='review_form' ? chosen :
+    selection==='browser' && companion.provider.providerId!=='mock' ? undefined : localListTask(goal,companion,chosen)
   if (!task) return
   return async()=>{
     const session=localSession(goal,task,options)
