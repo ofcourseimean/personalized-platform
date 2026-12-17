@@ -1,3 +1,4 @@
+import { areaNote, namedAreas, normalizedArea } from './seat-areas.mjs'
 import { accountEvidence } from './account-evidence.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { graphicTarget } from './seat-graphics.mjs'
@@ -31,16 +32,23 @@ export async function pageFacts(page,site) {
       const values=new Set(nodes.filter(visible).map(node=>node.innerText.slice(0,150)))
       return values.size===1 ? [...values][0] : ''
     }
+    const activeSlots=[...document.querySelectorAll('.active')].filter(visible)
+      .flatMap(el=>el.innerText?.match(/\d{2}:\d{2}\s*[-~至—–]\s*\d{2}:\d{2}/gu)??[])
     return {
-      location:field('#libraryname'), day:field('#yuyuetime'), time:field('.current-book-time'),
+      activeSlots,location:field('#libraryname'), day:field('#yuyuetime'), time:field('.current-book-time'),
       text:document.body.innerText.slice(0,16000), graphic:!!document.querySelector('#floor canvas,.floor-area'),
     }
   },site)
   if (!view) throw Error('BROWSER_TAB_CHANGED')
   const account=await accountEvidence(page,site)
   if(page.url()!==url)throw Error('BROWSER_TAB_CHANGED')
-  return {account,heading:!!view.location,text:compact(view.text),name:compact(view.location??view.text),date:compact(view.day || view.time || (view.day===null?view.text:'')),
-    time:compact(view.time??view.text),graphic:view.graphic}
+  // The site renders today and tomorrow together. If both sources are
+  // present, slot() must see and reject any disagreement before a click.
+  const active=new Set(view.activeSlots.map(compact))
+  const time=view.time===null && !active.size ? view.text :
+    [view.time,...active].join(' ')
+  return {account,heading:!!view.location,text:compact(view.text),name:normalizedArea(compact(view.location??view.text)),date:compact(view.day || view.time || (view.day===null?view.text:'')),
+    time:compact(time),graphic:view.graphic}
 }
 
 function domTarget({site,stage,pattern,zone}) {
@@ -73,18 +81,18 @@ export async function navigate(page,site,stage,request) {
   const [,month,date]=day.split('-').map(Number)
   const pattern=stage==='day'?'^0?'+month+'月0?'+date+'日(?:今天|明天|星期.|周.|$)':
     stage==='floor'?'^'+levelPattern(floor)+'(?:空闲|空座|剩余|$)':'^'+(zone??'[A-Z]')+'区(?:空座|空闲|剩余|$)'
-  const params={site,stage,pattern,day,floor,zone}
+  const params={site,stage,pattern,day,floor,zone,aliases:namedAreas(request),note:areaNote}
   const before=page.url()
   let reason='unverified'
   const target=await waitEvidence(async()=>{
     if (!onSite(page,site) || page.url()!==before) throw Error('BROWSER_TAB_CHANGED')
     for(const read of stage==='day'?[domTarget]:[domTarget,graphicTarget]) {
       const handle=await page.evaluateHandle(read,params)
-      const info=await handle.evaluate(({node,id,zone,position,reason})=>({found:!!node,id,zone,position,reason}))
+      const info=await handle.evaluate(({node,id,zone,areaName,position,reason})=>({found:!!node,id,zone,areaName,position,reason}))
       if (info.found) return {handle,info,read}
       await handle.dispose()
       if (info.reason) reason=info.reason
-      if (reason==='ambiguous') return
+      if (info.reason==='ambiguous') return
     }
   })
   if (!target) return blocked(stage,reason)
@@ -94,7 +102,7 @@ export async function navigate(page,site,stage,request) {
     if (!node || page.url()!==before) return blocked(stage,'changed')
     const check=await page.evaluateHandle(read,params)
     try {
-      if (!await check.evaluate((fresh,prior)=>fresh.node===prior.node && fresh.id===prior.id && fresh.zone===prior.zone &&
+      if (!await check.evaluate((fresh,prior)=>fresh.node===prior.node && fresh.id===prior.id && fresh.zone===prior.zone && fresh.areaName===prior.areaName &&
           fresh.position?.x===prior.position?.x && fresh.position?.y===prior.position?.y,handle)) return blocked(stage,'changed')
     } finally { await check.dispose() }
     if(await accountEvidence(page,site)!=='active'||page.url()!==before)return blocked(stage,'account_changed')
@@ -106,6 +114,6 @@ export async function navigate(page,site,stage,request) {
       const destination=stage==='floor'?/\/seat2\/area\/(\d+)(?:\/|$)/.exec(url.pathname)?.[1]:url.searchParams.get('area')
       if(destination!==info.id)return blocked(stage,'changed')
     }
-    return {zone:info.zone}
+    return {zone:info.zone,areaName:info.areaName}
   } finally { await handle.dispose().catch(()=>{}) }
 }

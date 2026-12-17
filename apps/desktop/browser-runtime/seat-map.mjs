@@ -1,6 +1,6 @@
 // Self-contained document reader. A seat must have a verifiable identity and
 // a positive availability indicator. Pixels alone never invent a seat number.
-export function seatMap({site, floor, zone}) {
+export function seatMap({site, floor, zone, areaName=zone+'区', note}) {
   if (self.origin !== site || document.querySelector('input[type=password]')) return []
   const source = '[data-seat],[data-seat-no],[data-seat-number],[data-seat-id],area[alt],area[title],svg g,svg [aria-label],.seat,.seat-item,[role=gridcell],button,[title],[aria-label],img[alt],[onclick]'
   const clean = value => String(value ?? '').normalize('NFKC').replace(/\s+/gu,' ').trim()
@@ -23,9 +23,13 @@ export function seatMap({site, floor, zone}) {
           !/^\d{1,12}$/.test(el.dataset.no) || el.dataset.data.length>8192) continue
       try { native=JSON.parse(el.dataset.data) } catch { continue }
       if (!native || String(native.id)!==el.dataset.no || String(native.status)!=='1' ||
-          !/^F\d[A-Z]\d{2,4}$/.test(native.no) || native.area_name && clean(native.area_name)!==zone+'区') continue
+          !/^F\d[A-Z]\d{2,4}$/.test(native.no)) continue
+      const name=clean(native.area_name).replace(/\s/g,'')
+      const plain=note?name.replace(new RegExp(note+'$'),''):name
+      if ((name || areaName!==zone+'区') && plain!==areaName) continue
       binding=el.dataset.no
     }
+    if (!native && areaName!==zone+'区') continue
     const label = clean([native?.no,el.dataset.seatNo, el.dataset.seatNumber, el.dataset.seat, el.getAttribute('title'),
       el.getAttribute('alt'),el.getAttribute('aria-label'),el.textContent?.slice(0,160)].join(' ')).toUpperCase()
     const codes = [...new Set(label.match(/F\d[A-Z]\s*\d{2,4}(?!\d)/g)?.map(code=>code.replace(/\s/g,'')))]

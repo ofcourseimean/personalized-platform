@@ -1,7 +1,7 @@
 // Only on a temporary seat page. The floor drawing often says just "空闲",
 // with its name printed on the background image. Retain the geometry/name
 // pairs already used by this page's renderer, never the request or its body.
-export function watchFloorLayout(site) {
+export function watchFloorLayout({site,aliases,note}) {
   if (self !== top || self.origin !== site) return
   const area = /^\/(?:home\/)?web\/seat2?\/area\/(\d+)(?:\/day\/[\d-]+)?\/?$/.exec(location.pathname)
   if (!area) return
@@ -24,7 +24,8 @@ export function watchFloorLayout(site) {
         layouts = children.flatMap(child => {
           if (Number(child?.isValid) !== 1 || !/^\d{1,8}$/.test(child.id)) return []
           const name = String(child.name ?? '').normalize('NFKC').replace(/\s/g,'')
-          if (!/^(?:F\d|\dF|[一二三四五六七八九\d][层楼]|[A-Z]区)$/i.test(name)) return []
+          const plain=name.replace(new RegExp(note+'$'),'')
+          if (!/^(?:F\d|\dF|[一二三四五六七八九\d][层楼]|[A-Z]区)$/i.test(plain) && !Object.hasOwn(aliases,name)) return []
           const points = ['',2,3,4].map(i => [Number(child['point_x'+i]),Number(child['point_y'+i])])
           if (!points.flat().every(v => Number.isFinite(v) && v >= 0 && v <= 100)) return []
           return [{name, points, id:String(child.id), date:path[2]}]
@@ -37,7 +38,7 @@ export function watchFloorLayout(site) {
 // Runs inside the page. Never call a shape's event handler or accept any
 // coordinates supplied by the caller. Only rendered, non-overlapping polygons
 // on the active floor/zone canvas can yield a trusted pointer target.
-export function graphicTarget({site, stage, floor, zone, day}) {
+export function graphicTarget({site, stage, floor, zone, day, aliases, note}) {
   const host = document.getElementById('floor')
   const expected = stage === 'floor' ? 'seat' : 'seat2'
   if (self.origin !== site || !host?.querySelector('canvas') ||
@@ -72,33 +73,37 @@ export function graphicTarget({site, stage, floor, zone, day}) {
   }
   const chinese='零一二三四五六七八九'[floor]
   const level = new RegExp('^(?:F'+floor+'|'+floor+'F|['+floor+chinese+'][层楼])$','i')
-  const targets=[]
+  const targets=[], full=[]
   for (const shape of polygons) {
     const points=shape.style.pointList
     if (!shape.clickable || !points.every(([x,y])=>x>=0 && x<=box.width+1 && y>=0 && y<=box.height+1)) continue
     const text=String(shape.style.text??'').normalize('NFKC').replace(/\s/g,'')
     const count=/(?:空闲|空座|剩余):?(\d+)/.exec(text)
-    if (!count || Number(count[1])<=0 || /暂停|关闭|不可|现场|预约|禁用|锁定/.test(text)) continue
+    if (!count || /暂停|关闭|不可|现场|预约|禁用|锁定/.test(text)) continue
     const matches=layouts.filter(layout=>layout.points.length===points.length && layout.points.every(([x,y],i)=>
       Math.abs(points[i][0]-x*box.width/100)<2 && Math.abs(points[i][1]-y*box.height/100)<2))
     if (matches.length>1) return {reason:'ambiguous'}
     const layout=matches[0]
     if (layout?.date && layout.date.split('-').map(Number).join('-')!==day.split('-').map(Number).join('-')) continue
     const label=text.split(/空座|空闲|剩余/)[0]
-    const name=label || layout?.name
-    if (!name || label && layout && label!==layout.name || layouts.length && !layout) continue
-    if (stage==='floor' ? !level.test(name) : !/^[A-Z]区$/.test(name) || zone && name!==zone+'区') continue
+    const plain=value=>value?.replace(new RegExp(note+'$'),'')
+    const name=plain(label || layout?.name)
+    if (!name || label && layout && plain(label)!==plain(layout.name) || layouts.length && !layout) continue
+    const key=/^[A-Z]区$/.test(name)?name[0]:Object.hasOwn(aliases,name)&&layout?aliases[name]:undefined
+    if (stage==='floor' ? !level.test(name) : !key || zone && key!==zone) continue
+    if (!Number(count[1])) { full.push(name); continue }
     const x=points.reduce((sum,p)=>sum+p[0],0)/points.length, y=points.reduce((sum,p)=>sum+p[1],0)/points.length
     if (![[x,y],[x-2,y],[x+2,y],[x,y-2],[x,y+2]].every(p=>inside(p,points) &&
         !polygons.some(other=>other!==shape && inside(p,other.style.pointList)))) continue
-    targets.push({name, x, y, count:Number(count[1]), id:layout?.id})
+    targets.push({name, key, x, y, count:Number(count[1]), id:layout?.id})
   }
-  if (!targets.length) return unsupported
-  if (stage==='floor' && targets.length!==1 || new Set(targets.map(t=>t.name)).size!==targets.length) return {reason:'ambiguous'}
+  if (!targets.length) return full.length && (stage==='floor' || zone || full.length===polygons.length)
+    ? {reason:'full'} : unsupported
+  if (stage==='floor' && targets.length!==1 || new Set(targets.map(t=>t.key)).size!==targets.length) return {reason:'ambiguous'}
   const best=targets.sort((a,b)=>b.count-a.count)[0]
   const canvas=document.elementFromPoint(box.left+best.x,box.top+best.y)
   if (canvas?.tagName!=='CANVAS' || !host.contains(canvas)) return {reason:'obscured'}
   const rect=canvas.getBoundingClientRect()
   return {node:canvas,position:{x:box.left+best.x-rect.left,y:box.top+best.y-rect.top},
-    zone:stage==='zone'?best.name[0]:undefined,id:best.id}
+    zone:stage==='zone'?best.key:undefined,areaName:stage==='zone'?best.name:undefined,id:best.id}
 }

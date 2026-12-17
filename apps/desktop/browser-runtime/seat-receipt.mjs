@@ -8,7 +8,7 @@ const centerPath='/user/index/index/from/index'
 
 // Evaluated inside the center document. No reservation numbers, past bookings,
 // account details, or raw page text leave the frame.
-export function inspectReservations({site,venue,floor,zone,code,day,time}) {
+export function inspectReservations({site,venue,floor,zone,code,day,time,areaName=zone+'区',note}) {
   if(self.origin!==site || !document.body)return 'missing'
   const visible=n=>n.getClientRects().length && !n.closest('[hidden],[inert],[aria-hidden=true]') &&
     n.checkVisibility({opacityProperty:true,visibilityProperty:true})
@@ -16,7 +16,7 @@ export function inspectReservations({site,venue,floor,zone,code,day,time}) {
   const headings=['预约空间','开始时间','结束时间','当前状态']
   const [start,end]=time.split('–').map(t=>Number(t.slice(0,2))*3600+Number(t.slice(3))*60)
   const level='零一二三四五六七八九'[floor]
-  const place=new RegExp('^'+venue+'[-—]?(?:F'+floor+'|'+floor+'F|['+level+floor+'][楼层])[-—]?'+zone+'区[:-]?'+code+'(?:号座位)?$','i')
+  const place=new RegExp('^'+venue+'[-—]?(?:F'+floor+'|'+floor+'F|['+level+floor+'][楼层])[-—]?'+areaName+'[:-]?'+code+'(?:号座位)?$','i')
   const seconds=cell=>{
     const m=/^(\d{4})[-年/](\d{1,2})[-月/](\d{1,2})日?\s+([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(
       cell.innerText.normalize('NFKC').trim())
@@ -42,7 +42,8 @@ export function inspectReservations({site,venue,floor,zone,code,day,time}) {
       if(fields.some(c=>!c||!visible(c)||c.colSpan!==1||c.rowSpan!==1))continue
       const [space,from,to,state]=fields
       rows++
-      if(!place.test(clean(space.innerText)))continue
+      const location=clean(space.innerText)
+      if(!place.test(note?location.replace(new RegExp('([A-Z]区)'+note,'g'),'$1'):location))continue
       const a=seconds(from),b=seconds(to)
       // The list stores seconds. 21:59:59 is the inclusive end of a 22:00 slot.
       if(a<start || a>=start+60 || (b!==end && b!==end-1))continue

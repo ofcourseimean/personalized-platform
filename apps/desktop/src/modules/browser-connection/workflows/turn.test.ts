@@ -233,3 +233,35 @@ it('does not claim live or offline for incomplete follows or unusable candidates
   expect(await sendCompanionTurn('卡莎在开播吗',options)).toContain('没能读取完整')
   expect(await sendCompanionTurn('卡莎在开播吗',options)).toContain('无法核实')
 })
+
+it('binds a named area to its surveyed floor and shows its real name for approval',async()=>{
+  options.requestPermission.mockResolvedValue(false)
+  const kinds:string[]=[]
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:5,enabled:true,mode:'background'}
+    kinds.push(request.kind)
+    if(request.kind==='seats'){
+      expect(request).toMatchObject({venue:89,floor:1,zone:'B'})
+      expect(request).not.toHaveProperty('areaName')
+      return {state:'preview',code:'F1B021',ticket:'preview',zone:'B',areaName:'信息空间',time:'08:00–22:00'}
+    }
+  })
+  expect(await sendCompanionTurn('帮我预约明天文科馆的座位',options)).toContain('几楼')
+  expect(await sendCompanionTurn('信息空间',options)).toContain('没有提交')
+  expect(options.requestPermission.mock.calls[0][0].call.arguments.subject).toBe('文科图书馆 1 楼 信息空间 · F1B021')
+  expect(kinds).toEqual(['seats','discard'])
+  expect(planBooking('帮我预约文科馆二楼信息空间','')).toContain('对不上')
+})
+it('does not present a conflicting area or an empty floor for approval',async()=>{
+  const kinds:string[]=[]
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {epoch:5,enabled:true,mode:'background'}
+    kinds.push(request.kind)
+    return kinds.length===1?{state:'preview',code:'F1B021',ticket:'preview',zone:'B',time:'08:00–22:00'}:
+      {state:'blocked',reason:'full',stage:'floor'}
+  })
+  expect(await sendCompanionTurn('帮我预约文科馆信息空间的座位',options)).toContain('没有提交')
+  expect(await sendCompanionTurn('帮我预约文科馆二楼的座位',options)).toContain('0 个空座')
+  expect(options.requestPermission).not.toHaveBeenCalled()
+  expect(kinds).toEqual(['seats','discard','seats'])
+})

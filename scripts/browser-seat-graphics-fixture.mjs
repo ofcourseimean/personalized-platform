@@ -64,6 +64,21 @@ function seats(){
   setTimeout(()=>seat(102,'F2C076',1,'C区'),550)
   </script>`
 }
+// Keep the visible heading, renderer metadata, native seats, dialog and
+// receipt aligned. No real identifiers or captured documents are used.
+function variant(html) {
+  if(mode==='full')return html.replace('空闲:11','空闲:0')
+  if(!['named','annotated','twoActive','wrongArea'].includes(mode))return html
+  const named=mode==='named'
+  const name=named?'信息空间':'A区 【*部分座席配有扩展屏】'
+  let page=html.replaceAll('C区',name).replaceAll('F2C',named?'F1B':'F2A')
+    .replace('<div class="current-book-time">预约时间：2026-3-5 10:56 - 22:00</div>',
+      '<a class="'+(mode==='twoActive'?'active':'')+'">3月4日 09:00-22:00</a>'+
+      '<a class="active">3月5日 10:56-22:00</a><a hidden class="active">08:00-22:00</a>')
+  if(named)page=page.replaceAll('二层','一层').replaceAll('二楼','一楼')
+  if(mode==='wrongArea')page=page.replace("1,'"+name+"'", "1,'C区'")
+  return page
+}
 try {
   const context=await browser.newContext({serviceWorkers:'block'})
   await context.exposeFunction('clicked',()=>{seatClicks++})
@@ -73,17 +88,25 @@ try {
     if (url.origin!==site || mode==='blocked')return route.abort()
     if(url.pathname==='/user/index/index/from/index'){
       reads++
-      assert.equal(confirmed,mode==='commit'?1:0)
-      return route.fulfill({contentType:'text/html;charset=utf-8',body:centerSample(request.day,mode==='commit' && reads>1?'success':'cancelled')})
+      assert.equal(confirmed,['commit','named','annotated'].includes(mode)?1:0)
+      return route.fulfill({contentType:'text/html;charset=utf-8',body:variant(centerSample(request.day,confirmed && reads>1?'success':'cancelled'))})
     }
     const html=url.pathname===entry?drawing(true):url.pathname===floor?drawing(false):
       url.pathname+url.search===map?seats():undefined
-    return html?route.fulfill({contentType:'text/html;charset=utf-8',body:'<!doctype html><body>'+html+'</body>'}):route.abort()
+    return html?route.fulfill({contentType:'text/html;charset=utf-8',body:'<!doctype html><body>'+variant(html)+'</body>'}):route.abort()
   })
   const engine={context,sites:[site],interactions:[site],mode:'background',launch:async()=>{}}
-  for(mode of ['blocked','foreign','ambiguous','dom','stale','changed','commit']) {
+  for(mode of ['blocked','foreign','ambiguous','dom','full','twoActive','wrongArea','named','annotated','stale','changed','commit']) {
     reads=0;seatClicks=0;confirmed=0
-    const preview=await workflow(engine,request)
+    const preview=await workflow(engine,mode==='named'?{...request,floor:1}:request)
+    if(['full','twoActive','wrongArea'].includes(mode)){
+      const expected=mode==='full'?{state:'blocked',stage:'floor',reason:'full'}:
+        mode==='twoActive'?{state:'time'}:{state:'blocked',stage:'map',reason:'unsupported'}
+      assert.deepEqual(preview,expected)
+      assert.equal(seatClicks,0)
+      assert.equal(confirmed,0)
+      continue
+    }
     if(mode==='foreign'){
       assert.deepEqual(preview,{state:'blocked',stage:'floor',reason:'unsupported'})
       continue
@@ -94,7 +117,8 @@ try {
     }
     assert.equal(preview.state,'preview',JSON.stringify(preview))
     assert.equal(preview.available,1)
-    assert.equal(preview.code,'F2C076')
+    assert.equal(preview.code,mode==='named'?'F1B076':mode==='annotated'?'F2A076':'F2C076')
+    if(mode==='named')assert.equal(preview.areaName,'信息空间')
     assert.equal(seatClicks,0)
     assert.equal(confirmed,0)
     if(mode==='dom'){await workflow(engine,{kind:'discard',ticket:preview.ticket});continue}

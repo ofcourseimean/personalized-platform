@@ -1,3 +1,4 @@
+import { areaFor, normalizedArea } from './seat-areas.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { compact, onSite } from './seat-navigation.mjs'
 
@@ -8,15 +9,15 @@ const controls='button,a,[role=button],input[type=button],input[type=submit]'
 
 // The map and ticket identify the branch. Short dialogs may omit a repeated
 // heading, but can never contradict it or change the seat, date or time.
-export function matchesSelection(text,{code,day,time,venue,zone,floor}) {
-  const normalized=compact(text)
+export function matchesSelection(text,{code,day,time,venue,zone,floor,areaName}) {
+  const normalized=normalizedArea(compact(text))
   if(!/预约|预订|预定/.test(normalized) || success.test(normalized) || rejection.test(normalized) ||
     /取消预约|取消预订|取消预定|退订|支付|验证码|已取消|未成功|无法预约|解除|删除|违约|改签|续约/.test(normalized))return false
   const dates=normalized.match(/\d{4}-\d{2}-\d{2}/g)??[]
   // The real countdown dialog only repeats the place and seat. This
   // shape is usable solely with a fresh, independent map check below.
   if(!dates.length){
-    const place=venue+'-'+zone+'区-'+code+'号座位'
+    const place=venue+'-'+areaFor({areaName,zone})+'-'+code+'号座位'
     const label='预约座位:'+place
     if(!normalized.includes('预约确认') || !normalized.includes(label))return false
     const remainder=normalized.replace('预约确认','').replace(label,'')
@@ -33,6 +34,7 @@ export function matchesSelection(text,{code,day,time,venue,zone,floor}) {
   const room=rest.replace(/\d{1,2}:\d{2}(?::\d{2})?/g,' ').toUpperCase()
   const seats=room.match(/F\d[A-Z]\d{2,4}(?!\d)/g)??[]
   if(seats.length!==1 || seats[0]!==code)return false
+  if(areaName && areaName!==zone+'区' && !room.includes(areaName))return false
   const venues=room.match(/北馆|西馆|文科图书馆|法律图书馆|美术图书馆|金融图书馆/g)??[]
   if(venues.some(name=>name!==venue))return false
   if([...room.matchAll(/([A-Z])区/g)].some(m=>m[1]!==zone))return false

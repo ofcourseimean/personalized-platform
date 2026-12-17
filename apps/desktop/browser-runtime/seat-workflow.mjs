@@ -1,3 +1,4 @@
+import { areaFor, areaNote, namedAreas } from './seat-areas.mjs'
 import { randomUUID } from 'node:crypto'
 import { verifySeatInCenter } from './seat-receipt.mjs'
 import { accountEvidence } from './account-evidence.mjs'
@@ -30,7 +31,9 @@ async function inspect(page, query) {
 function slot(page,text,req) {
   const url=new URL(page.url())
   const start=url.searchParams.get('startTime'), end=url.searchParams.get('endTime')
-  const match=text.match(/(\d{2}:\d{2})[-~至—–](\d{2}:\d{2})/u)
+  const matches=[...text.matchAll(/(\d{2}:\d{2})[-~至—–](\d{2}:\d{2})/gu)]
+  if (new Set(matches.map(m=>m[0])).size!==1) return
+  const match=matches[0]
   const from=start || match?.[1], to=end || match?.[2]
   if (!from || !to || ![from,to].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t))
     || from>=to || !match || match[1]!==from || match[2]!==to
@@ -40,10 +43,12 @@ function slot(page,text,req) {
 
 function validMap(page,site,view,req) {
   const url=new URL(page.url())
+  const location=levelPattern(req.floor)+'[-－]?'+areaFor(req)
+  const expected=view.heading?'^'+venueNames.get(req.venue)+'[-－]?'+location+'$':location
   return onSite(page,site) && /^\/(?:home\/)?web\/seat3\/?$/.test(url.pathname) &&
     (!url.searchParams.has('day') || compact(url.searchParams.get('day'))===req.day) &&
     view.account==='active' && view.date.includes(req.day) && view.name.includes(venueNames.get(req.venue))
-    && new RegExp(levelPattern(req.floor)+'[-－]?'+req.zone+'区','i').test(view.name)
+    && new RegExp(expected,'i').test(view.name)
     && !/已有预约|已预约成功|已有有效预约/.test(view.text)
 }
 
@@ -73,7 +78,7 @@ export async function prepareSeats(engine,site,req) {
   const page=await (engine.newTaskPage?.() ?? engine.context.newPage())
   let stage='entry'
   try {
-    await page.addInitScript(watchFloorLayout,site)
+    await page.addInitScript(watchFloorLayout,{site,aliases:namedAreas(req),note:areaNote})
     const reason=await requireAccount(engine,page,site,site+'/home/web/seat/area/'+req.venue)
     if(reason==='account_unknown')return blocked('entry',reason)
     if(reason)return {state:'login',reason}
@@ -110,14 +115,15 @@ export async function prepareSeats(engine,site,req) {
       if (!afterFloor || afterFloor.state) return afterFloor??blocked(stage)
     }
     stage='zone'
-    let zone=req.zone
+    let zone=req.zone, areaName
     if(!zone || !afterFloor.heading || !selected.test(afterFloor.name) || !validMap(page,site,afterFloor,req)) {
       const target=await navigate(page,site,stage,req)
       if (target.state) return target
       zone=target.zone
+      areaName=target.areaName
     }
-    if (!/^[A-Z]$/.test(zone) || req.zone && zone!==req.zone) return blocked(stage)
-    req={...req,zone}
+    if (typeof zone!=='string' || !/^[A-Z]$/.test(zone) || req.zone && zone!==req.zone) return blocked(stage)
+    req={...req,zone,areaName}
     const view=await waitEvidence(()=>ready(current=>validMap(page,site,current,req)))
     if (!view || view.state) return view??blocked(stage)
     stage='time'
@@ -127,7 +133,7 @@ export async function prepareSeats(engine,site,req) {
     })
     if (!time) return {state:'time'}
     stage='map'
-    const query={site,floor:req.floor,zone}
+    const query={site,floor:req.floor,zone,areaName:areaFor(req),note:areaNote}
     const selection=await waitEvidence(async()=>{
       const rows=await inspect(page,query)
       if (rows.length) return {best:rankSeats(rows,req)[0],available:rows.length}
@@ -140,7 +146,7 @@ export async function prepareSeats(engine,site,req) {
     const expiry=Date.now()+90000
     engine.booking={ticket,page,query,req,time,code:best.code,label:best.label,binding:best.binding,url:page.url(),expiry,
       timer:setTimeout(()=>{if(engine.booking?.ticket===ticket)void disposeSeat(engine)},90000)}
-    return {state:'preview',ticket,zone,code:best.code,time,matches:best.matches,available}
+    return {state:'preview',ticket,zone,...(areaName && areaName!==zone+'区'?{areaName}:{}),code:best.code,time,matches:best.matches,available}
   } catch(error) {
     if (['BROWSER_STALE','BROWSER_PAGE_PENDING','BROWSER_MANAGED_LOGIN','BROWSER_SITE_PERMISSION'].includes(error?.message)) throw error
     return blocked(stage,error?.message==='BROWSER_PAGE_OPEN'?'open':error?.name==='TimeoutError'?'pending':'changed')
@@ -153,7 +159,7 @@ export async function submitSeat(engine) {
   const {page,query,req,time,code,label,binding,url,expiry}=engine.booking
   const {site}=query
   const deadline=Date.now()+35000
-  const target={site,code,time,day:req.day,venue:venueNames.get(req.venue),zone:req.zone,floor:req.floor}
+  const target={site,code,time,day:req.day,venue:venueNames.get(req.venue),zone:req.zone,floor:req.floor,areaName:areaFor(req),note:areaNote}
   // Consume the ticket immediately. Its timer must not close the page in
   // the middle of readback, but expiry still guards both physical clicks.
   clearTimeout(engine.booking.timer)

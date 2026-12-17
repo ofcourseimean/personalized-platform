@@ -1,3 +1,4 @@
+import { namedSeatAreas } from '../../../browser-runtime/seat-areas.mjs'
 import type { ListFollowup } from './workflows/listSelection'
 import { bindPrevious, listFollowup, position } from './workflows/requests'
 import type { CompanionData } from '../../domain/models'
@@ -60,7 +61,7 @@ export function prepareBrowserTurn(message:string,companion:CompanionData,channe
       const inbox=previous.inbox?{...previous.inbox,answer:'list' as const,...list}:undefined
       return {message:detail,resolvedFromClarification:false,chosenTask:{...task,list,inbox}}
     }
-    if(previous.kind==='booking' && (mode==='continue'||/^(?:今天|明天|[A-Z]区|[一二三四五六七八九\d][楼层]|F\d|文科|北馆|西馆|法律|金融|美术|[上下]午|\d{1,2}[:点])/iu.test(detail))
+    if(previous.kind==='booking' && (mode==='continue'||namedSeatAreas.some(area=>detail===area.name)||/^(?:今天|明天|[A-Z]区|[一二三四五六七八九\d][楼层]|F\d|文科|北馆|西馆|法律|金融|美术|[上下]午|\d{1,2}[:点])/iu.test(detail))
       && !/https?:|密码|登录|取消|删除|发给|换账号|不要|不用|如果|假如|解释|如何|怎么/u.test(detail) && detail.length<=45) {
       return {message:previous.goal+'，'+detail,resolvedFromClarification:false,booking:true}
     }
