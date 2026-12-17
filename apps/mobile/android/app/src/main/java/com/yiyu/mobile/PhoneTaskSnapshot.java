@@ -25,6 +25,9 @@ final class PhoneTaskSnapshot {
             viewId = value(node.getViewIdResourceName()); type = value(node.getClassName());
             bounds = new Rect(); node.getBoundsInScreen(bounds);
             String title = nodeLabel(node);
+            if (title.isEmpty() && node.isClickable() && !editable) title = childLabel(node, 2, new int[]{12});
+            if (title.isEmpty() && editable && PhoneActionPolicy.search("", viewId)) title = "搜索框";
+            if (title.isEmpty() && viewId.matches("(?i).*/(?:btn_|iv_|action_)?search(?:_button|_btn|_icon|_bar)?")) title = "搜索";
             label = PhoneActionPolicy.outbound(title.isEmpty() ? "" : title, 96);
             actions = supported(node);
         }
@@ -36,7 +39,7 @@ final class PhoneTaskSnapshot {
             return viewId.equals(next.viewId) && type.equals(next.type) && bounds.equals(next.bounds) && Arrays.equals(path, next.path);
         }
     }
-    private record VisibleLine(int[] path, String text, Rect bounds) { }
+    private record VisibleLine(int[] path, String text, Rect bounds, String view, boolean editable) { }
 
     final long revision;
     final int window;
@@ -71,10 +74,10 @@ final class PhoneTaskSnapshot {
             }
             if (!label.isEmpty() && visibleLines.size() < 120) {
                 Rect bounds = new Rect(); node.getBoundsInScreen(bounds);
-                visibleLines.add(new VisibleLine(path, label, bounds));
+                visibleLines.add(new VisibleLine(path, label, bounds, value(node.getViewIdResourceName()), node.isEditable()));
             }
             if (node.isEnabled() && !supported(node).isEmpty()) {
-                if (controls.size() < 55) controls.add(new Control("c" + (controls.size() + 1), node, path)); else truncated = true;
+                if (controls.size() < 90) controls.add(new Control("c" + (controls.size() + 1), node, path)); else truncated = true;
             }
         }
         int count = node.getChildCount();
@@ -88,6 +91,18 @@ final class PhoneTaskSnapshot {
             try { scan(child, childPath); } finally { child.recycle(); }
         }
         if (visited >= 400) truncated = true;
+    }
+
+    List<PhoneTaskPlayback.Item> playbackItems() {
+        List<PhoneTaskPlayback.Item> items = new ArrayList<>();
+        for (Control control : controls) {
+            items.add(new PhoneTaskPlayback.Item(control.id, control.label, control.viewId, control.path,
+                !control.checkable && control.actions.contains("click"), control.editable, control.actions.contains("search")));
+        }
+        for (VisibleLine line : visibleLines) {
+            if (!line.editable) items.add(new PhoneTaskPlayback.Item("", line.text, line.view, line.path, false, false, false));
+        }
+        return items;
     }
 
     JSONObject json() throws Exception {
@@ -141,6 +156,14 @@ final class PhoneTaskSnapshot {
             || PhoneActionPolicy.privateField(value(node.getViewIdResourceName()) + " " + value(node.getHintText()) + " " + value(node.getContentDescription()));
     }
 
+    static AccessibilityNodeInfo resolveFilled(AccessibilityNodeInfo root, PhoneTaskSnapshot next, Control expected) {
+        // Focus and IME actions can change after filling a search field.
+        for (Control control : next.controls) {
+            if (control.editable && control.sameSurface(expected)) return resolve(root, control, next.owner);
+        }
+        return null;
+    }
+
     static AccessibilityNodeInfo resolve(AccessibilityNodeInfo root, Control expected, String owner) {
         AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain(root);
         for (int index : expected.path) {
@@ -161,6 +184,9 @@ final class PhoneTaskSnapshot {
             case "select": return node.performAction(AccessibilityNodeInfo.ACTION_SELECT);
             case "expand": return node.performAction(AccessibilityNodeInfo.ACTION_EXPAND);
             case "collapse": return node.performAction(AccessibilityNodeInfo.ACTION_COLLAPSE);
+            case "search":
+                return Build.VERSION.SDK_INT >= 30 && node.isFocused() && text.equals(value(node.getText()))
+                    && node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             case "fill":
                 Bundle input = new Bundle(); input.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
                 return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input);
@@ -185,6 +211,9 @@ final class PhoneTaskSnapshot {
         if (!node.isEnabled()) return Collections.emptyList();
         List<String> result = new ArrayList<>(4);
         if (node.isEditable() && has(node, AccessibilityNodeInfo.ACTION_SET_TEXT)) result.add("fill");
+        if (Build.VERSION.SDK_INT >= 30 && node.isEditable() && node.isFocused()
+            && has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())
+            && PhoneActionPolicy.search(nodeLabel(node), value(node.getViewIdResourceName()))) result.add("search");
         if (node.isClickable() && has(node, AccessibilityNodeInfo.ACTION_CLICK)) result.add("click");
         if (node.isLongClickable() && has(node, AccessibilityNodeInfo.ACTION_LONG_CLICK)) result.add("long_click");
         if (has(node, AccessibilityNodeInfo.ACTION_SELECT)) result.add("select");
@@ -195,6 +224,26 @@ final class PhoneTaskSnapshot {
         if (has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId())) result.add("scroll_left");
         if (has(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId())) result.add("scroll_right");
         return result;
+    }
+
+    // Many applications put the action on the row and the title on a
+    // non-interactive child. Recompute it when resolving the live node too.
+    private static String childLabel(AccessibilityNodeInfo parent, int depth, int[] remaining) {
+        StringBuilder label = new StringBuilder();
+        for (int i = 0; i < parent.getChildCount() && remaining[0]-- > 0; i++) {
+            AccessibilityNodeInfo child = parent.getChild(i);
+            if (child == null) continue;
+            try {
+                if (!value(parent.getPackageName()).equals(value(child.getPackageName())) || !child.isVisibleToUser()
+                    || protectedNode(child) || child.isEditable() || child.isClickable()) continue;
+                String text = nodeLabel(child);
+                if (text.isEmpty() && depth > 1) text = childLabel(child, depth - 1, remaining);
+                if (text.isEmpty()) continue;
+                if (label.length() > 0) label.append(" · ");
+                label.append(text);
+            } finally { child.recycle(); }
+        }
+        return label.toString();
     }
 
     private static String nodeLabel(AccessibilityNodeInfo node) {

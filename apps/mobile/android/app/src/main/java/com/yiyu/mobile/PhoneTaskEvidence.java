@@ -2,7 +2,7 @@ package com.yiyu.mobile;
 
 final class PhoneTaskEvidence {
     private static final java.util.regex.Pattern NAVIGATION = java.util.regex.Pattern.compile(
-        "^(?:搜索|查找|筛选|排序|展开|收起|下一页|上一页|查看详情|更多|更多选项|浏览|返回|关闭|取消|列表|目录|概览|搜索框|输入框|search|find|filter|sort|next page|previous page|details|more|back|close|cancel)$",
+        "^(?:播放|暂停|继续播放|play|pause|搜索|查找|筛选|排序|展开|收起|下一页|上一页|查看详情|更多|更多选项|浏览|返回|关闭|取消|列表|目录|概览|搜索框|输入框|search|find|filter|sort|next page|previous page|details|more|back|close|cancel)$",
         java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private PhoneTaskEvidence() { }

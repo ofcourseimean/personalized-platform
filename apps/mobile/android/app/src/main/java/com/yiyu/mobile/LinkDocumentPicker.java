@@ -15,10 +15,11 @@ final class LinkDocumentPicker {
 
     static Intent intent(boolean folder) {
         Intent intent = new Intent(folder ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
-        if (!folder) intent.setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
-        return intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Android 11+ forbids granting Download as a tree even with all-files access.
+        if (!folder) intent.setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
             .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents", "primary:Download"));
+        return intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
 
     static Uri latest(ContentResolver resolver, Uri tree) {

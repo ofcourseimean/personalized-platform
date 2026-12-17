@@ -1,7 +1,6 @@
 package com.yiyu.mobile;
 
 import android.accessibilityservice.AccessibilityService;
-import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -9,7 +8,6 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
-import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -73,7 +71,7 @@ public final class PhoneTaskService extends AccessibilityService {
         }
     }
     boolean unlocked() {
-        return getSystemService(PowerManager.class).isInteractive() && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+        return PhoneRemoteTask.unlocked(this);
     }
 
     AccessibilityNodeInfo currentApplication(String expected) {

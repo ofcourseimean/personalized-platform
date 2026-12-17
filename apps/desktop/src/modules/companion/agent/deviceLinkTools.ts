@@ -2,6 +2,8 @@ import { matchDevice, recentlyActive, refreshedPeers } from '../../device-link/p
 import type { DeviceLinkRow, LinkAction } from '@yiyu/sync'
 import { getActiveDeviceLink, getRecentMirroredNotifications } from '../../device-link/runtime'
 import type { AgentTool } from './toolRegistry'
+import type { AgentToolCall } from './types'
+import { object } from '../replies/safety'
 
 const emptySchema = { type: 'object' as const, properties: {}, additionalProperties: false }
 
@@ -26,6 +28,27 @@ async function pickPeer(action: LinkAction, targetDevice?: string) {
   if (partial.length === 1) return { client, peer: partial[0] }
   if (partial.length > 1) throw new Error(`有多个设备名称匹配「${targetDevice}」：${partial.map(p => p.name).join('、')}`)
   throw new Error(`找不到名为「${targetDevice}」的已配对设备；可用设备：${peers.map(p => p.name).join('、')}`)
+}
+
+// Resolve the actual recipient before displaying the prompt. Execution looks
+// it up again, so a replacement device cannot inherit this confirmation.
+export async function prepareAssist(call:AgentToolCall, message:string) {
+  const args=object(call.arguments)
+  if (call.name!=='device.run' || args.action!=='assist')return
+  const device=typeof args.device==='string'?args.device.trim():''
+  if (!device || !message.includes(device) || message!==args.goal || message.length>2000)
+    throw Error('代办内容或设备与本轮原话不符，尚未派发。')
+  const { client, peer }=await pickPeer('assist',device)
+  const platform=/^(手机|平板|安卓|android)$/iu.test(device)?'android':/^(电脑|PC|windows)$/iu.test(device)?'windows':undefined
+  if (platform ? peer.identity?.platform!==platform : device!==peer.name)
+    throw Error('代办目标与原话不符，尚未派发。')
+  if (!peer.identity?.actions.includes('assist'))throw Error(peer.name+' 尚未开启小鱼代办，无法在应用内操作。')
+  const id=peer.id, key=peer.identity.publicKey
+  return {
+    prompt:{...call,arguments:{...args,device:peer.name}},
+    matchesApprovedPeer:(recipient:string, publicKey:string, goal:string)=>
+      client===getActiveDeviceLink() && id===recipient && key===publicKey && message===goal,
+  }
 }
 
 function taskSummary(task: DeviceLinkRow, file?: DeviceLinkRow) {
@@ -155,7 +178,7 @@ export function createDeviceLinkTools(): AgentTool[] {
     {
       definition: {
         name: 'device.run',
-        description: '让另一台已配对设备执行跨端操作。request_file 向手机或平板请求文件传回本机，goal 保留原文请求和顺序，需对端选取并确认。find_file 按名称查找文件，goal 只填原文文件名，指定目录时用 目录名/文件名。受信任工作站搜索固定盘，唯一精确匹配自动回传，open_app 请求打开应用，open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。有候选项时请让用户选择，再用 device.choose_file 续接。',
+        description: '让另一台已配对设备执行跨端操作。request_file 向手机或平板请求文件传回本机，goal 保留原文请求和顺序，需对端选取并确认。find_file 按名称查找文件，goal 只填原文文件名，指定目录时用 目录名/文件名。受信任工作站搜索固定盘，唯一精确匹配自动回传，open_app 只打开应用，指定应用内的操作（包括播放、搜索）整体用 assist，device 填原文设备，goal 必须是本轮原话。open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。有候选项时请让用户选择，再用 device.choose_file 续接。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -179,6 +202,9 @@ export function createDeviceLinkTools(): AgentTool[] {
         }
         if (action === 'assist' && !context.confirmed) {
           throw new Error('跨端代办需要你在本设备确认后才能发往目标设备执行。')
+        }
+        if (action === 'assist' && context.matchesApprovedPeer && !context.matchesApprovedPeer(peer.id,peer.identity.publicKey,goal)) {
+          throw Error('目标设备或任务已变化，请重新确认。')
         }
         const { task, file } = await client.sendTaskAndWait(
           peer.id,

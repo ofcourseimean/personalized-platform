@@ -48,6 +48,8 @@ final class ChatBackend {
             + "pending 是本会话尚可续接的任务类型，pendingAction 是原操作。中途聊别的话题不会清除它。仅当用户明确取消或放弃待续任务时用 {\"mode\":\"forget\"}，不是取消已派发的操作。"
             + "pending 为 query 且本轮仅补充上次网页查询缺少的站点或条件，用 {\"mode\":\"resume_query\"}。原问题由本机保存。新问题按新请求处理。"
             + "用户请你操作这台手机的应用或系统界面 -> {\"mode\":\"phone_task\"}，仅当 localPhone 为 true；"
+            + "未指定另一台设备的手机应用指令，例如打开手机的音乐应用播放歌曲，走本机 phone_task。播放可以不指定曲名。"
+            + "对端只打开应用用 open_app，打开后还要播放、搜索或操作控件的必须用 assist，goal 保留完整原话。"
             + "仅补充或调整本轮手机代办原目标时用 {\"mode\":\"resume_phone\"}，须 pending 为 phone 且 localPhone 为 true。新目标不能带入上一项任务。"
             + "查询已镜像通知 -> {\"mode\":\"notifications\",\"app\":\"应用关键词\",\"query\":\"消息关键词\"}；"
             + "让已配对设备执行 -> {\"mode\":\"device_run\",\"action\":\"find_file|open_app|open_url|browser_query|assist\",\"goal\":\"prompt 中连续原文\"}。"

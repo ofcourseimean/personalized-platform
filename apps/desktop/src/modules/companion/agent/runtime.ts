@@ -452,7 +452,7 @@ export async function runAgent(input: RunAgentInput) {
     if ((call.name==='device.run' || call.name==='device.task_status') &&
       (plan?.mode==='act'||plan?.mode==='read') && plan.tools.every(name=>name===call.name || name==='device.list_peers') &&
       plan.tools.includes(call.name) &&
-      (plan.deviceCommand || ['open_app','request_file'].includes(String((result.data as {action?:string}|undefined)?.action))))
+      (plan.deviceCommand || ['open_app','request_file','assist'].includes(String((result.data as {action?:string}|undefined)?.action))))
       return finishLocal(result.success ? deviceReceipt(result.data) : safeError(result.error?.message ?? '没有取得设备执行回执。'),true)
     if (!browserJourney) reply.accept({ call, result, definition: tool?.definition })
     if ((plan?.mode==='read'||plan?.mode==='act') && !result.success && result.error?.code!=='InvalidArguments' && (plan.tools.includes(call.name) || intentExecution.permits(call.name))) {

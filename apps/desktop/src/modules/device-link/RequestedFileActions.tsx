@@ -19,12 +19,15 @@ export function RequestedFileActions(props: Props) {
 
 function FileChoice({ client, row, request, android, peerName, disabled, run }: Props & { request: string }) {
   const bridge = android ? (window as Window & { YiyuMobile?: DownloadBridge }).YiyuMobile : undefined
-  const target = android && row.payload.type === 'task' ? downloadTarget(row.payload.goal) : undefined
-  const [manual, setManual] = useState(false)
+  const goal = row.payload.type === 'task' ? row.payload.goal : ''
+  const target = android ? downloadTarget(goal) : undefined
+  const allowFolder = android && target === undefined && !/下载|downloads?/iu.test(goal)
+  const [attempt, setAttempt] = useState(0)
   const [file, setFile] = useState<File>()
   const [suggestion, setSuggestion] = useState<{ candidate: Candidate; controller: AbortController }>()
   const [hint, setHint] = useState('')
-  const [permission, setPermission] = useState(false)
+  const [access, setAccess] = useState('')
+  const [storageIssue, setStorageIssue] = useState(false)
   const [expired, setExpired] = useState(false)
   const single = useRef<HTMLInputElement>(null)
   const folder = useRef<HTMLInputElement>(null)
@@ -36,40 +39,56 @@ function FileChoice({ client, row, request, android, peerName, disabled, run }: 
   }, [expires])
 
   useEffect(() => {
-    if (expired || manual || target === undefined || !bridge?.linkFindDownload) return
+    if (expired || file || target === undefined || !bridge?.linkFindDownload) return
     let cancel = () => {}
     const pause = () => {
       cancel()
       setSuggestion(undefined)
-      setPermission(false)
+      setAccess('')
+      setStorageIssue(false)
       setHint('')
     }
     const lookup = () => {
       pause()
       if (document.hidden || Date.now() >= expires) return
       const access = bridge.linkDownloadAccess()
+      setAccess(access)
       if (access === 'denied') {
-        setPermission(true)
-        setHint('私用版可选开启「所有文件访问权限」。小鱼只查下载目录第一层，发送前由你确认。')
+        setHint('可开启「所有文件访问权限」，小鱼只查 Download 第一层，发送前由你确认。也可直接选择一个文件，无需授权整个目录。')
         return
       }
       if (access !== 'granted') return
       const ticket = crypto.randomUUID()
       const controller = new AbortController()
-      const unavailable = target ? '下载目录中没有找到这个完整文件，请手动选择。' : '无法确定唯一的最新文件，请手动选择。'
+      const unavailable = target ? 'Download 第一层没有找到这个完整文件。' : 'Download 第一层没有可用的完整文件。'
       const receive = (event: Event) => {
-        const detail = (event as CustomEvent<Omit<Candidate, 'request'> & { oversize?: boolean }>).detail
+        const detail = (event as CustomEvent<Omit<Candidate, 'request'> & { reason?: string; oversize?: boolean }>).detail
         if (detail?.ticket !== ticket) return
         window.clearTimeout(timer)
         window.removeEventListener('yiyu-download', receive)
-        if (!detail.name || (target && target !== detail.name) || invalidSelection(detail)) {
-          setHint(detail.oversize ? '目标文件超过 64 MiB，请手动选择其他文件。' : unavailable)
+        if (!detail.name || (target && target !== detail.name) || invalidSelection(detail)
+          || !Number.isSafeInteger(detail.modified) || detail.modified <= 0) {
+          cancel()
+          if (detail.oversize) setHint('目标文件超过 64 MiB，请手动选择其他文件。')
+          else if (detail.reason === 'tie') setHint('有多份文件的修改时间同为最新，请选择一个文件。')
+          else if (detail.reason === 'pairing') setHint('未能核对请求设备，请检查配对后重试。')
+          else if (detail.reason === 'storage') {
+            setStorageIssue(true)
+            setAccess(bridge.linkDownloadAccess())
+            setHint('系统未能读取 Download，请检查文件访问权限或直接选择一个文件。')
+          }
+          else if (detail.reason === 'changed') setHint('下载文件已变化，请重新查找。')
+          else setHint(detail.name ? invalidSelection(detail) ?? '无法核对文件信息，请重新查找。' : unavailable)
           return
         }
         setSuggestion({ candidate: { ...detail, request }, controller })
-        setHint(target ? '已在下载目录找到同名文件' : '下载目录中修改时间最新的文件')
+        setHint(target ? '已在 Download 第一层找到同名文件' : '已按修改时间找到 Download 第一层最新的完整文件')
       }
-      const timer = window.setTimeout(() => { cancel(); setHint(unavailable) }, 12_000)
+      const timer = window.setTimeout(() => {
+        cancel()
+        setAccess(bridge.linkDownloadAccess())
+        setHint('未收到查找结果，请保持一隅在前台并重试。')
+      }, 12_000)
       cancel = () => {
         controller.abort()
         window.clearTimeout(timer)
@@ -92,25 +111,24 @@ function FileChoice({ client, row, request, android, peerName, disabled, run }: 
       window.removeEventListener('focus', lookup)
       document.removeEventListener('visibilitychange', lookup)
     }
-  }, [bridge, client, expires, expired, manual, request, target])
+  }, [bridge, client, expires, expired, file, request, target, attempt])
 
-  function choose(input: HTMLInputElement | null) {
-    setManual(true)
-    setSuggestion(undefined)
-    setFile(undefined)
-    input?.click()
-  }
   function select(input: HTMLInputElement) {
+    if (!input.files?.length) return
+    setSuggestion(undefined)
     setFile(input.files?.[0])
     input.value = ''
   }
   async function confirm() {
+    if (document.hidden || request !== downloadRequest(client, row)) throw Error('请在前台重新核对文件请求。')
     if (file) return respondWithFile(client, row, file)
     if (!suggestion || !bridge) return
     const { candidate, controller } = suggestion
     const selected = await readDownload(bridge, client, row, candidate, controller.signal).catch(error => {
+      if (controller.signal.aborted) throw error
       setSuggestion(undefined)
-      setHint('文件或授权有变化，请手动选择。')
+      setAccess(bridge.linkDownloadAccess())
+      setHint('文件或授权有变化，请重新查找或直接选择一个文件。')
       throw error
     })
     controller.signal.throwIfAborted()
@@ -121,7 +139,9 @@ function FileChoice({ client, row, request, android, peerName, disabled, run }: 
   const selected = file ?? suggestion?.candidate
   const issue = selected && invalidSelection(selected)
   return <>
-    {!manual && hint && <small role="status">{hint}</small>}
+    {!file && hint && <small role="status">{hint}</small>}
+    {!selected && android && !allowFolder && (target === undefined || access === 'unsupported' || !bridge?.linkFindDownload) &&
+      <small>请直接选择一个文件，无需授权整个下载目录。</small>}
     {selected && <p><bdi>{selected.name}</bdi> · {Math.ceil(selected.size / 1024)} KiB
       {suggestion && <> · {new Date(suggestion.candidate.modified).toLocaleString()}</>}</p>}
     {issue && <p role="alert">{issue}</p>}
@@ -129,15 +149,22 @@ function FileChoice({ client, row, request, android, peerName, disabled, run }: 
       {selected && !issue && <button type="button" disabled={disabled} onClick={event => {
         if (event.isTrusted) run(confirm)
       }}>确认发给「<bdi>{peerName}</bdi>」</button>}
-      {!manual && permission && <button type="button" disabled={disabled} onClick={() => bridge?.openLinkDownloadSettings()}>授权查找下载目录</button>}
+      {!file && (access === 'denied' || storageIssue) &&
+        <button type="button" disabled={disabled} onClick={() => bridge?.openLinkDownloadSettings()}>
+          {access === 'denied' ? '授权查找下载目录' : '管理文件访问权限'}
+        </button>}
+      {access === 'granted' && <button type="button" disabled={disabled} onClick={() => {
+        setFile(undefined)
+        setAttempt(value => value + 1)
+      }}>重新查找下载文件</button>}
       <input type="file" hidden ref={single} accept={android ? 'application/x-yiyu-single-document' : undefined} onChange={e => select(e.currentTarget)} />
-      <button type="button" disabled={disabled} onClick={() => choose(single.current)}>{selected ? '换个文件' : '选择文件'}</button>
-      {android && <>
+      <button type="button" disabled={disabled} onClick={() => single.current?.click()}>{selected ? '换个文件' : '选择文件'}</button>
+      {allowFolder && <>
         <input type="file" hidden ref={folder} accept="application/x-yiyu-latest-document" onChange={e => select(e.currentTarget)} />
-        <button type="button" disabled={disabled} onClick={() => choose(folder.current)}>选目录取最新一份</button>
+        <button type="button" disabled={disabled} onClick={() => folder.current?.click()}>选其他目录取最新一份</button>
       </>}
       <button type="button" disabled={disabled} onClick={() => run(() => respondWithFile(client, row))}>拒绝</button>
     </div>
-    {android && !selected && (manual || !hint) && <small>仅比较所选目录中有修改时间、大小已知且下载完成的文件。系统不允许选取整个下载目录时，请直接选择文件。</small>}
+    {allowFolder && !selected && <small>其他目录仅比较第一层中已下载完成的文件。Download 根目录请直接选择文件。</small>}
   </>
 }

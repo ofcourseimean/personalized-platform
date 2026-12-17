@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
@@ -95,32 +96,55 @@ final class LinkDownloads {
             pending.values().removeIf(value -> value.expires <= System.currentTimeMillis());
             if (pending.size() >= 32 || pending.putIfAbsent(ticket, item) != null) return;
         }
-        web.post(() -> {
-            if (!visible.getAsBoolean()) { drop(ticket); return; }
-            worker.execute(() -> {
-                JSONObject result = new JSONObject();
-                try {
-                    result.put("ticket", ticket);
-                    if (active(ticket, item) && paired(request)) preview(item, exact, result);
-                } catch (Exception ignored) { /* Manual selection remains available. */ }
-                web.post(() -> {
-                    if (!active(ticket, item) || !visible.getAsBoolean()) { drop(ticket); return; }
-                    if (!result.has("name")) drop(ticket);
-                    web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-download',{detail:" + result + "}))", null);
-                });
-            });
-        });
+        web.post(() -> whenVisible(ticket, item, 20, () -> worker.execute(() -> lookup(ticket, item, exact))));
+    }
+
+    private void lookup(String ticket, Pending item, String exact) {
+        if (!active(ticket, item)) { discard(ticket, item); return; }
+        JSONObject result = new JSONObject();
+        try {
+            result.put("ticket", ticket);
+            if (!paired(item.request)) result.put("reason", "pairing");
+            else preview(item, exact, result);
+        } catch (Exception unavailable) {
+            result.remove("name");
+            try { result.put("reason", "storage"); }
+            catch (Exception invalid) { discard(ticket, item); return; }
+        }
+        web.post(() -> whenVisible(ticket, item, 20, () -> {
+            if (!result.has("name")) discard(ticket, item);
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('yiyu-download',{detail:" + result + "}))", null);
+        }));
+    }
+
+    // onResume can arrive before the window regains focus after the settings activity.
+    private void whenVisible(String ticket, Pending item, int retries, Runnable action) {
+        if (!active(ticket, item)) { discard(ticket, item); return; }
+        if (visible.getAsBoolean()) action.run();
+        else if (retries > 0) web.postDelayed(() -> whenVisible(ticket, item, retries - 1, action), 100);
+        else discard(ticket, item);
+    }
+
+    private static long modified(StructStat stat) {
+        return stat.st_mtime * 1000 + (Build.VERSION.SDK_INT >= 30 ? stat.st_mtim.tv_nsec / 1_000_000 : 0);
     }
 
     private void preview(Pending item, String exact, JSONObject result) throws Exception {
         try (ParcelFileDescriptor fd = root()) {
-            File dir = new File("/proc/self/fd/" + fd.getFd());
-            DownloadSelection.Item best = DownloadSelection.find(dir, exact);
-            if (best == null) return;
+            // List the directory itself, not the procfs link as the final component.
+            // Keep metadata and reads on the same pinned path with no symlink traversal.
+            File dir = new File("/proc/self/fd/" + fd.getFd() + "/.");
+            DownloadSelection.Result selection = DownloadSelection.find(dir, exact, file -> {
+                StructStat stat = Os.lstat(file.getPath());
+                return OsConstants.S_ISREG(stat.st_mode)
+                    ? new DownloadSelection.Item(file.getName(), stat.st_size, modified(stat)) : null;
+            });
+            DownloadSelection.Item best = selection.item();
+            if (best == null) { result.put("reason", selection.tied() ? "tie" : "missing"); return; }
             if (best.size() > DownloadSelection.LIMIT) { result.put("oversize", true); return; }
             StructStat stat = Os.lstat(new File(dir, best.name()).getPath());
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size != best.size() ||
-                stat.st_mtime != best.modified() / 1000) return;
+                modified(stat) != best.modified()) { result.put("reason", "changed"); return; }
             synchronized (this) {
                 item.snapshot = stat;
                 item.name = best.name();
@@ -163,8 +187,12 @@ final class LinkDownloads {
     private static byte[] readChunk(Pending item) throws Exception {
         try (ParcelFileDescriptor dir = root()) {
             String path = "/proc/self/fd/" + dir.getFd() + "/" + item.name;
-            if (java.nio.file.Files.exists(new File(path + ".aria2").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            try {
+                Os.lstat(path + ".aria2");
                 throw new java.io.IOException();
+            } catch (ErrnoException missing) {
+                if (missing.errno != OsConstants.ENOENT) throw missing;
+            }
             FileDescriptor fd = Os.open(path, READ, 0);
             try {
                 if (!matches(item.snapshot, Os.fstat(fd))) throw new java.io.IOException();
@@ -177,6 +205,7 @@ final class LinkDownloads {
         }
     }
 
+    private synchronized void discard(String ticket, Pending item) { pending.remove(ticket, item); }
     synchronized void drop(String ticket) { pending.remove(ticket); }
     synchronized void clear() { pending.clear(); }
 }

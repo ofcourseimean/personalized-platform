@@ -43,6 +43,7 @@ export function describeAgentPermission(request: AgentPermissionRequest) {
     case 'course.update': return { title: '修改课程？', subject: value(args.title) || value(args.id), detail: [value(args.day), value(args.period), value(args.location)].filter(Boolean).join(' · ') || '修改现有信息' }
     case 'browser.reserve_seat': return { title: '确认预约这个座位？', subject: value(args.subject), detail: value(args.detail) }
     case 'memory.save': return { title: '让伙伴记住？', subject: value(args.content).slice(0, 120), detail: '之后可以在 AI 伙伴设置中查看和删除' }
+    case 'device.run': return { title: '允许对端小鱼操作应用？', subject: '将加密发送给「'+value(args.device)+'」', detail: value(args.goal) }
     case 'device.send_file': return { title: '确认发送到「'+value(args.device)+'」？', subject: value(args.path), detail: '设备尾号 '+value(args.deviceId)+' · 加密上传，接收设备可稍后领取。' }
     case 'device.choose_file': return { title: '按这次选择接收文件？', subject: '跨设备文件传输', detail: '若需要核对同名文件所在目录，可取消并在设备联动里直接选择。' }
     case 'task.create': {

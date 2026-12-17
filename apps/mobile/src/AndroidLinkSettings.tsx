@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { MobileNative } from './native'
+import { PhoneAccessSettings } from './companion/PhoneAccessSettings'
 
 type MirrorStatus = {
   permissionGranted: boolean
@@ -92,10 +93,11 @@ export function AndroidLinkSettings() {
 
   return (
     <div style={{ display: 'grid', gap: '8px', fontSize: '.86rem' }}>
+      <PhoneAccessSettings compact />
       {downloads && downloads !== 'unsupported' && (
         <section style={{ display: 'grid', gap: 6, lineHeight: 1.55 }}>
           <strong>下载文件自动定位 · {downloads === 'granted' ? '已开启' : '未开启'}</strong>
-          <span>系统会授予「所有文件访问」权限。快传仅在手机的 Download 目录查找文件，发送前由你确认。</span>
+          <span>可选开启「所有文件访问」。快传只查下载目录第一层，“第一个”按最近修改时间选，发送前由你确认。也可以只选单个文件。</span>
           <button type="button" onClick={() => bridge.openLinkDownloadSettings?.()}>
             {downloads === 'granted' ? '管理文件访问权限' : '去系统设置授权'}
           </button>

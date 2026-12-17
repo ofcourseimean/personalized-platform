@@ -22,7 +22,7 @@ export type Candidate = {
 export function downloadTarget(goal: string): string | undefined {
   if (goal.length > 300 || /[\\/:\p{Cc}\p{Cf}]/u.test(goal) || goal.includes('..')) return
   const cleaned = goal.trim().replace(/[。！!]$/u, '')
-    .replace(/^(?:请(?!求)|帮我|麻烦|替我)?(?:把|将|从|在|让|向|请求|取回|拿回|传回|发来|传来|获取|接收|给我)?(?:我的?)?(?:手机|平板|安卓)(?:上|中|里)?的?(?:把|请求|回传|传回|发来|发我|传我)?\s*/u, '')
+    .replace(/^(?:(?:请(?!求)|帮我|麻烦|帮忙|替我|给我)\s*)*(?:把|将|从|在|让|向|请求|取回|拿回|传回|发来|传来|获取|接收)?(?:我的?)?(?:手机|平板|安卓)(?:上|中|里)?的?(?:把|请求|回传|传回|发来|发我|传我)?\s*/u, '')
     .replace(/(?:发送|发|传|拿|取|拷贝|复制|带)(?:一下)?(?:给我|我|回来|过来|回本机|到(?:我的?)?(?:电脑|本机|这里|这台电脑|当前对话)(?:里|上)?)吧?$|(?:回传|传回|发回)$/u, '').trim()
   const directory = cleaned.match(/^[“「"]?(?:下载|downloads?)[”」"]?(?:(?:文件夹|目录)(?:里|中|内|下)?的?|(?:里|中|内|下)的?|的|(?=第[一1]|最新))\s*/iu)
   const target = cleaned.slice(directory?.[0].length ?? 0).trim()

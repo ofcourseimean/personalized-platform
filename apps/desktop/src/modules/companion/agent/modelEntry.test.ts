@@ -8,6 +8,7 @@ import { librarySeatOrigin } from '../../browser-connection/librarySeats'
 import { validateIntent } from './intentPlan'
 import { createCompanionToolRegistry } from './tools'
 import { outboundFile } from './transferTurn'
+import { describeAgentPermission } from './permissionCopy'
 
 const {generate,search,read,active,invoke}=vi.hoisted(()=>({
   generate:vi.fn(),search:vi.fn(),read:vi.fn(),active:vi.fn(),invoke:vi.fn(),
@@ -287,4 +288,58 @@ it('dispatches the same explicit app command in two separate turns with distinct
     expect(await sendCompanionTurn(message,options)).toContain(receipt)
   }
   expect(sendTaskAndWait).toHaveBeenCalledTimes(2)
+})
+
+function pairedAssistant() {
+  const sendTaskAndWait=vi.fn(async()=>({task:{route:{id:'play'},payload:{type:'task',action:'assist'},phase:'submitted',answer:'已交给应用'}}))
+  const peer={...phone('随身设备'),identity:{platform:'android',actions:['open_app','assist'],publicKey:'original'}}
+  active.mockReturnValue({...client,sendTaskAndWait,getSnapshot:()=>({online:true,peers:[peer,phone('平板')]})})
+  return {sendTaskAndWait,peer}
+}
+const runDevice=route({mode:'act',tools:['device.run']})
+it.each([
+  ['打开手机的QQ音乐播放歌曲',{mode:'clarify',missing:'target'}],
+  ['打开手机上的QQ音乐播放稻香',{mode:'plan'}],
+  ['请帮我在手机的其他App里搜索北京天气！',{mode:'read',tools:['web.search']}],
+])('hands off the whole app operation once after model repair and explicit approval for %s',async(message,wrong)=>{
+  const {sendTaskAndWait}=pairedAssistant()
+  generate.mockResolvedValueOnce(route(wrong)).mockResolvedValueOnce(runDevice)
+  permission.mockResolvedValueOnce(true)
+  const answer=await sendCompanionTurn('小鱼，'+message,options)
+  expect(answer).toContain('已提交，尚未核实结果')
+  expect(answer).toContain('已交给应用')
+  expect(generate).toHaveBeenCalledTimes(2)
+  expect(permission).toHaveBeenCalledOnce()
+  expect(describeAgentPermission(permission.mock.calls[0][0])).toMatchObject({subject:expect.stringContaining('随身设备'),detail:message})
+  expect(sendTaskAndWait).toHaveBeenCalledExactlyOnceWith('随身设备',{action:'assist',goal:message,confirmedBySender:true},expect.anything())
+})
+it('does not downgrade a rejected, ambiguous or stale assist to a simple launch',async()=>{
+  const {sendTaskAndWait,peer}=pairedAssistant()
+  const message='打开手机的QQ音乐播放歌曲'
+  generate.mockResolvedValue(runDevice)
+  expect(await sendCompanionTurn(message,options)).toContain('取消')
+  permission.mockImplementationOnce(()=>{peer.identity.publicKey='new';return Promise.resolve(true)})
+  expect(await sendCompanionTurn(message,options)).toContain('目标设备或任务已变化')
+  generate.mockResolvedValueOnce(route({mode:'plan'})).mockResolvedValueOnce(route({mode:'read',tools:['web.search']}))
+  expect(await sendCompanionTurn(message,options)).toContain('尚未派发')
+  generate.mockRejectedValueOnce(Error('offline'))
+  expect(await sendCompanionTurn(message,options)).toContain('尚未执行')
+  expect(permission).toHaveBeenCalledTimes(2)
+  expect(sendTaskAndWait).not.toHaveBeenCalled()
+})
+it('rejects an assist written by the model before any confirmation',async()=>{
+  const {sendTaskAndWait}=pairedAssistant()
+  generate.mockResolvedValueOnce(runDevice).mockResolvedValueOnce({type:'tool_call',call:{
+    id:'forged',name:'device.run',arguments:{device:'手机',action:'assist',goal:'发送资料'}}})
+  expect(await sendCompanionTurn('看一下手机的状态',options)).toContain('与本轮原话不符')
+  expect(permission).not.toHaveBeenCalled()
+  expect(sendTaskAndWait).not.toHaveBeenCalled()
+})
+it('does not dispatch or ask for approval when the phone only advertises launch',async()=>{
+  const {sendTaskAndWait,peer}=pairedAssistant()
+  peer.identity.actions=['open_app']
+  generate.mockResolvedValueOnce(runDevice)
+  expect(await sendCompanionTurn('打开手机的QQ音乐播放歌曲',options)).toContain('尚未开启小鱼代办')
+  expect(permission).not.toHaveBeenCalled()
+  expect(sendTaskAndWait).not.toHaveBeenCalled()
 })

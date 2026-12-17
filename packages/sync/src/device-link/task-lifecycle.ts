@@ -239,10 +239,16 @@ export class LinkTaskLifecycle {
       job.current.dispatched = true
       const result = await action(job.task, signal, progress, selectedFilePath)
       signal.throwIfAborted()
-      if (result) await this.report(id, result.phase, result.answer, result)
+      // A file permission hint still requires a local choice. Release the automatic
+      // job's ownership so the original request can be confirmed or declined later.
+      const fileHint = automatic && job.task.action === 'request_file' && result?.phase === 'waiting'
+      if (result && !fileHint) await this.report(id, result.phase, result.answer, result)
       else await this.exclusive(id, async () => {
         const row = await this.client.row(id)
-        if (row?.phase === 'running') await this.commitResult({ ...row, autoDeferred: true, owner: undefined }, 'waiting', job.task.action === 'request_file' ? '请在接收设备的快传中核对文件并确认回传。' : '当前设备需要另行处理这项请求。')
+        const hint = job.task.action === 'request_file'
+          ? result?.answer || '请在接收设备的快传中核对文件并确认回传。'
+          : '当前设备需要另行处理这项请求。'
+        if (row?.phase === 'running') await this.commitResult({ ...row, autoDeferred: true, owner: undefined }, 'waiting', hint)
       })
     } catch (error) {
       const answer = signal.aborted ? (job.current.dispatched ? cancelledAfterDispatch : cancelledBeforeDispatch)

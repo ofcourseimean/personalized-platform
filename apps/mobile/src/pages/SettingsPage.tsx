@@ -6,6 +6,7 @@ import { getSnapshot, join, resolveVersion, sync } from '../repository'
 import type { Action } from './HomePage'
 import { CompanionSettings } from '../companion/CompanionSettings'
 import { VoiceSettings } from '../companion/VoiceSettings'
+import { PhoneAccessSettings } from '../companion/PhoneAccessSettings'
 import { HubMigration } from '../components/HubMigration'
 import '../native'
 import { ConfigHandoffPanel } from '../../../desktop/src/modules/device-sync/config/ConfigHandoffPanel'
@@ -139,6 +140,7 @@ export function SettingsPage({
       <VoiceSettings />
       {window.YiyuMobile?.openPhoneTask && <section className="paper-card">
         <h2>手机代办</h2>
+        <PhoneAccessSettings refreshKey={message} />
         <button onClick={() => window.YiyuMobile?.openPhoneTask?.('')}>选择应用或打开文件</button>
       </section>}
       <section className="paper-card">
@@ -173,7 +175,7 @@ export function SettingsPage({
           手机与平板保留：待办、作业、课表/日程、日记、心情记录与回望、想法工坊和小鱼对话。未选模块不提供入口，PC功能与旧资料不删除。
         </p>
         <p>
-          仍未迁移：本地图片／音乐附件与歌词、作品级加密库、版本备份管理、PC专用浏览器与电脑操作、摄像头／永久语音唤醒、心率设备。已有文字和引用保留，不把缺失附件伪装成已同步；跨设备执行将在后续阶段单独授权实现。
+          仍未迁移：本地图片／音乐附件与歌词、作品级加密库、版本备份管理、PC专用浏览器与电脑操作、摄像头／永久语音唤醒、心率设备。跨端联动可向已配对设备发起任务，执行能力取决于对端版本和授权。
         </p>
       </details>
     </section>

@@ -1,3 +1,4 @@
+import { downloadPermissionHint } from '../../device-link/fileRequestHint'
 import { expect,it } from 'vitest'
 import { remoteDeviceTurn,deviceReceipt,forgetDeviceTurn } from './remoteDeviceTurn'
 import { ReplySession } from '../replies/session'
@@ -42,4 +43,21 @@ it.each(['请求手机下载里第一个文件','让手机把下载里第一个�
 it('allows app names that are not in an alias table',()=>{
   expect(turn('打开手机上的应用')).toMatchObject({mode:'clarify',missing:'target'})
   expect(turn('QQ音乐')).toMatchObject({deviceCommand:{goal:'QQ音乐'}})
+})
+it.each(['打开手机的QQ音乐播放歌曲','打开手机上的QQ音乐播放稻香','在手机的其他App里搜索山海','在手机上打开音乐，放一首歌','用手机里的哔哩哔哩搜索春天'])('binds the whole app operation %s',goal=>{
+  expect(turn(goal)).toMatchObject({deviceCommand:{device:'手机',action:'assist',goal}})
+})
+it.each(['不要打开手机上的QQ音乐播放歌曲','帮我在手机上打开音乐然后发消息','打开手机上的音乐播放歌曲吗？','明天打开手机上的音乐播放歌曲'])('does not bind an ambiguous app operation %s',goal=>{
+  expect(turn(goal)).toBeUndefined()
+})
+it('preserves the file request and the download access hint',()=>{
+  const goal='请把手机上下载文件夹第一个文件发过来！'
+  expect(turn(goal)).toMatchObject({deviceCommand:{device:'手机',action:'request_file',goal}})
+  expect(deviceReceipt({action:'request_file',phase:'waiting',answer:downloadPermissionHint})).toBe(downloadPermissionHint)
+})
+it.each(['QQ浏览器','视频播放器','QQ音乐'])('does not interpret the app label %s as a requested operation',goal=>{
+  expect(turn('打开手机上的'+goal)).toMatchObject({deviceCommand:{device:'手机',action:'open_app',goal}})
+})
+it.each([['waiting','等待处理'],['failed','执行失败'],['uncertain','待核实'],['cancelled','已取消']])('distinguishes assist receipt %s from completion',(phase,status)=>{
+  expect(deviceReceipt({action:'assist',phase,answer:'应用已打开'})).toContain(status)
 })

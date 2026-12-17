@@ -6,8 +6,8 @@ import java.util.regex.Pattern;
 final class PhoneActionPolicy {
     enum Decision { ALLOW, CONFIRM, HANDOFF }
     private static final Pattern PRIVATE_FIELDS = Pattern.compile("password|passcode|pin.?code|one.?time.?code|otp|credential|captcha|passwordfield|验证码|密码|口令|指纹|支付码|身份证|银行卡", Pattern.CASE_INSENSITIVE);
-    private static final Pattern HANDOFF = Pattern.compile("发送|发表|发布|下单|购买|结算|付款|支付|转账|汇款|打赏|删除|移除|清空|重置|覆盖|卸载|安装|开启权限|授予|授权|登录|登入|登出|注册|绑定|同意协议|提交|^(?:确认|确定|同意|完成|继续|OK|Confirm|Apply)$|\\b(?:send|post|publish|buy|checkout|pay|transfer|delete|erase|remove|uninstall|install|grant|sign in|log in|sign up|submit)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern NAVIGATION = Pattern.compile("^(?:搜索|查找|筛选|排序|展开|收起|下一页|上一页|查看详情|更多选项|浏览|继续阅读|播放|暂停|刷新|返回|关闭|取消|列表|目录|概览)(?:[（(].{0,36}[)）])?$|^(?:search|find|filter|sort|expand|collapse|next page|previous page|details|more options|play|pause|refresh|back|close|cancel|browse)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HANDOFF = Pattern.compile("发送|发表|发布|下单|付费|订阅|开通会员|立即开通|续费|购买|结算|付款|支付|转账|汇款|打赏|删除|移除|清空|重置|覆盖|卸载|安装|开启权限|授予|授权|登录|登入|登出|注册|绑定|同意协议|提交|^(?:确认|确定|同意|完成|继续|OK|Confirm|Apply)$|\\b(?:send|post|publish|buy|checkout|pay|transfer|delete|erase|remove|uninstall|install|grant|sign in|log in|sign up|submit)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NAVIGATION = Pattern.compile("^(?:搜索|搜索框|搜一搜|搜索歌曲|搜索音乐|查找|筛选|排序|展开|收起|下一页|上一页|查看详情|更多选项|浏览|继续阅读|暂停|刷新|返回|关闭|取消|列表|目录|概览)(?:[（(].{0,36}[)）])?$|^(?:search|find|filter|sort|expand|collapse|next page|previous page|details|more options|pause|refresh|back|close|cancel|browse)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+\\-]{1,64}@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}");
     private static final Pattern SECRET_VALUE = Pattern.compile("(?:\\btoken\\b|api.?key|密码|验证码|口令)\\s*[:：=]\\s*[^\\s，。；、<>]+", Pattern.CASE_INSENSITIVE);
     private static final Pattern PRIVATE_TEXT = Pattern.compile("https?://[^\\s，。；、<>]+|(?:\\d[ -]?){11,}|(?:sk-[A-Za-z0-9_\\-]{8,}|Bearer\\s+[^\\s，。；、<>]+)", Pattern.CASE_INSENSITIVE);
@@ -36,15 +36,23 @@ final class PhoneActionPolicy {
         return normalized.substring(0, limit);
     }
 
+    static boolean search(String label, String viewId) {
+        return (label + " " + resource(viewId)).toLowerCase(Locale.ROOT).matches(".*(?:搜索|查找|search|query|搜一搜).*");
+    }
+
+    private static String resource(String viewId) {
+        return viewId.substring(viewId.lastIndexOf('/') + 1);
+    }
+
     static Decision decide(String action, String label, String viewId, boolean editable, boolean checkable, String value, String goal) {
-        if (privateField(label + " " + viewId)) return Decision.HANDOFF;
+        if (needsUser(label) || needsUser(resource(viewId).replace('_', ' ')) || privateField(viewId)) return Decision.HANDOFF;
         if ("back".equals(action)) return Decision.CONFIRM;
         if ("scroll_down".equals(action) || "scroll_up".equals(action) || "scroll_left".equals(action) || "scroll_right".equals(action)) return Decision.ALLOW;
-        if ("fill".equals(action)) {
+        if ("fill".equals(action) || "search".equals(action)) {
             if (!editable || value.isEmpty() || value.length() > 160 || !goal.contains(value) || !outbound(value, 160).equals(value)) return Decision.HANDOFF;
-            return (label + " " + viewId).toLowerCase(Locale.ROOT).matches(".*(?:搜索|查找|search|query).*" ) ? Decision.ALLOW : Decision.CONFIRM;
+            if (search(label, viewId)) return Decision.ALLOW;
+            return "fill".equals(action) ? Decision.CONFIRM : Decision.HANDOFF;
         }
-        if (needsUser(label + " " + viewId)) return Decision.HANDOFF;
         if ("long_click".equals(action)) return goal.contains("长按") && !label.isEmpty() ? Decision.CONFIRM : Decision.HANDOFF;
         if ("expand".equals(action) || "collapse".equals(action)) return Decision.ALLOW;
         if ("click".equals(action) || "select".equals(action)) return !checkable && NAVIGATION.matcher(label).matches() ? Decision.ALLOW : Decision.CONFIRM;

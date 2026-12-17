@@ -1,5 +1,6 @@
 import { useLayoutEffect } from 'react'
 import { AndroidLinkSettings } from './AndroidLinkSettings'
+import { fileRequestHint } from '../../desktop/src/modules/device-link/fileRequestHint'
 import {
   decode,
   encode,
@@ -133,6 +134,9 @@ function makeExecutor(bridge?: MobileNative): DeviceExecutor {
     run,
     autoExecute: bridge?.linkRun
       ? async (task, from, taskId, signal, reportProgress, expires) => {
+          if (task.action === 'request_file') {
+            return fileRequestHint(task.goal, () => bridge.linkDownloadAccess?.() ?? 'unsupported')
+          }
           if (task.action === 'assist' && !task.confirmedBySender) {
             return { phase: 'failed', answer: '请先在发起设备确认本次手机代办。' }
           }

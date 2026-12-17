@@ -21,14 +21,10 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,17 +34,6 @@ import org.json.JSONObject;
 final class DeviceLinkActions {
     private static final int PICK = 311, SAVE = 312, CHUNK = 256 * 1024;
     private static final long LIMIT = 64L * 1024 * 1024;
-    private static final Map<String, String[]> APP_ALIASES = new LinkedHashMap<>();
-    static {
-        APP_ALIASES.put("tv.danmaku.bili", new String[]{"bilibili", "哔哩哔哩", "b站", "b 站"});
-        APP_ALIASES.put("tv.danmaku.bilibilihd", new String[]{"bilibili hd", "哔哩哔哩hd", "b站hd", "bilibili", "哔哩哔哩", "b站"});
-        APP_ALIASES.put("com.bilibili.app.in", new String[]{"bilibili国际版", "哔哩哔哩国际版", "bilibili", "哔哩哔哩", "b站"});
-        APP_ALIASES.put("com.tencent.mm", new String[]{"微信", "wechat", "weixin", "wx"});
-        APP_ALIASES.put("com.tencent.mobileqq", new String[]{"qq", "手机qq", "腾讯qq"});
-        APP_ALIASES.put("com.android.chrome", new String[]{"chrome", "浏览器"});
-        APP_ALIASES.put("com.android.settings", new String[]{"设置", "系统设置", "settings"});
-    }
-
     private final MainActivity activity;
     private final WebView web;
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
@@ -101,56 +86,25 @@ final class DeviceLinkActions {
 
     static PhoneTaskApps.App findApp(Context context, String rawTarget) {
         if (rawTarget == null || rawTarget.trim().isEmpty() || rawTarget.length() > 120) return null;
-        String target = rawTarget.trim();
-        String lower = target.toLowerCase(Locale.ROOT);
         List<PhoneTaskApps.App> all = PhoneTaskApps.available(context);
-        List<PhoneTaskApps.App> exact = new ArrayList<>();
-        for (PhoneTaskApps.App app : all) {
-            if (app.label.equalsIgnoreCase(target) || app.owner().equalsIgnoreCase(target)) exact.add(app);
-        }
-        if (exact.size() == 1) return exact.get(0);
+        String owner = PhoneTaskTargets.single(labels(all), rawTarget);
+        for (PhoneTaskApps.App app : all) if (app.owner().equals(owner)) return app;
+        return null;
+    }
 
-        for (Map.Entry<String, String[]> entry : APP_ALIASES.entrySet()) {
-            for (String alias : entry.getValue()) {
-                if (lower.equals(alias)) {
-                    for (PhoneTaskApps.App app : all) if (app.owner().equals(entry.getKey())) return app;
-                }
-            }
-        }
-        List<PhoneTaskApps.App> partial = new ArrayList<>();
-        for (PhoneTaskApps.App app : all) {
-            if (app.label.toLowerCase(Locale.ROOT).contains(lower)) {
-                partial.add(app);
-            }
-        }
-        return partial.size() == 1 ? partial.get(0) : null;
+    private static Map<String, String> labels(List<PhoneTaskApps.App> all) {
+        Map<String, String> labels = new LinkedHashMap<>();
+        for (PhoneTaskApps.App app : all) labels.put(app.owner(), app.label);
+        return labels;
     }
 
     static List<PhoneTaskApps.App> matchTaskApps(Context context, String goal) {
-        String lower = goal.toLowerCase(Locale.ROOT);
-        Map<PhoneTaskApps.App, Integer> matches = new LinkedHashMap<>();
-        Set<String> ambiguousLabels = new HashSet<>();
-        Set<String> labels = new HashSet<>();
-        for (PhoneTaskApps.App app : PhoneTaskApps.available(context)) {
-            String label = app.label.toLowerCase(Locale.ROOT);
-            int found = label.length() >= 2 ? appMention(lower, label) : -1;
-            if (found >= 0 && !labels.add(label)) ambiguousLabels.add(label);
-            for (String alias : APP_ALIASES.getOrDefault(app.owner(), new String[0])) {
-                int at = appMention(lower, alias);
-                if (at >= 0 && (found < 0 || at < found)) found = at;
-            }
-            if (found >= 0) matches.put(app, found);
+        List<PhoneTaskApps.App> all = PhoneTaskApps.available(context);
+        List<PhoneTaskApps.App> result = new ArrayList<>();
+        for (String owner : PhoneTaskTargets.match(labels(all), goal)) {
+            for (PhoneTaskApps.App app : all) if (app.owner().equals(owner)) result.add(app);
         }
-        if (!ambiguousLabels.isEmpty()) return java.util.Collections.emptyList();
-        List<PhoneTaskApps.App> result = new ArrayList<>(matches.keySet());
-        result.sort(Comparator.comparingInt(matches::get));
         return result;
-    }
-
-    private static int appMention(String goal, String label) {
-        if (!label.matches("[a-z0-9]+")) return goal.indexOf(label);
-        java.util.regex.Matcher token = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(label) + "(?![a-z0-9])").matcher(goal);
-        return token.find() ? token.start() : -1;
     }
 
     static boolean openUrl(Context context, String target) {

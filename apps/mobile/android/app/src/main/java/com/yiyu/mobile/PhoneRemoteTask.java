@@ -56,6 +56,10 @@ final class PhoneRemoteTask {
             return;
         }
         String rawGoal = goal == null ? "" : goal.trim();
+        if (rawGoal.length() > 600) {
+            outcome.accept("failed", "本次手机代办目标超过 600 字，请缩短后重试。");
+            return;
+        }
         String safeGoal = PhoneActionPolicy.outbound(rawGoal, 600);
         if (safeGoal.isEmpty() || PhoneActionPolicy.privateField(rawGoal)) {
             outcome.accept("failed", "请提供普通代办目标。账号凭据、验证码和支付步骤需要亲自处理。");
@@ -63,7 +67,13 @@ final class PhoneRemoteTask {
         }
         PhoneTaskService service = PhoneTaskService.get();
         if (service == null) {
-            outcome.accept("failed", "请先在手机上开启「一隅 · 手机代办」无障碍权限。");
+            outcome.accept("failed", "connecting".equals(PhoneAccess.state(context))
+                ? "已开启手机代办权限，但无障碍服务尚未连接。请在手机上检查服务状态后重试。"
+                : "请先在手机上开启「一隅 · 手机代办」无障碍权限。");
+            return;
+        }
+        if (service.active()) {
+            outcome.accept("failed", "手机已有代办正在执行，请先在手机结束上一项。");
             return;
         }
         if (!SecretStore.exists(context, SecretStore.MODEL)) {
@@ -72,11 +82,11 @@ final class PhoneRemoteTask {
         }
         List<PhoneTaskApps.App> apps = DeviceLinkActions.matchTaskApps(context, safeGoal);
         if (apps.isEmpty() || apps.size() > 5) {
-            outcome.accept("failed", "尚未确定要用哪些 App。请写明一到五个要操作的应用。");
+            outcome.accept("failed", "未能唯一匹配手机上可代办的应用。请检查是否已安装，并写明一到五个应用的完整名称。");
             return;
         }
-        if (!service.start(context, safeGoal, apps, false, key, outcome)) {
-            outcome.accept("failed", "无法开始代办，请检查手机是否解锁或已有任务正在执行。");
+        if (!service.start(service, safeGoal, apps, false, key, outcome)) {
+            outcome.accept("failed", "无法启动手机代办，请检查解锁状态、无障碍服务和应用启动权限。");
         }
     }
 }

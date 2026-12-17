@@ -1,4 +1,5 @@
 import { awaitingFile } from './requestedFile'
+import { downloadPermissionHint } from './fileRequestHint'
 import { RequestedFileActions } from './RequestedFileActions'
 import { useState } from 'react'
 import { Check, Copy, Download, ExternalLink, FileText, FolderOpen, MessageSquare, Send, Zap } from 'lucide-react'
@@ -140,6 +141,7 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
   }
 
   if (payload.type === 'task') {
+    const choosingFile = awaitingFile(row, client.getSnapshot().me)
     const status = row.continuedBy ? '已选择' : expired && !finalTaskPhase(row.phase) ? '已过期'
       : row.cancelRequested ? '等待取消回执' : phaseLabel[row.phase]
     const actionable = !incoming && !finalTaskPhase(row.phase) && !expired && !row.cancelRequested && !row.continuedBy
@@ -155,8 +157,9 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
             <span>{status}</span>
           </header>
           <p>{payload.continuation ? '发送所选文件' : payload.goal}</p>
-          {row.answer && !row.continuedBy && <p className="device-link-result">{row.answer}</p>}
-          {awaitingFile(row,client.getSnapshot().me) && <RequestedFileActions client={client} row={row} android={executor.platform==='android'} peerName={peerName} disabled={submitting} run={doOnce} />}
+          {row.answer && !row.continuedBy && !(choosingFile && row.answer === downloadPermissionHint) &&
+            <p className="device-link-result">{row.answer}</p>}
+          {choosingFile && <RequestedFileActions client={client} row={row} android={executor.platform==='android'} peerName={peerName} disabled={submitting} run={doOnce} />}
           {choices.length ? (
             <div className="device-link-entry-actions">
               {choices.map(choice => (

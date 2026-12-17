@@ -62,6 +62,8 @@ export interface AgentToolDefinition {
 export interface AgentToolExecutionContext {
   confirmed: boolean
   signal?: AbortSignal
+  /** One-turn local check, never supplied by the model or serialized. */
+  matchesApprovedPeer?: (id:string, publicKey:string, goal:string)=>boolean
   /** Current permission-engine grant, not a fabricated user confirmation. */
   automaticPermission?: boolean
 }

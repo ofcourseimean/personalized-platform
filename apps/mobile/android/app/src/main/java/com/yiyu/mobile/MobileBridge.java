@@ -104,6 +104,9 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public String listLaunchableApps() { return activity.deviceLink.listLaunchableAppsJson(); }
     @JavascriptInterface public boolean setLinkKeepAlive(boolean enabled) { return LinkKeepAliveService.setEnabled(activity, enabled); }
     @JavascriptInterface public String phoneTaskStatus() { return PhoneTaskStatus.snapshot().toString(); }
+    @JavascriptInterface public String phoneTaskAccess() { return PhoneAccess.state(activity); }
+    @JavascriptInterface public boolean phoneModelConfigured() { return SecretStore.exists(activity, SecretStore.MODEL); }
+    @JavascriptInterface public void openPhoneTaskAccess() { if (!closed) PhoneAccess.settings(activity); }
     @JavascriptInterface public void openPhoneTask(String goal) { activity.runOnUiThread(() -> activity.openPhoneTask(goal)); }
     @JavascriptInterface public boolean openPhoneTaskForTurn(String turn, String goal) {
         if (turn == null || !turn.matches("[a-f0-9-]{36}") || goal == null || goal.length() > 600) return false;

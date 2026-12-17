@@ -59,6 +59,9 @@ export interface MobileNative {
   openPhoneTaskForTurn?(id: string, goal: string): boolean
   phoneTaskReceipt?(id: string): string
   phoneTaskStatus?(): string
+  phoneTaskAccess?(): 'unsupported' | 'disabled' | 'connecting' | 'connected' | 'unknown'
+  phoneModelConfigured?(): boolean
+  openPhoneTaskAccess?(): void
   stopPhoneTask?(): void
 }
 declare global {

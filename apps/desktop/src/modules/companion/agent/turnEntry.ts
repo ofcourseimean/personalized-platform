@@ -47,8 +47,8 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
   return request.then(async result=>{
     options.signal?.throwIfAborted()
     if(!context.active())throw Error('会话已变化，本次请求已停止。')
-    if(remote?.repair(result.intent)) {
-      const revised=await decide('\n上次路由与已有设备或传输方向冲突。复核原话，取回对端文件和打开对端应用都用 device.run。')
+    if(remote?.repair(result.intent,!!result.site)) {
+      const revised=await decide('\n上次路由与已有设备或传输方向冲突。复核原话，取回对端文件、打开对端应用和在其中操作都只用 device.run。')
       if(revised)return dispatch(revised)
     }
     return dispatch(result)
@@ -58,7 +58,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
     options.signal?.throwIfAborted()
     if(!context.active())throw Error('会话已变化，本次请求已停止。')
     const fallback=!routing && !bound && companion.provider.providerId==='mock'
-    const device=routing && !routing.site ? remote?.resolve(routing.intent) : undefined
+    const device=routing ? remote?.resolve(routing.intent,!!routing.site) : undefined
     if(!device)forgetDeviceTurn(channel)
     const plan=device ?? routing?.intent ?? (routing&&!routing.site
       ?{mode:'clarify' as const,question:'模型回复中缺少有效的任务信息，尚未执行操作。请重试。'}:undefined)
@@ -74,7 +74,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
     const resolvedText=scheduleTurn?.messages ? [...scheduleTurn.messages,userText].join('\n补充执行条件：') :
       !choice&&!folderFlow&&fallback
       ?continueLiveStatusTurn(userText,companion.name,channel):userText
-    const selectingSite=!!context.slots.browser?.choices && (plan?.mode==='browser'||!!routing?.site)
+    const selectingSite=!device && !!context.slots.browser?.choices && (plan?.mode==='browser'||!!routing?.site)
     const prepared=resuming?{message:userText,resolvedFromClarification:false,chosenTask:resuming}:
       !choice&&!folderFlow&&(fallback||selectingSite||next==='browser'&&canResume)
         ?prepareBrowserTurn(resolvedText,companion,channel,selectingSite?'choice':next?'continue':'local',follow?.task==='browser'?follow:undefined):undefined
@@ -98,7 +98,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
     }else if(fallback&&!folderFlow&&!transfer&&!continuing&&!scheduled&&!ordinal)folderFlow=prepareFolderFlow(userText,companion.computer,channel)
     const ask=(plan?.mode==='browser' && !routing?.site || plan?.mode==='clarify' && (plan.missing==='site'||plan.missing==='target'&&/邮箱|邮件|收件箱/iu.test(directText)))
       ?askForSite(directText,companion):undefined
-    const site=prepared?.resolvedFromClarification && prepared.chosenTask ? prepared.chosenTask : routing?.site??ask
+    const site=device?undefined:prepared?.resolvedFromClarification && prepared.chosenTask ? prepared.chosenTask : routing?.site??ask
     const browser=!!site||plan?.mode==='browser'||next==='browser'&&continuing
     const selection=prepared?.booking||resuming?.localWorkflow==='booking'?'book':plan?.mode==='seat'?plan.action:browser?'browser':undefined
     if((selection||site)&&!resuming&&!transfer){

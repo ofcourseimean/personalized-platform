@@ -154,3 +154,14 @@
   font-size: 12px;
   margin: 8px 0;
 }
+
+.phone-access {
+  display: grid;
+  gap: .48rem;
+  line-height: 1.55;
+  padding-block: .15rem .5rem;
+}
+.phone-access summary { cursor: pointer; font-size: .85rem; }
+.phone-access p.footnote { margin: 0; font-size: .85rem; line-height: 1.6; }
+.phone-access details[open] { display: grid; gap: .4rem; }
+.phone-access details[open] p { margin-block: .4rem; }
