@@ -9,6 +9,12 @@ export const mailTools = new Set(['browser.tabs','browser.ensure_page','browser.
 export function mailPlanner(session:LocalSession, goal:string) {
   let observation=''
   let tab=0
+  let triedFilter=false
+  let waiting=0
+  const unread=session.task.list?.unread ?? /未读/u.test(goal)
+  const command=(name:string,args:Record<string,unknown>):AgentToolCall=>({
+    id:'mail-'+crypto.randomUUID(),name,arguments:{origin:session.origin,tabId:tab,...args},
+  })
   const allowed = new Set<string>()
   return {
     permits(call:AgentToolCall) {
@@ -20,7 +26,7 @@ export function mailPlanner(session:LocalSession, goal:string) {
     },
     async inspect(snapshot:{tabId:number;data:unknown}) {
       session.guard()
-      const page=snapshot.data as {observationId:string; controls?:Array<{name:string;id:string;operation:string}>}
+      const page=snapshot.data as {loginState?:string;observationId:string; controls?:Array<{name:string;id:string;operation:string}>}
       tab=snapshot.tabId
       observation=page.observationId
       allowed.clear()
@@ -33,7 +39,23 @@ export function mailPlanner(session:LocalSession, goal:string) {
       }
       const result=await queryList(session,goal,true,snapshot)
       session.guard()
-      return typeof result==='string' ? result : undefined
+      if(typeof result==='string')return result
+      if(!unread || !session.task.interactionAllowed) return
+      // Use the current observation only. A counter is a navigation affordance,
+      // never evidence of a subject. Keep other layouts available to the planner.
+      const filters=page.controls?.filter(c=>allowed.has(c.id+'|'+c.operation) &&
+        /^\d+封未读邮件$/u.test(c.name.normalize('NFKC').replace(/\s/gu,'')))
+      if(!triedFilter && filters?.length===1){
+        triedFilter=true
+        waiting=0
+        const [filter]=filters
+        return command('browser.act',{observationId:observation,elementId:filter.id,operation:filter.operation})
+      }
+      if((page.loginState==='continued' || waiting>0 || triedFilter) && waiting++<3){
+        await new Promise(resolve=>setTimeout(resolve,400))
+        session.guard()
+        return command('browser.observe',{})
+      }
     },
   }
 }

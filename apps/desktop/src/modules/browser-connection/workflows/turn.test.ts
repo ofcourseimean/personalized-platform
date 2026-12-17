@@ -211,3 +211,25 @@ it.each(['matched','missing','toast'])('checks tomorrow and the second floor aga
   if(mode==='missing')expect(reply).toContain('未点「确定」。「我的中心」当前列表没有匹配')
   expect(kinds).toEqual(['seats','reserve'])
 })
+
+it.each(['卡莎','天才美少女卡莎'])('checks %s in the authorized browser without a public search',async name=>{
+  const {data}=useLibraryStore.getState()
+  data.companion.browser!.sites.push('https://live.bilibili.com','https://api.bilibili.com','https://api.live.bilibili.com')
+  invoke.mockImplementation(async(cmd,{request})=>{
+    if(cmd==='managed_browser_configure')return {enabled:true,epoch:4,mode:'background'}
+    if(cmd==='managed_browser_workflow'&&request.kind==='namedLive'&&request.name===name)
+      return {state:'verified',anchorName:'天才美少女卡莎',uid:7,roomId:11,status:'live',fetchedAtEpochMs:Date.now()}
+    throw Error('unexpected call')
+  })
+  expect(await sendCompanionTurn(name+'在开播吗',options)).toContain('「天才美少女卡莎」正在直播')
+})
+
+it('does not claim live or offline for incomplete follows or unusable candidates',async()=>{
+  const {data}=useLibraryStore.getState()
+  data.companion.browser!.sites.push('https://live.bilibili.com','https://api.bilibili.com','https://api.live.bilibili.com')
+  const responses=[{state:'incomplete'},{state:'ambiguous',candidates:[{label:'* *',uid:1}]}]
+  invoke.mockImplementation(async cmd=>cmd==='managed_browser_configure'
+    ?{enabled:true,epoch:4,mode:'background'}:responses.shift())
+  expect(await sendCompanionTurn('卡莎在开播吗',options)).toContain('没能读取完整')
+  expect(await sendCompanionTurn('卡莎在开播吗',options)).toContain('无法核实')
+})

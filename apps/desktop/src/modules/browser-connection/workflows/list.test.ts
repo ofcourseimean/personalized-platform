@@ -84,3 +84,14 @@ it('does not navigate or restart on a miss, a changed page or an expired observa
   expect(await queryList(stale.session,goal,true,snapshot)).toHaveProperty('reply')
   expect(stale.read).not.toHaveBeenCalled()
 })
+
+it('requires two matching observations for both an empty list and a first unread row',async()=>{
+  const empty={...page,text:'0 封未读邮件',controls:[]}
+  const zero=setup([],empty)
+  expect(await queryList(zero.session,goal,true,{tabId,data:empty})).toBe('当前页面显示没有未读邮件。')
+  expect(zero.request).toHaveBeenCalledTimes(2)
+  const changed=setup([message])
+  changed.request.mockResolvedValueOnce({rows:[{...message,title:'列表刷新前'}]})
+  expect(await queryList(changed.session,goal,true,snapshot)).toHaveProperty('reply')
+  expect(changed.request).toHaveBeenCalledTimes(2)
+})

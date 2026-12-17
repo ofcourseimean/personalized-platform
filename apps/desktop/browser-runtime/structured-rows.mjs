@@ -36,9 +36,10 @@ export function renderedRows(site) {
     if (!row.matches(containers) && row.parentElement?.closest(containers)) continue
     const cells = [...row.querySelectorAll('td,[role=cell],[role=gridcell],.cell')].filter(visible)
     const field = query => text([...row.querySelectorAll(query)].find(visible))
-    const subject = field('[data-field=subject],[class*=subject i],[class*=mailtitle i]') || column(row, cells, /^(?:邮件主题|主题|subject)$/iu)
+    // Prefer the subject leaf over wrappers that also render body previews.
+    const subject = field('[data-field=subject],.subject') || field('[class*=subject i]:not(:has(.summary,.snippet,.preview)),[class*=mailtitle i]') || column(row, cells, /^(?:邮件主题|主题|subject)$/iu)
     const title = subject || field('[data-field=title],.title,.nui-list-item-title,h2,h3,h4')
-    const sender = field('[data-field=from],[data-field=sender],[class*=sender i],.from,[class*=mailfrom i],.nui-list-item-from') ||
+    const sender = field('[data-field=from],[data-field=sender],[class*=sender i],.from,.fromto,[class*=mailfrom i],.nui-list-item-from') ||
       column(row, cells, /^(?:发件人|寄件人|from|sender)$/iu)
     const time = [...row.querySelectorAll('time,[data-field=date],[data-field=received],[class*=date i],.time,.nui-list-item-time,.mailTime')].find(visible)
     const detail = time?.getAttribute('datetime') || time?.getAttribute('title') || ''

@@ -1,9 +1,10 @@
 import { lookup } from 'node:dns/promises'
 import { publicAddress } from './policy.mjs'
 const required=['https://live.bilibili.com','https://api.bilibili.com','https://api.live.bilibili.com']
-export async function followed(context,sites) {
+export function stationReader(context,sites) {
   if(required.some(site=>!sites.includes(site)))throw new Error('BROWSER_SITE_PERMISSION')
-  async function read(url) {
+  return async function read(url, maxBytes=131072) {
+    if (!required.includes(new URL(url).origin)) throw Error("BROWSER_SITE_PERMISSION")
     const addresses=await lookup(new URL(url).hostname,{all:true})
     if(!addresses.length || addresses.some(item=>!publicAddress(item.address)))throw new Error('BROWSER_READ_FAILED')
     // Uses the dedicated context's cookies internally; no cookies exported.
@@ -11,10 +12,13 @@ export async function followed(context,sites) {
     try {
       if(response.status()!==200||!response.headers()['content-type']?.includes('json'))throw new Error('BROWSER_READ_FAILED')
       const bytes=await response.body()
-      if(bytes.length>131072)throw new Error('BROWSER_READ_FAILED')
+      if(bytes.length>maxBytes)throw new Error('BROWSER_READ_FAILED')
       return JSON.parse(bytes.toString('utf8'))
     }finally{await response.dispose()}
   }
+}
+export async function followed(context,sites) {
+  const read=stationReader(context,sites)
   const nav=await read('https://api.bilibili.com/x/web-interface/nav')
   if(nav.code!==0||nav.data?.isLogin!==true)throw new Error('BROWSER_MANAGED_LOGIN')
   const body=await read('https://api.live.bilibili.com/xlive/web-ucenter/v1/xfetter/GetWebList?hit_ab=true')

@@ -1,3 +1,4 @@
+import { namedLive } from './named-live.mjs'
 import { libraryIdentity } from './identity.mjs'
 import { visualWorkflow } from './visual-workflow.mjs'
 import { readRows } from './structured-rows.mjs'
@@ -6,6 +7,7 @@ import { checkLibrarySession, prepareSeats, submitSeat, disposeSeat } from './se
 export async function workflow(engine, request) {
   if (engine.mode==='login' || engine.mode==='recording') throw Error('BROWSER_LOGIN_ACTIVE')
   if (request.kind==='visual_capture' || request.kind==='visual_act') return visualWorkflow(engine,request)
+  if (request.kind==='namedLive') return namedLive(engine,request.name)
   if (request.kind==='rows') return readRows(engine,request)
   const site='https://seat.lib.tsinghua.edu.cn'
   if (!engine.sites.includes(site) || !engine.interactions.includes(site)) throw Error('BROWSER_SITE_PERMISSION')

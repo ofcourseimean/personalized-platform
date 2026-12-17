@@ -1,3 +1,4 @@
+import { bilibiliBrowserSites } from '../../../domain/browser'
 import { libraryLoginReply } from './libraryLoginReply'
 import { BrowserRecovery } from '../taskRecovery'
 import { browserLoginReply } from '../loginReply'
@@ -16,7 +17,10 @@ export function localSession(message: string, task: BrowserTaskGoal, options: Co
   let epoch: number | undefined
   async function request<T>(request: Record<string,unknown>) {
     guard()
-    if (task.origins.length!==1 || task.clarification) throw Error('未授权')
+    const scoped=request.kind==='namedLive'
+      ? task.objective==='followed_live' && bilibiliBrowserSites.every(site=>task.origins.includes(site))
+      : task.origins.length===1
+    if (!scoped || task.clarification) throw Error('未授权')
     const status = await configureManagedBrowser()
     guard()
     if (!status.enabled || status.mode !== 'background' || epoch !== undefined && epoch !== status.epoch) throw Error('会话已变化')

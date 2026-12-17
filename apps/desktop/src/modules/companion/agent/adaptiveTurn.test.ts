@@ -146,3 +146,23 @@ it('cannot act, switch targets or loop from the recovery decision',async()=>{
     expect(generate).toHaveBeenCalledOnce()
   }
 })
+
+it.each(['第一封未读邮件是？','清华邮箱第一封未读邮件是？'])('uses the count control without delegating a message click: %s',async question=>{
+  let moved=false, observations=0
+  const steps:string[]=[]
+  invoke.mockImplementation(async(cmd,{request:r})=>{
+    if(cmd==='managed_browser_configure')return {enabled:true,epoch:4,mode:'background'}
+    if(cmd==='managed_browser_workflow')return {rows:moved?[{title:'内部模拟主题',sender:'测试发件人',unread:true}]:[]}
+    if(r.kind==='act'){steps.push(r.interaction.elementId);moved=true}
+    const page=()=>({url:mail,tabId:3,observationId:'view'+(++observations),loading:false,
+      ...(observations===1?{loginState:'continued'}:{}),text:'92 封未读邮件',
+      controls:observations===1?[]:[{id:'inbox',name:'92 收件箱',operation:'invoke'},
+        {id:'filter',name:'92 封未读邮件',operation:'invoke'},{id:'message',name:'私人邮件',operation:'invoke'}]})
+    return {verified:true,privateBrowser:true,origin:mail,data:['ensure','tabs'].includes(r.kind)?[{tabId:3}]:
+      r.kind==='act'?{actionStatus:'dispatched'}:page()}
+  })
+  const result=await sendCompanionTurn(question)
+  expect(result).toContain('测试发件人 · 内部模拟主题')
+  expect(steps).toEqual(['filter'])
+  expect(generate).not.toHaveBeenCalled()
+})

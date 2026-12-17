@@ -59,6 +59,17 @@ try {
   assert.equal(rows.rows.length,2)
   assert.doesNotMatch(JSON.stringify(rows),/private|收件箱/)
   await release(obs)
+  await inbox.setContent('<table><tr class="j-mail unread"><td class="fromto">甲</td>'+
+    '<td class="subject-item"><span class="subject">通知</span><span class="summary">PRIVATE-BODY</span>'+
+    '<a href="/message">92 封未读邮件</a></td></tr></table>')
+  const filtered=await observe(inbox,3,mail,true)
+  engine.observations.set(3,filtered)
+  const first=await workflow(engine,{kind:'rows',tabId:3,origin:mail,observationId:filtered.observationId})
+  assert.equal(first.rows[0].sender,'甲')
+  assert.equal(first.rows[0].title,'通知')
+  assert.doesNotMatch(JSON.stringify(first),/PRIVATE-BODY/)
+  assert.ok(!filtered.value.controls.some(control=>control.name.includes('未读邮件')))
+  await release(filtered)
   await inbox.setContent('<table><tr><th>发件人</th><th>主题</th><th>摘要</th></tr>'+
     '<tr data-unread="false"><td>甲</td><td>已阅通知</td><td><button title="标为未读">未读状态</button></td></tr>'+
     '<tr><td>乙</td><td>最近通知</td><td><button class="mark-unread" title="标为未读">切换</button></td></tr>'+

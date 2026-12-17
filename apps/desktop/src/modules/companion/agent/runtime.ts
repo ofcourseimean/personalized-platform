@@ -504,6 +504,10 @@ export async function runAgent(input: RunAgentInput) {
       if (page?.verified && page.data) {
         const verified = await withCancellation(input.mail.inspect({tabId,data:page.data}),input.signal)
         guard()
+        if (verified && typeof verified !== 'string') {
+          directAction = verified
+          continue
+        }
         if (verified) {
           execution.transition('verified')
           return finishLocal(verified,true)

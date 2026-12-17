@@ -20,14 +20,19 @@ export async function queryUnreadTotal(session:LocalSession,goal:string) {
   const observe=observationLoop(session,session.task,goal)
   let unsupported=true
   let last:{tab:number;url:string;revision:string;count:number}|undefined
-  for(let step=0;step<4;step++){
-    if(step)await new Promise(resolve=>setTimeout(resolve,250))
+  // Returning from login can precede the mailbox shell and its async counters.
+  // Keep a bounded settling window without replaying the login or any action.
+  let attempts=4
+  for(let step=0;step<attempts;step++){
+    if(step)await new Promise(resolve=>setTimeout(resolve,last || step<3 ? 250 : 500))
     session.guard()
     const snapshot=await observe()
     if(typeof snapshot==='string')return {reply:snapshot}
     const {tabId,data}=snapshot
     if(!validPage(data,session.origin,tabId)){unsupported=false;break}
+    if(data.loginState==='continued')attempts=8
     const count=currentUnreadCount(data.text)
+    if(count!==undefined && !last && step===attempts-1 && attempts<9)attempts++
     // A changing, approximate or conflicting counter is not an adapter
     // miss. Neither an error nor such a counter grants a second attempt.
     if(count!==undefined || data.truncated || /(?:\d+\+?\s*封\s*未读|(?:未读(?:邮件)?|unread)\s*[（(:：]?\s*\d+)/iu.test(data.text))

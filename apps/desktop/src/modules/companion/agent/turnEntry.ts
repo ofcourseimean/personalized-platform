@@ -1,3 +1,5 @@
+import { namedLiveTurn } from '../../browser-connection/workflows/namedLive'
+import { parseLiveStatusIntent } from '../../../domain/liveStatusIntent'
 import type { LibraryData } from '../../../domain/models'
 import type { CompanionTurnOptions } from '../companionConversation'
 import { consumeLiveTarget,continueLiveStatusTurn } from '../liveStatusSession'
@@ -88,7 +90,7 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
       cancelBrowserHandoff(options.conversationChannel??'main')
       forgetBrowserTurn(channel)
     }
-    const localBrowser=!options.operation&&!transfer&&!folderFlow&&!scheduled&&!ordinal&&(fallback||selection||resuming)
+    let localBrowser=!options.operation&&!transfer&&!folderFlow&&!scheduled&&!ordinal&&(fallback||selection||resuming)
       ?localBrowserTurn(prepared?.booking?clean:directText,channel,
         site?{message:clean,resolvedFromClarification:false,chosenTask:site}:prepared,options,selection)
       :undefined
@@ -105,6 +107,10 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
     else if(plan?.mode==='browser_status')intent={mode:'read',tools:['browser.status']}
     else if(plan && (plan.mode==='chat'||plan.mode==='clarify'||plan.mode==='read'||plan.mode==='act'||plan.mode==='plan'||
       plan.mode==='schedule'||plan.mode==='live'||plan.mode==='live_room'||plan.mode==='browser'))intent=plan
+    const named=intent?.mode==='live'?intent.subject:fallback?parseLiveStatusIntent(resolvedText):undefined
+    if(named && !bound && !transfer && !scheduled && !folderFlow && !site && !localBrowser){
+      localBrowser=namedLiveTurn(named,resolvedText,channel,options)
+    }
     return {transfer,scheduled,scheduleTurn,folderFlow,localBrowser,prepared,resolvedText,clean,requestedDelivery,
       intent,site,provider:routing?.provider}
   }

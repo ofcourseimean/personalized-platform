@@ -19,6 +19,9 @@ pub enum Workflow {
     VisualCapture(visual::Capture),
     #[serde(rename = "visual_act")]
     VisualAct(visual::Action),
+    NamedLive {
+        name: String,
+    },
     Rows {
         origin: String,
         tab_id: u64,
@@ -65,17 +68,25 @@ impl Workflow {
         let site = match self {
             Self::VisualCapture(request) => &request.origin,
             Self::VisualAct(request) => &request.origin,
+            Self::NamedLive { .. } => "https://live.bilibili.com",
             Self::Rows { origin, .. } => origin.as_str(),
             _ => SEATS,
         };
         if !config.enabled
             || !config.sites.iter().any(|s| s == site)
-            || (!matches!(self, Self::Rows { .. })
+            || (!matches!(self, Self::Rows { .. } | Self::NamedLive { .. })
                 && !config.interactions.iter().any(|s| s == site))
         {
             return Err("BROWSER_SITE_PERMISSION:".into());
         }
         let valid = match self {
+            Self::NamedLive { name } => {
+                (2..=40).contains(&name.chars().count())
+                    && name.chars().all(|c| c.is_alphanumeric() || "_· -".contains(c))
+                    && ["https://api.bilibili.com", "https://api.live.bilibili.com"]
+                        .iter()
+                        .all(|site| config.sites.iter().any(|s| s == site))
+            }
             Self::VisualCapture(request) => request.valid(),
             Self::VisualAct(request) => request.valid(),
             Self::Rows {
@@ -275,6 +286,21 @@ mod tests {
         assert!(!valid_login_result(&json!({"state":"login","reason":"private"})));
         assert!(!valid_login_result(&json!({"state":"verify","url":"private"})));
     }
+    #[test]
+    fn named_live_requires_all_read_origins_and_no_extra_parameters() {
+        let request = json!({"kind":"namedLive","name":"示例主播"});
+        let query: Workflow = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&query).unwrap(), request);
+        let mut config = Config::new(true, vec!["https://live.bilibili.com".into()], vec![]).unwrap();
+        assert!(query.check(&config).is_err());
+        config.sites.push("https://api.bilibili.com".into());
+        config.sites.push("https://api.live.bilibili.com".into());
+        assert!(query.check(&config).is_ok());
+        let mut injected = request;
+        injected["url"] = json!("https://example.org");
+        assert!(serde_json::from_value::<Workflow>(injected).is_err());
+    }
+
     #[test]
     fn scoped_single_purpose_requests() {
         let mut config = Config::new(true, vec![SEATS.into()], vec![]).unwrap();

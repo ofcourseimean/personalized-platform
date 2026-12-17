@@ -1,3 +1,4 @@
+import { unreadListGrant } from './mail-list-read.mjs'
 import { clearVisual } from './visual-workflow.mjs'
 import { parkLogin } from './login-handoff.mjs'
 import { disposeSeat } from './seat-workflow.mjs'
@@ -71,7 +72,7 @@ export class BrowserEngine {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
         let readOnly = this.readOnlyAction
         try { readOnly ||= this.readOnlyPages.has(request.frame().page()) } catch { /* A new navigation may not have a frame yet. */ }
-        if (readOnly) return route.abort('blockedbyclient')
+        if (readOnly && !this.unreadGrant?.(request)) return route.abort('blockedbyclient')
       }
       if(route.request().isNavigationRequest() && this.mode!=='login' && new URL(route.request().url()).origin!==this.taskSite)return route.abort('blockedbyclient')
       return network(route)
@@ -244,6 +245,7 @@ export class BrowserEngine {
       const grace = ['invoke', 'search', 'fill', 'select'].includes(operation) ? 1250 : 0
       const before = grace ? await pageReadiness(page) : undefined
       if (grace) reads = trackPageReads(page, site)
+      this.unreadGrant = unreadListGrant(page, site, observation, interaction)
       const popup = await act(page, observation, interaction, ref => saveDocument(ref, this.downloadDirectory), createTab)
       if (popup?.attachment) return { tabId, origin: site, actionStatus: 'downloaded', attachment: popup.attachment }
       if (popup) popups.add(popup)
@@ -259,6 +261,7 @@ export class BrowserEngine {
     } finally {
       reads?.stop()
       page.off('popup', capture)
+      this.unreadGrant = undefined
       this.readOnlyAction = false
       await release(observation)
     }

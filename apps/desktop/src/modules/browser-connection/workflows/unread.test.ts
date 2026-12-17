@@ -1,5 +1,6 @@
-import {expect,it} from 'vitest'
-import { currentUnreadCount } from './unread'
+import {expect,it,vi} from 'vitest'
+import { currentUnreadCount,queryUnreadTotal } from './unread'
+import type { LocalSession } from './local'
 import { statisticalEvidence } from '../modelView'
 import { hasReceiptPeriod } from './mailDate'
 
@@ -21,4 +22,21 @@ it('distinguishes time of receipt from a request for a live snapshot',()=>{
   expect(hasReceiptPeriod('目前有几封未读',{period:'昨天'})).toBe(false)
   expect(hasReceiptPeriod('目前有几封未读',{period:'目前'})).toBe(false)
   for(const prompt of ['现在','查一下邮箱里有几封未读邮件','目前的未读数'])expect(hasReceiptPeriod(prompt)).toBe(false)
+})
+
+it('waits for counters after login, then confirms with a new observation without repeating login',async()=>{
+  const origin='https://mail.example.org'
+  let revision=0
+  const read=vi.fn(async ({kind}:{kind:string})=>({verified:true,origin,data:kind==='ensure'?[{tabId:3}]:{
+    url:origin,observationId:'view'+(++revision),loginState:revision===1?'continued':undefined,
+    text:revision<5?'加载中':'12 封未读邮件',loading:false,
+  }}))
+  const session={origin,task:{objective:'mail',origins:[origin]},read,guard:vi.fn()} as unknown as LocalSession
+  vi.useFakeTimers()
+  try {
+    const result=queryUnreadTotal(session,'几封未读邮件')
+    await vi.runAllTimersAsync()
+    expect(await result).toEqual({verified:true,reply:'目前有 12 封未读邮件。'})
+    expect(read.mock.calls.map(([request])=>request.kind)).toEqual(['ensure',...Array(6).fill('observe')])
+  }finally{vi.useRealTimers()}
 })

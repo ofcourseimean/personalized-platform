@@ -126,6 +126,8 @@ export function describeElement(element, options) {
     const tag=element.tagName.toLowerCase(), type=(element.getAttribute('type')??'').toLowerCase()
     const labelled=(element.getAttribute('aria-labelledby')??'').split(/\s+/).slice(0,4).map(id=>(element.getRootNode().getElementById?.(id) ?? document.getElementById(id))?.textContent??'').join(' ')
     const name=clean(element.getAttribute('aria-label') || labelled.trim() || element.labels?.[0]?.innerText || (tag==='input'?element.getAttribute('placeholder'):element.innerText) || element.getAttribute('title'))
+    // A message subject can impersonate a folder or an unread counter.
+    if (element.closest('.j-mail,[data-mail-id],.mail-row,.mail-item,.mailItem,.gWel-list-item,tr:has(.subject),[role=row]:has([data-field=subject])')) return null
     const hint=`${name} ${element.getAttribute('name')??''} ${element.getAttribute('autocomplete')??''}`
     const role=element.getAttribute('role')??''
     const intent = /查看|浏览|收件|未读|已读|通知|公告|课程|作业|日程|动态|关注|直播|下一|上一|更多|展开|收起|搜索|查询|筛选|排序|时间|日期|全部|最新|最早|刷新|类别|类型|分组|学期|学年|页码|view|inbox|unread|next|previous|more|expand|collapse|search|filter|sort|date|refresh|categor(?:y|ies)|semester|group/i
