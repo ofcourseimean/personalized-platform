@@ -1,13 +1,8 @@
-import { useState } from 'react'
+import { services } from './useConfigScopes'
 import type { ConfigScope } from '@yiyu/sync'
 import './configHandoff.css'
 
-const services = ['model', 'voice'] as const
 const names = { model: '对话模型 · DeepSeek', voice: '语音 · ElevenLabs' }
-
-export function useConfigScopes() {
-  return useState<ConfigScope[]>(() => [...services])
-}
 
 export function ConfigScopes({ scopes, onChange, pairing = false }: {
   scopes: ConfigScope[]

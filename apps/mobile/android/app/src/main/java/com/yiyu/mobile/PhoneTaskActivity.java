@@ -48,6 +48,10 @@ public final class PhoneTaskActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (PhoneAppLaunch.handles(getIntent())) {
+            handedOff = true;
+            return;
+        }
         turn = getIntent().getStringExtra(TURN);
         PhoneTaskStatus.record(turn, "waiting", "请在手机代办页选定应用并确认。");
         apps = PhoneTaskApps.available(this);
@@ -189,7 +193,13 @@ public final class PhoneTaskActivity extends Activity {
         if (!handedOff) PhoneTaskStatus.record(turn, "cancelled", "已关闭确认页，未执行本次手机代办。");
         super.finish();
     }
-    @Override protected void onResume() { super.onResume(); if (picker != null) refresh(); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (PhoneAppLaunch.handles(getIntent())) {
+            try { PhoneAppLaunch.resume(this, getIntent()); }
+            finally { finish(); }
+        } else if (picker != null) refresh();
+    }
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out); out.putStringArrayList("selected", new ArrayList<>(chosen));
         // Keep the user's draft only in Activity memory and the original launch request.

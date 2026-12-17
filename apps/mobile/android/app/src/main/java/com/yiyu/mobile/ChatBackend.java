@@ -81,7 +81,10 @@ final class ChatBackend {
         connection.setRequestProperty("Authorization", "Bearer " + SecretStore.read(context, SecretStore.MODEL));
         connection.setRequestProperty("Content-Type", "application/json");
         try {
-            JSONObject payload = new JSONObject().put("model", ConfigHandoff.setting(context, "model", "model", "deepseek-chat")).put("stream", false).put("max_tokens", tokens).put("messages", messages);
+            String model = ConfigHandoff.setting(context, "model", "model", "deepseek-chat");
+            JSONObject payload = new JSONObject().put("model", model).put("stream", false).put("max_tokens", tokens).put("messages", messages);
+            // V4 defaults to thinking, which can consume the whole short mobile reply budget.
+            if (ConfigModels.currentDeepSeek(model)) payload.put("thinking", new JSONObject().put("type", "disabled"));
             if (task != null) payload.put("response_format", new JSONObject().put("type", "json_object"));
             byte[] request = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (java.io.OutputStream out = connection.getOutputStream()) { out.write(request); }

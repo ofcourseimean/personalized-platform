@@ -36,19 +36,25 @@ export function AndroidLinkSettings() {
   const bridge = window.YiyuMobile
   const [status, setStatus] = useState<MirrorStatus | undefined>(() => readMirrorStatus(bridge))
   const [startFailed, setStartFailed] = useState(false)
+  const [downloads, setDownloads] = useState(() => bridge?.linkDownloadAccess?.())
   const [showApps, setShowApps] = useState(false)
   const [apps, setApps] = useState<LaunchableApp[]>([])
 
-  const refresh = () => { setStatus(readMirrorStatus(bridge)) }
+  const refresh = () => {
+    setStatus(readMirrorStatus(bridge))
+    setDownloads(bridge?.linkDownloadAccess?.())
+  }
 
   useEffect(() => {
     const onFocus = () => { if (!document.hidden) refresh() }
     const timer = window.setInterval(onFocus, 2500)
     window.addEventListener('focus', onFocus)
+    window.addEventListener('yiyu-link-resume', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('yiyu-link-resume', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
   }, [])
@@ -86,6 +92,15 @@ export function AndroidLinkSettings() {
 
   return (
     <div style={{ display: 'grid', gap: '8px', fontSize: '.86rem' }}>
+      {downloads && downloads !== 'unsupported' && (
+        <section style={{ display: 'grid', gap: 6, lineHeight: 1.55 }}>
+          <strong>下载文件自动定位 · {downloads === 'granted' ? '已开启' : '未开启'}</strong>
+          <span>系统会授予「所有文件访问」权限。快传仅在手机的 Download 目录查找文件，发送前由你确认。</span>
+          <button type="button" onClick={() => bridge.openLinkDownloadSettings?.()}>
+            {downloads === 'granted' ? '管理文件访问权限' : '去系统设置授权'}
+          </button>
+        </section>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
         <span>系统通知读取权限：{status.permissionGranted ? '已授权' : '未开启'}</span>
         <button type="button" onClick={() => bridge.openNotificationListenerSettings?.()}>
@@ -172,7 +187,7 @@ export function AndroidLinkSettings() {
           </div>
         )}
         {startFailed && <span role="alert">未能更改后台服务，请检查系统设置。</span>}
-        {!status.keepAlive && status.enabled && <span>仅同步通知时，电脑可能收不到手机的在线状态。需要后台收件时请打开上方开关。</span>}
+        {!status.keepAlive && <span>离开一隅后会暂停接收指令。需要连续打开其他应用时，请开启后台在线，并允许一隅发送通知。</span>}
         {status.keepAlive && (
           <>
             {status.serviceRunning === true && <span>后台服务已运行，切到后台后接管连接。</span>}

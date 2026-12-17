@@ -5,6 +5,8 @@ export interface MobileNative {
   stageTap?(): void
   wakeListen?(start: boolean): void
   linkCapabilities?(): string
+  linkDownloadAccess?(): 'unsupported' | 'denied' | 'granted'
+  openLinkDownloadSettings?(): void
   linkRun?(id: string, action: string, value: string): void
   linkRunConfirmed?(id: string, action: string, value: string, confirmedBySender: boolean): void
   linkRunRemoteTask?(id: string, from: string, expires: number, action: string, goal: string, confirmed: boolean): boolean

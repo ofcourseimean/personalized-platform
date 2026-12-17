@@ -1,3 +1,4 @@
+import { availableConfig } from './availableConfig'
 import { invoke } from '@tauri-apps/api/core'
 import {
   ConfigHandoff,
@@ -12,29 +13,6 @@ import { isDeviceSyncActive, transport } from '../runtime'
 
 const run = <T>(operation: string, input: unknown = {}) =>
   invoke<T>('device_config_native', { operation, input })
-function supported(): PublicConfig {
-  const { provider, voice } = useLibraryStore.getState().data.companion
-  const config: PublicConfig = {}
-  if (
-    provider.providerId === 'deepseek' &&
-    ['https://api.deepseek.com', 'https://api.deepseek.com/v1'].includes(
-      provider.endpoint.replace(/\/$/, ''),
-    ) &&
-    ['deepseek-chat', 'deepseek-reasoner'].includes(provider.model)
-  )
-    config.model = { model: provider.model as 'deepseek-chat' | 'deepseek-reasoner' }
-  if (
-    voice.stt.providerId === 'elevenlabs' &&
-    voice.tts.providerId === 'elevenlabs' &&
-    ['scribe_v1', 'scribe_v2'].includes(voice.stt.model) &&
-    ['eleven_multilingual_v2', 'eleven_flash_v2_5', 'eleven_turbo_v2_5'].includes(
-      voice.tts.model,
-    ) &&
-    /^[A-Za-z0-9_-]{10,100}$/.test(voice.tts.voice)
-  )
-    config.voice = { voice: voice.tts.voice, sttModel: voice.stt.model, ttsModel: voice.tts.model }
-  return config
-}
 function nativeFor(connection: SyncConfig): ConfigNative {
   return {
     authorize: async (request) => {
@@ -47,7 +25,9 @@ function nativeFor(connection: SyncConfig): ConfigNative {
       await run('revoke', { context: configContext(request, connection.device, 1) })
     },
     identity: () => run('identity'),
-    available: () => run('available', supported()),
+    available: () => availableConfig(useLibraryStore.getState().data.companion, (config) =>
+      run<PublicConfig>('available', config),
+    ),
     seal: (_publicKey, context, config) => run('seal', { context, config }),
     apply: (context, packet) => run('apply', { context, packet }),
     detach: async () => {

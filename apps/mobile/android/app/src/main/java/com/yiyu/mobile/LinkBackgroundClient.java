@@ -28,7 +28,7 @@ import org.json.JSONObject;
 /** Native encrypted transport for background long-poll, notification mirroring, and WebView key sharing. */
 final class LinkBackgroundClient {
     private static final long REPLY_TTL = 600_000L;
-    private static final String CHANNEL_INCOMING = "yiyu-link-incoming";
+    static final String CHANNEL_INCOMING = "yiyu-link-incoming";
     private static final String BG_EVENTS_PREF = "yiyu_link_bg_events";
     private static final String PEER_PINS_PREF = "yiyu_link_peer_pins";
 
@@ -84,6 +84,8 @@ final class LinkBackgroundClient {
                 if (!same) {
                     AES_CACHE.clear();
                     lastRegisteredAt = 0L;
+                    if (previous != null) PhoneAppLaunch.cancelAll();
+                    LinkKeepAliveService.visibilityChanged();
                 }
             }
             LinkRemoteTasks.flushSoon(context);
@@ -118,7 +120,11 @@ final class LinkBackgroundClient {
         synchronized (CONFIG_LOCK) {
             AES_CACHE.clear();
             lastRegisteredAt = 0L;
-            try { SecretStore.saveRaw(context, SecretStore.LINK_CFG, "", null); return true; }
+            try {
+                SecretStore.saveRaw(context, SecretStore.LINK_CFG, "", null);
+                PhoneAppLaunch.cancelAll();
+                return true;
+            }
             catch (Exception unavailable) { return false; }
         }
     }
@@ -187,8 +193,11 @@ final class LinkBackgroundClient {
         }
         String respStr = callHub(cfg, new JSONObject().put("v", 1).put("operation", "poll").put("ack", new JSONArray()).put("wait", waitMs), waitMs + 12_000);
         JSONObject resp = new JSONObject(respStr);
-        if (Thread.currentThread().isInterrupted() || !sameConfig(readConfig(context), cfg)) throw new InterruptedException("link changed");
+        if (Thread.currentThread().isInterrupted() || !LinkKeepAliveService.isEnabled(context)
+                || !sameConfig(readConfig(context), cfg)) throw new InterruptedException("link changed");
         if (!cfg.getString("space").equals(resp.optString("space"))) throw new IllegalStateException("unexpected hub space");
+        // An outstanding long poll can finish after the WebView resumed. Leave its events unacked.
+        if (MainActivity.foreground) return;
         updatePeersFromResponse(context, cfg, resp.optJSONArray("peers"));
 
         LinkRemoteTasks.flushSoon(context);
@@ -198,6 +207,7 @@ final class LinkBackgroundClient {
         JSONArray acks = new JSONArray();
         String myId = cfg.getString("device");
         for (int i = 0; i < events.length(); i++) {
+            if (MainActivity.foreground || Thread.currentThread().isInterrupted() || !LinkKeepAliveService.isEnabled(context)) break;
             JSONObject env = events.optJSONObject(i);
             if (env == null) continue;
             String id = env.optString("id", "");
@@ -252,7 +262,15 @@ final class LinkBackgroundClient {
                 return LinkFileInbox.cancel(context, cfg, payload.optString("file"), from, expires)
                     && LinkBufferedInbox.retain(context, cfg, env);
             } else if ("task".equals(type)) {
+                if (currentPeerConfig(context, cfg, from) == null) return false;
                 String action = payload.optString("action");
+                if ("request_file".equals(action)) {
+                    if (!LinkBufferedInbox.retain(context, cfg, env)) return false;
+                    if (!MainActivity.foreground) {
+                        postIncomingNotification(context, "收到跨端文件请求", "点开一隅，核对文件并确认回传。", null, true);
+                    }
+                    return true;
+                }
                 return LinkRemoteTasks.nativeAction(action)
                     ? LinkRemoteTasks.accept(context, id, from, expires, action, payload.optString("goal"),
                         payload.optBoolean("confirmedBySender", false), null)
@@ -419,10 +437,23 @@ final class LinkBackgroundClient {
     }
 
     private static void postIncomingNotification(Context context, String title, String body, String contentUri) {
+        postIncomingNotification(context, title, body, contentUri, false);
+    }
+
+    static NotificationManager incomingNotifications(Context context) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return null;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null || !manager.areNotificationsEnabled()) return null;
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_INCOMING, "一隅跨端收件", NotificationManager.IMPORTANCE_DEFAULT));
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL_INCOMING);
+        return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE ? manager : null;
+    }
+
+    private static void postIncomingNotification(Context context, String title, String body, String contentUri, boolean showDesk) {
         try {
-            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            NotificationManager nm = incomingNotifications(context);
             if (nm == null) return;
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL_INCOMING, "一隅跨端收件", NotificationManager.IMPORTANCE_DEFAULT));
             Intent clickIntent;
             if (contentUri != null && !contentUri.isEmpty()) {
                 Uri uri = Uri.parse(contentUri);
@@ -430,6 +461,7 @@ final class LinkBackgroundClient {
                 clickIntent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime == null || mime.isEmpty() ? "*/*" : mime).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } else {
                 clickIntent = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                if (showDesk) clickIntent.setAction(MainActivity.SHOW_LINK_DESK);
             }
             PendingIntent pi = PendingIntent.getActivity(context, (int) (System.currentTimeMillis() & 0xffff), clickIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), new Notification.Builder(context, CHANNEL_INCOMING)

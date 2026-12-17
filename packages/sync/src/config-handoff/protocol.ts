@@ -1,10 +1,14 @@
 import { decode, encode } from '../crypto'
 
 export type ConfigScope = 'model' | 'voice'
+export const handoffModels = [
+  'deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp',
+  'deepseek-chat', 'deepseek-reasoner',
+] as const
 export interface PublicConfig {
   /** Local-only native change marker; never sent to the relay. */
   revision?: string
-  model?: { model: 'deepseek-chat' | 'deepseek-reasoner' }
+  model?: { model: (typeof handoffModels)[number] }
   voice?: { voice: string; sttModel: string; ttsModel: string }
 }
 export interface ConfigRequest {

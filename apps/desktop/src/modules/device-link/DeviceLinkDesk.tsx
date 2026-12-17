@@ -63,13 +63,21 @@ export function DeviceLinkDesk({
     return appBucket(row.payload.pkg, row.payload.app) === appFilter
   })
 
-  const show = () => { if (!pane.current?.open) pane.current?.showModal?.() }
+  const show = () => {
+    if (pendingFiles) setTab('transfer')
+    if (!pane.current?.open) pane.current?.showModal?.()
+    void client?.tick()
+  }
 
   useEffect(() => {
-    const open = () => { if (!pane.current?.open) pane.current?.showModal?.() }
+    const open = () => {
+      if (executor.platform === 'android') setTab('transfer')
+      if (!pane.current?.open) pane.current?.showModal?.()
+      void client?.tick()
+    }
     window.addEventListener('yiyu:device-link-desk', open)
     return () => window.removeEventListener('yiyu:device-link-desk', open)
-  }, [])
+  }, [client, executor.platform])
 
   useEffect(() => {
     const back = (event: Event) => { if (pane.current?.open) { event.preventDefault(); pane.current.close() } }

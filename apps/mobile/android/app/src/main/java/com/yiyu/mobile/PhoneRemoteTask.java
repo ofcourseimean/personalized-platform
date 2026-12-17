@@ -25,14 +25,12 @@ final class PhoneRemoteTask {
                     outcome.accept("cancelled", "当前无法继续这项联动操作。");
                     return;
                 }
-                KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
-                if (keyguard != null && keyguard.isKeyguardLocked()) {
-                    outcome.accept("failed", "手机处于锁屏状态。请解锁后重新发起。");
+                if (!MainActivity.foreground && key.contains("/") && !LinkKeepAliveService.isEnabled(context)) {
+                    outcome.accept("failed", "手机的一隅未开启后台在线。请回到一隅后重新发起。");
+                } else if (!unlocked(context)) {
+                    outcome.accept("failed", "手机已熄屏或锁定。请解锁后重新发起。");
                 } else if ("open_app".equals(action)) {
-                    PhoneTaskApps.App app = DeviceLinkActions.findApp(context, goal);
-                    if (app != null && PhoneTaskApps.open(context, app)) {
-                        outcome.accept("submitted", "已交给 Android 打开「" + app.label + "」。");
-                    } else outcome.accept("failed", "未找到唯一可打开的手机应用。");
+                    PhoneAppLaunch.start(context, key, goal, outcome);
                 } else if ("open_url".equals(action)) {
                     if (DeviceLinkActions.openUrl(context, goal)) outcome.accept("submitted", "已交给 Android 打开网址。");
                     else outcome.accept("failed", "网址不可打开，请检查 HTTPS 链接。");
@@ -43,6 +41,12 @@ final class PhoneRemoteTask {
                 outcome.accept("failed", "手机无法执行这项跨端操作。");
             }
         });
+    }
+
+    static boolean unlocked(Context context) {
+        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+        return power != null && power.isInteractive() && keyguard != null && !keyguard.isKeyguardLocked() && !keyguard.isDeviceLocked();
     }
 
     private static void assist(Context context, String key, String goal, boolean confirmed,

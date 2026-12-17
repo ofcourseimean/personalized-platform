@@ -50,6 +50,7 @@ public final class LinkKeepAliveService extends Service {
                 return false;
             }
         } else {
+            PhoneAppLaunch.cancelAll();
             context.stopService(service);
         }
         return true;
@@ -92,6 +93,7 @@ public final class LinkKeepAliveService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             getSharedPreferences(NotificationMirrorService.PREFS, MODE_PRIVATE)
                 .edit().putBoolean(NotificationMirrorService.KEY_KEEP_ALIVE, false).apply();
+            PhoneAppLaunch.cancelAll();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -124,8 +126,10 @@ public final class LinkKeepAliveService extends Service {
         worker = new Thread(() -> {
             SharedPreferences prefs = getSharedPreferences(NotificationMirrorService.PREFS, MODE_PRIVATE);
             long backoffMs = 2_000L;
-            while (running) {
+            boolean refresh = true;
+            while (running && isEnabled(this)) {
                 if (MainActivity.foreground) {
+                    refresh = true;
                     synchronized (MONITOR) {
                         if (running && MainActivity.foreground) {
                             try { MONITOR.wait(10_000L); } catch (InterruptedException ignored) { break; }
@@ -134,13 +138,16 @@ public final class LinkKeepAliveService extends Service {
                     continue;
                 }
                 try {
-                    LinkBackgroundClient.pollOnce(getApplicationContext(), 20_000);
-                    if (!running || Thread.currentThread().isInterrupted()) break;
+                    // Refresh the peer list and drain pending work immediately on handoff or reconnect.
+                    LinkBackgroundClient.pollOnce(getApplicationContext(), refresh ? 0 : 20_000);
+                    refresh = false;
+                    if (!running || !isEnabled(this) || Thread.currentThread().isInterrupted()) break;
                     prefs.edit().putLong(LAST_OK, System.currentTimeMillis()).remove(LAST_ERROR).apply();
                     files.schedule();
                     backoffMs = 2_000L;
                 } catch (Exception ignored) {
-                    if (!running) break;
+                    refresh = true;
+                    if (!running || !isEnabled(this) || Thread.currentThread().isInterrupted()) break;
                     if (!prefs.contains(LAST_ERROR)) prefs.edit().putLong(LAST_ERROR, System.currentTimeMillis()).apply();
                     synchronized (MONITOR) {
                         if (running && !MainActivity.foreground) {

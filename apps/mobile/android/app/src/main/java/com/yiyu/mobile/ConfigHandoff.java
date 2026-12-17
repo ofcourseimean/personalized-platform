@@ -77,11 +77,10 @@ final class ConfigHandoff {
             String scope = scopes.getString(index); JSONObject config = payload.getJSONObject(scope); String key = config.getString("key");
             if (key.isEmpty() || key.length() > 500 || key.chars().anyMatch(Character::isISOControl)) throw new Exception("invalid key");
             if ("model".equals(scope)) {
-                if (config.length() != 2 || !config.getString("model").matches("deepseek-(chat|reasoner)")) throw new Exception("unsupported model");
+                if (config.length() != 2 || !ConfigModels.supportsChat(config.getString("model"))) throw new Exception("unsupported model");
             } else if ("voice".equals(scope)) {
-                if (config.length() != 4 || !config.getString("voice").matches("[A-Za-z0-9_-]{10,100}")
-                    || !config.getString("sttModel").matches("scribe_v[12]")
-                    || !config.getString("ttsModel").matches("eleven_(multilingual_v2|flash_v2_5|turbo_v2_5)")) throw new Exception("unsupported voice");
+                if (config.length() != 4 || !ConfigModels.supportsVoice(config.getString("voice"),
+                        config.getString("sttModel"), config.getString("ttsModel"))) throw new Exception("unsupported voice");
             } else throw new Exception("unsupported scope");
         }
     }
@@ -97,11 +96,17 @@ final class ConfigHandoff {
                     case "state": { JSONObject value = record(context); output = value == null ? new JSONObject() : new JSONObject().put("request",value.getString("request")).put("sequence",value.getLong("sequence")).put("detached",value.optBoolean("detached")); break; }
                     case "available": {
                         JSONObject payload = new JSONObject();
-                        if (SecretStore.exists(context, SecretStore.MODEL)) payload.put("model", new JSONObject().put("model", setting(context, "model", "model", "deepseek-chat")).put("key", SecretStore.read(context, SecretStore.MODEL)));
-                        String voice = setting(context, "voice", "voice", context.getSharedPreferences(SecretStore.VOICE, 0).getString("voice", ""));
-                        if (SecretStore.exists(context, SecretStore.VOICE) && voice.matches("[A-Za-z0-9_-]{10,100}")) payload.put("voice", new JSONObject().put("voice", voice).put("sttModel", setting(context,"voice","sttModel","scribe_v2")).put("ttsModel",setting(context,"voice","ttsModel","eleven_multilingual_v2")).put("key",SecretStore.read(context,SecretStore.VOICE)));
-                        JSONObject value = safe(payload).put("revision", ConfigCrypto.digest(payload.toString().getBytes(StandardCharsets.UTF_8)));
-                        output = value; break;
+                        String model = setting(context, "model", "model", "deepseek-chat");
+                        if (SecretStore.exists(context, SecretStore.MODEL) && ConfigModels.supportsChat(model))
+                            payload.put("model", new JSONObject().put("model", model).put("key", SecretStore.read(context, SecretStore.MODEL)));
+                        String voice = setting(context, "voice", "voice", "");
+                        String stt = setting(context, "voice", "sttModel", "scribe_v2");
+                        String tts = setting(context, "voice", "ttsModel", "eleven_multilingual_v2");
+                        if (SecretStore.exists(context, SecretStore.VOICE) && ConfigModels.supportsVoice(voice, stt, tts))
+                            payload.put("voice", new JSONObject().put("voice", voice).put("sttModel", stt)
+                                .put("ttsModel", tts).put("key", SecretStore.read(context, SecretStore.VOICE)));
+                        output = safe(payload).put("revision", ConfigCrypto.digest(payload.toString().getBytes(StandardCharsets.UTF_8)));
+                        break;
                     }
                     case "seal": {
                         String text = input.getString("context"); JSONArray bound = context(text); JSONObject payload = input.getJSONObject("config");

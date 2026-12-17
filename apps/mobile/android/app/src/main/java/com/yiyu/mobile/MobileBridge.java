@@ -68,6 +68,15 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public boolean linkRetainFileOffer(String envelope) { return LinkFileInbox.retainFromForeground(activity, envelope); }
     @JavascriptInterface public boolean linkCancelFile(String route) { return LinkFileInbox.cancelFromForeground(activity, route); }
     @JavascriptInterface public boolean linkOpenSaved(String target) { return activity.deviceLink.openSaved(target); }
+    @JavascriptInterface public String linkDownloadAccess() { return LinkDownloads.access(); }
+    @JavascriptInterface public void openLinkDownloadSettings() { activity.deviceLink.downloads.settings(); }
+    @JavascriptInterface public void linkFindDownload(String ticket, String request, String name) {
+        activity.deviceLink.downloads.find(ticket, request, name);
+    }
+    @JavascriptInterface public String linkReadDownload(String ticket, String request, int offset) {
+        return activity.deviceLink.downloads.read(ticket, request, offset);
+    }
+    @JavascriptInterface public void linkDropDownload(String ticket) { activity.deviceLink.downloads.drop(ticket); }
     @JavascriptInterface public String linkPublicKey() { return LinkBackgroundClient.getPublicKey(activity); }
     @JavascriptInterface public String linkSeal(String peerId, String peerPublicKey, String aadB64, String dataB64) { return LinkBackgroundClient.sealForPeer(activity, peerId, peerPublicKey, aadB64, dataB64); }
     @JavascriptInterface public String linkOpen(String peerId, String peerPublicKey, String aadB64, String ivB64, String bodyB64) { return LinkBackgroundClient.openFromPeer(activity, peerId, peerPublicKey, aadB64, ivB64, bodyB64); }

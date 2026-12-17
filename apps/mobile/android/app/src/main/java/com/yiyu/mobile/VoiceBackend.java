@@ -36,7 +36,8 @@ final class VoiceBackend {
         if (wav.length > 1_000_000) throw new Exception("utterance too long");
         String boundary = "yiyu-" + java.util.UUID.randomUUID();
         ByteArrayOutputStream body = new ByteArrayOutputStream();
-        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model_id\"\r\n\r\n" + ConfigHandoff.setting(context,"voice","sttModel","scribe_v2") + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"utterance.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        String model = ConfigModels.fileTranscription(ConfigHandoff.setting(context, "voice", "sttModel", "scribe_v2"));
+        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model_id\"\r\n\r\n" + model + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"utterance.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         body.write(wav); body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         String text = new JSONObject(new String(request(context, "speech-to-text", "multipart/form-data; boundary=" + boundary, body.toByteArray(), 100000), StandardCharsets.UTF_8)).optString("text", "").trim();
         if (text.length() > 3000) throw new Exception("transcript too long");

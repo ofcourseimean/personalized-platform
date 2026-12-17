@@ -53,6 +53,7 @@ final class DeviceLinkActions {
     private final WebView web;
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private final ExecutorService runner = Executors.newCachedThreadPool();
+    final LinkDownloads downloads;
     private ValueCallback<Uri[]> picker;
     private boolean pickingFolder;
     private Stage stage;
@@ -69,6 +70,7 @@ final class DeviceLinkActions {
     DeviceLinkActions(MainActivity activity, WebView web) {
         this.activity = activity;
         this.web = web;
+        downloads = new LinkDownloads(activity, web, writer, () -> foreground() && localPage());
         File[] old = activity.getCacheDir().listFiles((folder, name) -> name.startsWith("yiyu-link-"));
         if (old != null) for (File file : old) if (file.lastModified() < System.currentTimeMillis() - 86_400_000) file.delete();
         web.setWebChromeClient(new WebChromeClient() {
@@ -389,6 +391,7 @@ final class DeviceLinkActions {
 
     synchronized void close() {
         closed = true;
+        downloads.clear();
         if (picker != null) { picker.onReceiveValue(null); picker = null; }
         if (stage != null && !stage.selecting) dropStage(stage);
         writer.shutdown();

@@ -216,6 +216,7 @@ it.each([
   generate.mockResolvedValueOnce(route({mode:'act',tools:['device.run']}))
   const reply=await sendCompanionTurn(message,options)
   expect(reply).toContain(action==='open_app'?'设备已接到请求':'确认回传')
+  expect(reply).not.toContain('选择文件')
   expect(sendTaskAndWait).toHaveBeenCalledExactlyOnceWith('mobile',{action,goal},expect.anything())
   expect(generate).toHaveBeenCalledTimes(1)
   expect(search).not.toHaveBeenCalled()
@@ -272,4 +273,18 @@ it('reuses the application when the next turn only supplies the missing device',
   expect(sendTaskAndWait).not.toHaveBeenCalled()
   expect(await sendCompanionTurn('手机',options)).toContain('交给 Android')
   expect(sendTaskAndWait).toHaveBeenCalledExactlyOnceWith('手机',{action:'open_app',goal:'bilibili'},expect.anything())
+})
+
+it('dispatches the same explicit app command in two separate turns with distinct receipts',async()=>{
+  const sendTaskAndWait=vi.fn().mockImplementationOnce(async()=>({task:{route:{id:'one'},payload:{type:'task',action:'open_app'},phase:'submitted',answer:'已交给系统'}}))
+    .mockImplementationOnce(async()=>({task:{route:{id:'two'},payload:{type:'task',action:'open_app'},phase:'waiting',answer:'请点手机上的通知继续。'}}))
+  active.mockReturnValue({...client,sendTaskAndWait,getSnapshot:()=>({online:true,peers:[
+    {...phone('我的安卓设备'),identity:{platform:'android',actions:['open_app']}},
+  ]})})
+  const message='打开手机上的bilibili'
+  for (const receipt of ['已交给系统','请点手机上的通知继续']) {
+    generate.mockResolvedValueOnce(route({mode:'act',tools:['device.run']}))
+    expect(await sendCompanionTurn(message,options)).toContain(receipt)
+  }
+  expect(sendTaskAndWait).toHaveBeenCalledTimes(2)
 })

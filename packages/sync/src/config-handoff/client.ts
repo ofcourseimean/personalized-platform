@@ -16,6 +16,23 @@ import {
   type Signed,
 } from './protocol'
 
+interface AvailableConfig extends PublicConfig {
+  /** Local diagnostics only. Never part of a sealed payload or relay message. */
+  unavailable?: Partial<Record<ConfigScope, string>>
+}
+
+function requireAvailable(scopes: ConfigScope[], available: AvailableConfig) {
+  const help = {
+    model: 'DeepSeek 对话尚未配置，请检查模型和 API Key',
+    voice: 'ElevenLabs 语音尚未配置，请检查 API Key、Voice ID 和语音模型',
+  }
+  const missing = scopes.filter((scope) => !available[scope])
+  if (missing.length) {
+    const reason = missing.map((scope) => available.unavailable?.[scope] ?? help[scope]).join('。')
+    throw new Error(`本次未发送任何配置。${reason}。请在本机补齐后重试，或在新设备停止跟随并仅申请可用服务。`)
+  }
+}
+
 export interface ConfigNative {
   authorize(request: ConfigRequest): Promise<void>
   revoke(request: ConfigRequest): Promise<void>
@@ -27,7 +44,7 @@ export interface ConfigNative {
   ): Promise<Pick<ConfigPacket, 'ephemeral' | 'iv' | 'body'>>
   apply(context: string, packet: ConfigPacket): Promise<PublicConfig>
   detach(): Promise<void>
-  available(): Promise<PublicConfig>
+  available(): Promise<AvailableConfig>
   applyPublic(config: PublicConfig): Promise<void>
   state(): Promise<{ request?: string; detached?: boolean; sequence?: number }>
 }
@@ -155,8 +172,7 @@ export class ConfigHandoff {
       )
         throw new Error('请求过期或校验码不符。')
       const available = await this.native.available()
-      if (request.scopes.some((scope) => !available[scope]))
-        throw new Error('这台设备尚未配置所选兼容服务；请先配置，或让新设备缩小范围。')
+      requireAvailable(request.scopes, available)
       const local = await this.load()
       await this.native.authorize(request)
       this.guard()
@@ -318,6 +334,7 @@ export class ConfigHandoff {
               continue
             }
             const available = await this.native.available()
+            requireAvailable(request.scopes, available)
             if (
               request.follow &&
               approval.revision &&
@@ -327,7 +344,6 @@ export class ConfigHandoff {
               continue
             const selected: PublicConfig = {}
             for (const scope of request.scopes) {
-              if (!available[scope]) throw new Error('共享服务已在本机停用；未发送空值覆盖目标。')
               Object.assign(selected, { [scope]: available[scope] })
             }
             // Sequence is persisted first; crashes can skip a number but never reuse one with new content.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { requestCode, type ConfigChannel, type ConfigHandoff } from '@yiyu/sync'
-import { ConfigScopes, useConfigScopes } from './ConfigScopes'
+import { ConfigScopes } from './ConfigScopes'
+import { useConfigScopes } from './useConfigScopes'
 
 export function ConfigHandoffPanel({ client }: { client?: ConfigHandoff }) {
   const [scopes, setScopes] = useConfigScopes()

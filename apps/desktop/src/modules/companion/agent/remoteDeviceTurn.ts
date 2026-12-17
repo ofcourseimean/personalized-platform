@@ -89,9 +89,10 @@ export function deviceReceipt(data:unknown) {
     if(row.phase==='completed' && file.transfer==='verified' && typeof file.size==='number' && file.size>0 && text(file.savedPath))
       return '已收到并校验「'+inlineText(text(file.name)??'文件')+'」，保存位置为 '+inlineText(String(file.savedPath))+'。'
     if(row.phase==='waiting'||row.phase==='received'||row.phase==='running')
-      return '已向'+peer+'请求文件。请在那台设备的一隅「跨端联动 → 快传」中选择文件并确认回传。'
+      return '已向'+peer+'请求文件。请在该设备的「跨端联动 → 快传」核对文件并确认回传。'
     if(row.phase==='completed'||row.phase==='submitted')return '文件暂未确认保存，请在「跨端联动」查看接收进度。'
   }
-  if(row.phase==='waiting' && row.action==='open_app' && !note)return '正在等待'+peer+'的打开回执。'
+  if(row.phase==='waiting' && row.action==='open_app' && (!note || note.startsWith('仍在等待目标设备回执')))
+    return '还没收到'+peer+'的启动回执。请解锁并打开一隅，查看「跨端联动」里的待处理任务。要连续接收指令，请在跨端设置中开启后台在线。'
   return peer+' · '+(note?inlineText(note):'还没有可核对的执行回执。')
 }

@@ -1,4 +1,5 @@
 import { SyncNetworkError } from '../connection'
+import { LinkPolling } from './polling'
 import { LinkOutboxDelivery } from './outbox'
 import { createLinkKey, decodePayload, encodePayload, fileDigest, linkChunkContext, linkEventContext, linkKey, openLink, openLinkChunk, sealLink, sealLinkChunk, signLinkIdentity, verifyLinkPeer, type DeviceLinkKey } from './crypto'
 import { FILE_TTL, LINK_PATH, LONG_POLL_WAIT, MESSAGE_TTL, NOTIFY_TTL, REPLY_TTL, TASK_TTL, deviceId, validPayload, validRoute, type LinkAction, type LinkChunk, type LinkEnvelope, type LinkPayload, type LinkPeer, type LinkRoute, type TaskChoice, type TaskPhase } from './protocol'
@@ -27,12 +28,12 @@ export class DeviceLinkClient {
   private readonly tasks = new LinkTaskLifecycle(this)
   private readonly lifecycle = new AbortController()
   private readyPromise?: Promise<void>
-  private polling?: Promise<void>
+  private readonly polling = new LinkPolling(
+    (wait, active) => this.syncOnce(wait, active),
+    error => { this.online = false; this.publish({ online: false, error: errorText(error) }) },
+  )
   private readonly outbox = new LinkOutboxDelivery(this, this.tasks, this.lifecycle.signal,
     () => this.ensureReady(), error => this.publish({ error }))
-  private realtimeRunning = false
-  private backoffTimer?: ReturnType<typeof setTimeout>
-  private backoffWake?: () => void
   private stopped = false
   private registeredAt = 0
   private restored = false
@@ -58,9 +59,7 @@ export class DeviceLinkClient {
     this.stopped = true
     this.lifecycle.abort()
     this.tasks.stop()
-    this.realtimeRunning = false
-    if (this.backoffTimer) { clearTimeout(this.backoffTimer); this.backoffTimer = undefined }
-    this.backoffWake?.()
+    this.polling.stop()
     this.files.stop()
   }
 
@@ -240,17 +239,19 @@ export class DeviceLinkClient {
   flush(id: string) { return this.outbox.flush(id) }
   flushOutbox() { return this.outbox.flushOutbox() }
 
-  private async poll(ack: string[] = [], wait = 0) {
+  private async poll(ack: string[], wait: number, active: () => boolean) {
+    if (!active()) return []
     const body = wait > 0 ? { ack, wait } : { ack }
     const request = () => this.call<{ space: string; peers: LinkPeer[]; events: LinkEnvelope[] }>('poll', body, wait > 0 ? wait + 10_000 : undefined)
     let retried = false
     const response = await request().catch(error => {
       // A stale idle connection should not cost the first notification a
       // backoff interval. Never retry an acknowledgement, send or HTTP error.
-      if (!(error instanceof SyncNetworkError) || !this.online || !wait || ack.length || this.stopped) throw error
+      if (!(error instanceof SyncNetworkError) || !this.online || !wait || ack.length || !active()) throw error
       retried = true
       return request()
     })
+    if (!active()) return []
     const receivedAt = performance.now()
     if (response?.space !== this.options.config.space || !Array.isArray(response.peers) || response.peers.length > 80
       || !Array.isArray(response.events) || response.events.length > 16) throw Error('联动中枢协议不匹配。')
@@ -263,12 +264,14 @@ export class DeviceLinkClient {
         return pin === identity.publicKey ? { ...base, name: identity.name, identity } : base
       } catch { return base }
     }))
+    if (!active()) return []
     await this.vault.set('peers', peers)
     this.online = true
     this.publish({ peers, ready: true, online: true, error: '' })
     this.tasks.recheckPeers()
     const receipts: string[] = []
     for (const envelope of response.events) {
+      if (!active()) break
       this.local()
       if (!validRoute(envelope) || envelope.to !== this.view.me || envelope.expires <= Date.now()) continue
       if (await this.vault.get(`receipt/${envelope.id}`)) { receipts.push(envelope.id); continue }
@@ -391,38 +394,11 @@ export class DeviceLinkClient {
     if (changed) await this.refresh()
   }
 
-  tick() {
-    if (this.stopped) return Promise.resolve()
-    this.backoffWake?.()
-    if (this.polling) return this.flushOutbox()
-    this.polling = this.syncOnce(0)
-      .catch(error => { this.online = false; this.publish({ online: false, error: errorText(error) }) })
-      .finally(() => { this.polling = undefined })
-    return this.polling
-  }
+  tick() { return this.polling.tick() }
 
-  startRealtime(waitMs = LONG_POLL_WAIT) {
-    if (this.realtimeRunning || this.stopped) return
-    this.realtimeRunning = true
-    void (async () => {
-      let backoff = 2_000
-      while (this.realtimeRunning && !this.stopped) {
-        try {
-          await this.syncOnce(waitMs)
-          backoff = 2_000
-        } catch (error) {
-          this.online = false
-          this.publish({ online: false, error: errorText(error) })
-          if (this.stopped || !this.realtimeRunning) break
-          await new Promise<void>(resolve => {
-            this.backoffWake = () => { clearTimeout(this.backoffTimer); this.backoffTimer = undefined; this.backoffWake = undefined; resolve() }
-            this.backoffTimer = setTimeout(() => { this.backoffWake?.() }, backoff)
-          })
-          backoff = Math.min(backoff * 2, 15_000)
-        }
-      }
-    })()
-  }
+  pauseReceiving(paused: boolean) { this.polling.pause(paused) }
+
+  startRealtime(waitMs = LONG_POLL_WAIT) { void this.polling.start(waitMs) }
 
   private async restore() {
     const cached = await this.vault.get<DeviceLinkPeer[]>('peers')
@@ -445,7 +421,7 @@ export class DeviceLinkClient {
     this.restored = true
   }
 
-  private async syncOnce(waitMs: number) {
+  private async syncOnce(waitMs: number, active: () => boolean) {
     await this.importNativeFileReceipts()
     await this.ensureReady()
     // Realtime receives must not queue behind outgoing uploads or retries.
@@ -453,11 +429,13 @@ export class DeviceLinkClient {
     // waits for both directions before returning its snapshot.
     if (waitMs > 0) void this.flushOutbox()
     else await this.flushOutbox()
-    let ack = await this.poll([], waitMs)
+    let ack = await this.poll([], waitMs, active)
+    if (!active()) return
     const received = ack.length > 0
     if (waitMs > 0 && received) await this.refresh()
     await this.importNativeFileReceipts()
-    for (let batch = 0; ack.length && batch < 4; batch++) ack = await this.poll(ack, 0)
+    for (let batch = 0; ack.length && batch < 4; batch++) ack = await this.poll(ack, 0, active)
+    if (!active()) return
     const noticesChanged = await this.tasks.publishPendingNotices()
     await this.files.flushNotices()
     await this.cleanupTransfers(Date.now())
@@ -466,7 +444,7 @@ export class DeviceLinkClient {
     // Empty long polls update peer presence only. Re-reading and sorting the
     // full message history here leaves the relay with no active receiver.
     if (!waitMs || received || noticesChanged) await this.refresh()
-    if (!ack.length) this.tasks.resumeReceived()
+    if (!ack.length && active()) this.tasks.resumeReceived()
   }
 
   private async cleanupTransfers(now: number) {

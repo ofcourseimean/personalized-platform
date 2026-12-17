@@ -62,7 +62,19 @@ export function useDeviceLink(config: SyncConfig | undefined, transport: Transpo
     if (!url || !space || !key || !device || !token || name === undefined) return
     let disposed = false
     let client: DeviceLinkClient | undefined
-    const wake = () => { void client?.tick() }
+    const android = executor.platform === 'android'
+    let paused = false
+    const wake = () => {
+      const hidden = android && (paused || document.hidden)
+      client?.pauseReceiving(hidden)
+      if (!hidden) void client?.tick()
+    }
+    const suspend = () => { paused = true; wake() }
+    const resume = () => { paused = false; wake() }
+    if (android) {
+      window.addEventListener('yiyu-link-pause', suspend)
+      window.addEventListener('yiyu-link-resume', resume)
+    }
     window.addEventListener('online', wake)
     document.addEventListener('visibilitychange', wake)
     void openLinkVault(`${space}/${device}`).then(vault => {
@@ -88,6 +100,7 @@ export function useDeviceLink(config: SyncConfig | undefined, transport: Transpo
       )
       activeLink = client
       setInstance({ client })
+      if (android) client.pauseReceiving(paused || document.hidden)
       client.startRealtime(LONG_POLL_WAIT)
     }).catch(() => { if (!disposed) setInstance({ error: '本机设备联动存储无法打开。' }) })
     return () => {
@@ -95,6 +108,8 @@ export function useDeviceLink(config: SyncConfig | undefined, transport: Transpo
       client?.stop()
       if (activeLink === client) activeLink = undefined
       window.removeEventListener('online', wake)
+      window.removeEventListener('yiyu-link-pause', suspend)
+      window.removeEventListener('yiyu-link-resume', resume)
       document.removeEventListener('visibilitychange', wake)
     }
   }, [url, space, key, device, token, name, transport, executor])

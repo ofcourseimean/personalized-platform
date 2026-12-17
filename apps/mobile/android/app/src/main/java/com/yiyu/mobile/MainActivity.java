@@ -17,6 +17,7 @@ import android.widget.FrameLayout;
 import androidx.webkit.WebViewAssetLoader;
 
 public class MainActivity extends Activity {
+    static final String SHOW_LINK_DESK = "com.yiyu.mobile.SHOW_LINK_DESK";
     static final String START_VOICE = "com.yiyu.mobile.START_VOICE";
     private static final VoiceLaunchGate voiceLaunch = new VoiceLaunchGate();
     static Intent voiceIntent(android.content.Context context) { return new Intent(context, MainActivity.class).setAction(START_VOICE).putExtra("voiceConsent", voiceLaunch.issue(android.os.SystemClock.elapsedRealtime())).putExtra("voiceReturn", !foreground); }
@@ -141,6 +142,7 @@ public class MainActivity extends Activity {
     }
     void voiceReady() {
         voiceClientReady = true;
+        consumeLinkIntent(getIntent());
         stage.visit(getIntent());
         if (consumeVoiceIntent(getIntent())) requestVoice();
     }
@@ -165,8 +167,19 @@ public class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
+        if (voiceClientReady) consumeLinkIntent(intent);
         if (voiceClientReady) stage.visit(intent);
         if (voiceClientReady && consumeVoiceIntent(intent)) web.post(this::requestVoice);
+    }
+    private void consumeLinkIntent(Intent intent) {
+        if (!SHOW_LINK_DESK.equals(intent.getAction())) return;
+        intent.setAction(null);
+        web.post(() -> dispatchLinkEvent("yiyu:device-link-desk"));
+    }
+    private void dispatchLinkEvent(String name) {
+        if (web != null && !isDestroyed() && "https://appassets.androidplatform.net/assets/web/index.html".equals(web.getUrl())) {
+            web.evaluateJavascript("window.dispatchEvent(new Event('" + name + "'))", null);
+        }
     }
     @Override public void onBackPressed() { handleBack(); }
     void requestPet() {
@@ -186,12 +199,24 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true; foreground = true; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged();
         LinkKeepAliveService.syncStartup(this);
+        dispatchLinkEvent("yiyu-link-resume");
         NotificationMirrorService.reconnectIfNeeded(this);
         stage.resume(); stage.greeting.resume();
         if (startWhenResumed) web.post(this::requestVoice);
         if (awaitingOverlay && Settings.canDrawOverlays(this)) { awaitingOverlay = false; requestPet(); }
     }
-    @Override protected void onPause() { stage.pause(); resumed = false; foreground = false; PetService.visibilityChanged(); LinkKeepAliveService.visibilityChanged(); super.onPause(); }
+    @Override protected void onPause() {
+        stage.pause();
+        if (deviceLink != null) deviceLink.downloads.clear();
+        dispatchLinkEvent("yiyu-link-pause");
+        // Retry while the activity is still visible, only if background delivery was enabled.
+        LinkKeepAliveService.syncStartup(this);
+        resumed = false;
+        foreground = false;
+        PetService.visibilityChanged();
+        LinkKeepAliveService.visibilityChanged();
+        super.onPause();
+    }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
         if (request == 203 || request == 204) {

@@ -126,6 +126,7 @@ final class LinkRemoteTasks {
             }
         }
         new Handler(Looper.getMainLooper()).post(() -> {
+            PhoneAppLaunch.cancel(session.key());
             PhoneTaskService service = PhoneTaskService.get();
             if (service != null) service.cancelRemote(session.key());
         });
@@ -161,7 +162,8 @@ final class LinkRemoteTasks {
                 JSONObject old = read(session);
                 if (old == null || terminal(old.optString("phase"))) return false;
                 if (phase.equals(old.optString("phase"))) return true;
-                String peerNote = "waiting".equals(phase) ? "手机代办等待你在手机上继续或确认。" : note;
+                String peerNote = "waiting".equals(phase) && !PhoneAppLaunch.TAP_NOTE.equals(note)
+                    ? "手机代办等待你在手机上继续或确认。" : note;
                 write(session, config, phase, peerNote);
                 if (terminal(phase)) LIVE.remove(session.key());
                 notifyListener(session, phase, peerNote);
@@ -238,6 +240,7 @@ final class LinkRemoteTasks {
                     continue;
                 }
                 if (!key.startsWith(prefix)) continue;
+                if (!row.has("envelope") && terminal(row.optString("phase"))) continue;
                 String[] fields = key.substring(prefix.length()).split("/", 2);
                 if (fields.length != 2) continue;
                 session = new Session(context, space, device, fields[0], fields[1], expires);

@@ -1,5 +1,6 @@
 import type { ConfigScope } from '@yiyu/sync'
-import { ConfigScopes, useConfigScopes } from './config/ConfigScopes'
+import { ConfigScopes } from './config/ConfigScopes'
+import { useConfigScopes } from './config/useConfigScopes'
 import { useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 

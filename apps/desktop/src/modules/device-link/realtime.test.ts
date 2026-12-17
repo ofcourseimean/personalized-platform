@@ -146,3 +146,66 @@ describe('realtime notification delivery', () => {
     }
   })
 })
+
+describe('phone foreground handoff', () => {
+  it('dispatches repeated launches once per new id, discards the stale foreground poll and drains immediately on resume', async () => {
+    const launch = vi.fn(async () => ({phase:'submitted' as const,answer:'已提交给系统'}))
+    const { A, B, mobile } = await setup({ onBTask:launch })
+    async function request() {
+      const id = await A.send(mobile.device,{type:'task',action:'open_app',goal:'bilibili'})
+      await A.flushOutbox()
+      return id
+    }
+    const first = await request()
+    await B.tick()
+    await vi.waitFor(async () => expect((await B.row(first))?.phase).toBe('submitted'))
+    const second = await request()
+    const transport = B.options.transport
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    let pending = false
+    B.options.transport = async (...args) => {
+      const result = await transport(...args)
+      if (!pending && (args[3] as {operation: string}).operation === 'poll') {
+        pending = true
+        await blocked
+      }
+      return result
+    }
+    const oldPoll = B.tick()
+    await vi.waitFor(() => expect(pending).toBe(true))
+    B.pauseReceiving(true)
+    release()
+    await oldPoll
+    await B.tick()
+    expect(await B.row(second)).toBeUndefined()
+    expect(launch).toHaveBeenCalledTimes(1)
+    B.pauseReceiving(false)
+    await Promise.all([B.tick(), B.tick()])
+    await vi.waitFor(async () => expect((await B.row(second))?.phase).toBe('submitted'))
+    await B.tick()
+    await B.flushOutbox()
+    await A.tick()
+    expect(first).not.toBe(second)
+    expect((await A.row(first))?.phase).toBe('submitted')
+    expect((await A.row(second))?.phase).toBe('submitted')
+    expect(launch).toHaveBeenCalledTimes(2)
+  })
+
+  it('joins a concurrent refresh instead of returning a stale peer list',async () => {
+    const {A} = await setup()
+    const transport = A.options.transport
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    A.options.transport = async (...args) => {
+      await blocked
+      return transport(...args)
+    }
+    const first = A.tick()
+    const second = A.tick()
+    release()
+    expect(second).toBe(first)
+    await second
+    expect(A.getSnapshot().online).toBe(true)
+  })
+})

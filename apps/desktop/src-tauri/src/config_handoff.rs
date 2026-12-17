@@ -80,18 +80,31 @@ fn validate(payload: &Value, bound: &Value) -> Result<(), String> {
         }
         match scope.as_str() {
             "model"
-                if value["model"] == "deepseek-chat" || value["model"] == "deepseek-reasoner" => {}
+                if [
+                    "deepseek-flash",
+                    "deepseek-v4-pro",
+                    "deepseek-v4-flash",
+                    "deepseek-v4-flash-vision-exp",
+                    "deepseek-chat",
+                    "deepseek-reasoner",
+                ]
+                .contains(&value["model"].as_str().unwrap_or("")) => {}
             "voice"
                 if value["voice"].as_str().is_some_and(|s| {
                     (10..=100).contains(&s.len())
                         && s.bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                }) && ["scribe_v1", "scribe_v2"]
+                }) && ["scribe_v1", "scribe_v2", "scribe_v2_realtime", "scribe_v3"]
                     .contains(&value["sttModel"].as_str().unwrap_or(""))
                     && [
                         "eleven_multilingual_v2",
+                        "eleven_flash_v2",
                         "eleven_flash_v2_5",
                         "eleven_turbo_v2_5",
+                        "eleven_v3",
+                        "eleven_v3_conversational",
+                        "eleven_v4",
+                        "eleven_v4_turbo",
                     ]
                     .contains(&value["ttsModel"].as_str().unwrap_or("")) => {}
             _ => return Err(FAILURE.into()),
@@ -335,6 +348,30 @@ mod tests {
             .decrypt(&nonce, sealed.as_ref())
             .is_err()
         );
+    }
+    #[test]
+    fn accepts_current_desktop_models_only_with_exact_scope_and_fields() {
+        let bound = json!([1, "", "", "", "", 1, ["model", "voice"], ""]);
+        let payload = json!({
+            "model":{"key":"fixture-1","model":"deepseek-flash"},
+            "voice":{"key":"fixture-2","voice":"0123456789abcdefghij",
+                "sttModel":"scribe_v2_realtime","ttsModel":"eleven_v3_conversational"}
+        });
+        validate(&payload, &bound).unwrap();
+        assert!(!sanitized(&payload).to_string().contains("fixture"));
+        assert!(validate(&json!({"model":payload["model"]}), &bound).is_err());
+        let single = json!([1, "", "", "", "", 1, ["model"], ""]);
+        assert!(validate(&payload, &single).is_err());
+        for (scope, field) in [
+            ("model", "model"),
+            ("voice", "sttModel"),
+            ("voice", "ttsModel"),
+            ("voice", "endpoint"),
+        ] {
+            let mut invalid = payload.clone();
+            invalid[scope][field] = json!("unapproved");
+            assert!(validate(&invalid, &bound).is_err());
+        }
     }
     #[test]
     fn rejects_endpoints_and_extra_secret_scopes() {

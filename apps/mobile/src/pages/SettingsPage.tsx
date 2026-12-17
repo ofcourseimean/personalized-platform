@@ -1,4 +1,5 @@
-import { ConfigScopes, useConfigScopes } from '../../../desktop/src/modules/device-sync/config/ConfigScopes'
+import { ConfigScopes } from '../../../desktop/src/modules/device-sync/config/ConfigScopes'
+import { useConfigScopes } from '../../../desktop/src/modules/device-sync/config/useConfigScopes'
 import { useState } from 'react'
 import { conflicts, fetchTransport, heads, SyncHttpError } from '@yiyu/sync'
 import { getSnapshot, join, resolveVersion, sync } from '../repository'
