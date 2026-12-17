@@ -22,7 +22,13 @@ export class ReplySession {
   get answerInstruction() { return queryAnswerInstruction(this.receipts) }
   needsAnswerRepair(value: string) { return canSynthesize(this.receipts) && !validQueryAnswer(this.receipts, value) }
   finish(modelText?: string, localText?: string) {
-    if (!this.hasTools) return localText ?? modelText ?? ''
+    if (!this.hasTools) {
+      if(localText!==undefined)return localText
+      const value=(modelText??'').trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/giu,'')
+      if(!/^\{\s*"(?:version|blocks|sourceIds)"\s*:/u.test(value))return modelText??''
+      const blocks=parseModelReply(value)
+      return blocks?.length ? formatBlocks(blocks).join('\n\n') : '这次回复格式不完整，请重试。'
+    }
     const answer = modelText !== undefined && canSynthesize(this.receipts) ? composeQueryAnswer(this.receipts, modelText, undefined, this.showSources) : undefined
     if (answer && !this.showDetails) return answer
     const verified=this.receipts.some(receipt=>['browser.verify','browser.verify_collection'].includes(receipt.call.name)&&receipt.result.success)

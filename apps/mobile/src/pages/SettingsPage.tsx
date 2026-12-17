@@ -1,3 +1,4 @@
+import { ConfigScopes, useConfigScopes } from '../../../desktop/src/modules/device-sync/config/ConfigScopes'
 import { useState } from 'react'
 import { conflicts, fetchTransport, heads, SyncHttpError } from '@yiyu/sync'
 import { getSnapshot, join, resolveVersion, sync } from '../repository'
@@ -20,7 +21,7 @@ export function SettingsPage({
   const [invitation, setInvitation] = useState(''),
     [apiKey, setApiKey] = useState(''),
     [message, setMessage] = useState('')
-  const [inherit, setInherit] = useState(true)
+  const [inherit, setInherit] = useConfigScopes()
   const [deviceName, setDeviceName] = useState('我的安卓设备')
   const [joining, setJoining] = useState(false)
   const handoff = state ? mobileConfigHandoff(state.config) : undefined
@@ -94,7 +95,7 @@ export function SettingsPage({
                 spellCheck={false}
               />
             </label>
-            <label><input type="checkbox" checked={inherit} onChange={event => setInherit(event.target.checked)}/>连接后申请沿用对话模型配置（需已有设备批准）</label>
+            <ConfigScopes pairing scopes={inherit} onChange={setInherit}/>
             <button
               className="primary"
               disabled={joining || !invitation.trim() || !deviceName.trim()}
@@ -106,16 +107,16 @@ export function SettingsPage({
                     await join(invitation, deviceName.trim())
                     setInvitation('')
                     const connected = getSnapshot().state
-                    if (inherit && connected) {
+                    if (inherit.length && connected) {
                       const config = mobileConfigHandoff(connected.config)
                       setMessage('已配对。请在「沿用已有配置」查看申请进度。')
                       try {
-                        if (!config) setMessage('已配对，模型配置尚未接收。请在支持配置交接的 Android 安装版申请。')
-                        else await config.request(['model'], true)
+                        if (!config) setMessage('已配对，所选服务配置尚未接收。请在支持配置交接的 Android 安装版申请。')
+                        else await config.request(inherit, true)
                       } catch (error) {
                         setMessage(error instanceof SyncHttpError && error.status === 404
-                          ? '已配对，模型配置尚未接收。请更新中枢，再到「沿用已有配置」点「刷新交接状态」。'
-                          : '已配对，模型配置尚未接收。请到「沿用已有配置」刷新交接状态或重新申请。')
+                          ? '已配对，所选服务配置尚未接收。请更新中枢，再到「沿用已有配置」点「刷新交接状态」。'
+                          : '已配对，所选服务配置尚未接收。请到「沿用已有配置」刷新交接状态或重新申请。')
                       }
                     }
                     void sync()

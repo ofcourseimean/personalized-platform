@@ -155,12 +155,12 @@ export function createDeviceLinkTools(): AgentTool[] {
     {
       definition: {
         name: 'device.run',
-        description: '让另一台已配对设备执行跨端操作。find_file 按名称查找文件，goal 只填原文文件名，指定目录时用 目录名/文件名。受信任工作站搜索固定盘，唯一精确匹配自动回传，open_app 请求打开应用，open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。有候选项时请让用户选择，再用 device.choose_file 续接。',
+        description: '让另一台已配对设备执行跨端操作。request_file 向手机或平板请求文件传回本机，goal 保留原文请求和顺序，需对端选取并确认。find_file 按名称查找文件，goal 只填原文文件名，指定目录时用 目录名/文件名。受信任工作站搜索固定盘，唯一精确匹配自动回传，open_app 请求打开应用，open_url 请求打开 HTTPS 网页，browser_query 只查询网页，下载附件和其他软件操作使用需要确认的 assist。必须依据 phase 回答，submitted 仅表示已发出，waiting 表示等待或需要用户补充，uncertain 表示结果待核对。查询已有任务用 device.task_status。有候选项时请让用户选择，再用 device.choose_file 续接。',
         inputSchema: {
           type: 'object',
           properties: {
             device: { type: 'string', description: '目标设备名称（只有一台其他设备时可省略）' },
-            action: { type: 'string', enum: ['find_file', 'open_app', 'open_url', 'browser_query', 'assist'], description: '跨端操作类型' },
+            action: { type: 'string', enum: ['request_file', 'find_file', 'open_app', 'open_url', 'browser_query', 'assist'], description: '跨端操作类型' },
             goal: { type: 'string', minLength: 1, description: '文件名关键词、应用名称、HTTPS 网址或完整任务描述' },
           },
           required: ['action', 'goal'],
@@ -183,7 +183,7 @@ export function createDeviceLinkTools(): AgentTool[] {
         const { task, file } = await client.sendTaskAndWait(
           peer.id,
           { action, goal, ...(action === 'assist' ? { confirmedBySender: true } : {}) },
-          { timeoutMs: action === 'assist' || action === 'browser_query' ? 120_000 : 60_000, ...(context.signal ? { signal: context.signal } : {}) },
+          { timeoutMs: action === 'request_file' ? 12_000 : action === 'assist' || action === 'browser_query' ? 120_000 : 60_000, ...(context.signal ? { signal: context.signal } : {}) },
         )
         return {
           device: peer.name,

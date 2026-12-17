@@ -50,13 +50,13 @@ function SyncPanel({ notice, report, joining, setJoining }: {
       joined = true
       const connected = useDeviceSync.getState().state
       try {
-        if (input.inherit && connected) {
+        if (input.inherit.length && connected) {
           const config = desktopConfigHandoff(connected.config)
-          if (config) await config.request(['model'], true)
-          else report({ device: connected.config.device, text: '已配对，模型配置尚未接收。请在 Windows 桌面端申请配置。' })
+          if (config) await config.request(input.inherit, true)
+          else report({ device: connected.config.device, text: '已配对，所选服务配置尚未接收。请在 Windows 桌面端申请配置。' })
         }
       } catch {
-        if (connected) report({ device: connected.config.device, text: '已配对，模型配置尚未接收。请到「沿用已有配置」刷新交接状态或重新申请。' })
+        if (connected) report({ device: connected.config.device, text: '已配对，所选服务配置尚未接收。请到「沿用已有配置」刷新交接状态或重新申请。' })
       } finally { void syncNow() }
     }).finally(() => setJoining(false))
     return joined

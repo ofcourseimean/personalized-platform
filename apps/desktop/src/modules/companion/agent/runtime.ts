@@ -1,3 +1,4 @@
+import { deviceReceipt } from './remoteDeviceTurn'
 import { mailboxOptions, type MailboxResult } from '../../browser-connection/workflows/inboxTool'
 import { reconsiderObservation } from './reconsiderObservation'
 import { browserAdvisor } from '../../browser-connection/vision/session'
@@ -171,7 +172,7 @@ export async function runAgent(input: RunAgentInput) {
   }
   messages.push({ role: 'system', content: OPERATION_PROMPT })
   const operationSearch = input.registry.lookup('operation.search')
-  if ((!plan || plan.mode==='read' || plan.mode==='act') && !formTurn && !folderFlow && !browserJourney && !input.browserDelivery && !publicSite && !librarySeats && !input.operation && operationSearch && input.permissions.check(operationSearch.definition, { query: input.message }).allowed) {
+  if (!(plan?.mode==='act' && plan.deviceCommand) && (!plan || plan.mode==='read' || plan.mode==='act') && !formTurn && !folderFlow && !browserJourney && !input.browserDelivery && !publicSite && !librarySeats && !input.operation && operationSearch && input.permissions.check(operationSearch.definition, { query: input.message }).allowed) {
     const candidates = input.services.findOperations?.(input.message) ?? []
     experience = automaticMethodHint(input.message, candidates, input.services)
     if (experience && plan && (plan.mode==='read'||plan.mode==='act') && plan.tools.some(name=>{
@@ -448,6 +449,11 @@ export async function runAgent(input: RunAgentInput) {
       }
       return finishLocal(evidence.reply, true)
     }
+    if ((call.name==='device.run' || call.name==='device.task_status') &&
+      (plan?.mode==='act'||plan?.mode==='read') && plan.tools.every(name=>name===call.name || name==='device.list_peers') &&
+      plan.tools.includes(call.name) &&
+      (plan.deviceCommand || ['open_app','request_file'].includes(String((result.data as {action?:string}|undefined)?.action))))
+      return finishLocal(result.success ? deviceReceipt(result.data) : safeError(result.error?.message ?? '没有取得设备执行回执。'),true)
     if (!browserJourney) reply.accept({ call, result, definition: tool?.definition })
     if ((plan?.mode==='read'||plan?.mode==='act') && !result.success && result.error?.code!=='InvalidArguments' && (plan.tools.includes(call.name) || intentExecution.permits(call.name))) {
       return finishStopped(safeError(result.error?.message ?? '没有取得所需的执行结果，已停止后续操作。'))

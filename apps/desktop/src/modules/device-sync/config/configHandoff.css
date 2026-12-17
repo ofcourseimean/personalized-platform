@@ -24,19 +24,21 @@
   letter-spacing: 0.15em;
   color: var(--ink-soft, inherit);
 }
+.config-scope-picker { display: grid; gap: 10px; min-width: 0; }
+.config-scope-picker small { color: var(--muted, #786e63); line-height: 1.55; }
 .config-handoff .config-options {
   display: grid;
   gap: 12px;
   margin: 18px 0;
 }
-.config-handoff label {
+.config-scope-picker label, .config-handoff label {
   display: flex;
   gap: 10px;
   align-items: center;
   margin: 0;
   font-size: 13px;
 }
-.config-handoff label input[type='checkbox'] {
+.config-scope-picker label input[type=checkbox], .config-handoff label input[type='checkbox'] {
   width: 17px;
   height: 17px;
   flex: 0 0 auto;

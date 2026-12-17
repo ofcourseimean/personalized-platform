@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { requestCode, type ConfigChannel, type ConfigHandoff, type ConfigScope } from '@yiyu/sync'
-import './configHandoff.css'
+import { requestCode, type ConfigChannel, type ConfigHandoff } from '@yiyu/sync'
+import { ConfigScopes, useConfigScopes } from './ConfigScopes'
 
 export function ConfigHandoffPanel({ client }: { client?: ConfigHandoff }) {
-  const [scopes, setScopes] = useState<ConfigScope[]>(['model'])
+  const [scopes, setScopes] = useConfigScopes()
   const [follow, setFollow] = useState(true)
   const [status, setStatus] = useState<Awaited<ReturnType<ConfigHandoff['status']>>>()
   const [pending, setPending] = useState<ConfigChannel[]>([])
@@ -83,6 +83,7 @@ export function ConfigHandoffPanel({ client }: { client?: ConfigHandoff }) {
                         ? '申请尚未确认送达，刷新交接状态可重试'
                         : '等已有设备确认'}
               </strong>
+              <small>申请范围 · {incoming.request.value.scopes.map(scope => scope === 'model' ? 'DeepSeek' : 'ElevenLabs').join('、')}</small>
               {waiting && incoming.submitted && incoming.request.value.expires >= Date.now() && (
                 <>
                   <p>在已有设备打开同一设置，核对这组校验码：</p>
@@ -100,22 +101,7 @@ export function ConfigHandoffPanel({ client }: { client?: ConfigHandoff }) {
           {(!incoming || incoming.stopped) && (
             <>
               <div className="config-options">
-                {(['model', 'voice'] as const).map((scope) => (
-                  <label key={scope}>
-                    <input
-                      type="checkbox"
-                      checked={scopes.includes(scope)}
-                      onChange={(event) =>
-                        setScopes((current) =>
-                          event.target.checked
-                            ? [...current, scope]
-                            : current.filter((value) => value !== scope),
-                        )
-                      }
-                    />
-                    <span>{scope === 'model' ? '对话模型 · DeepSeek' : '语音 · ElevenLabs'}</span>
-                  </label>
-                ))}
+                <ConfigScopes scopes={scopes} onChange={setScopes}/>
                 <label>
                   <input
                     type="checkbox"

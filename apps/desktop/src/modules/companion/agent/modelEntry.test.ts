@@ -202,3 +202,74 @@ it('allows literal file titles while retaining refusal checks',()=>{
   expect(validateIntent(plan,'发到手机的是'+query,definitions)).toMatchObject({mode:'transfer'})
   expect(validateIntent(plan,'不要发到手机的是'+query,definitions)).toBeUndefined()
 })
+
+it.each([
+  ['打开手机上的bilibili','open_app','bilibili'],
+  ['帮我在手机上打开哔哩哔哩','open_app','哔哩哔哩'],
+  ['把手机下载文件夹里的第一个文件传过来','request_file','把手机下载文件夹里的第一个文件传过来'],
+  ['从手机的“下载”里取第一个文件传过来','request_file','从手机的“下载”里取第一个文件传过来'],
+])('binds the actual paired phone and goal after tool routing for %s',async(message,action,goal)=>{
+  const sendTaskAndWait=vi.fn(async()=>({task:{route:{id:'request'},payload:{type:'task',action},
+    phase:action==='open_app'?'submitted':'waiting',answer:'设备已接到请求'}}))
+  const peer=(name:string)=>({...phone(name),identity:{platform:'android',actions:['request_file','open_app']}})
+  active.mockReturnValue({...client,sendTaskAndWait,getSnapshot:()=>({online:true,peers:[peer('mobile'),peer('Pad')]})})
+  generate.mockResolvedValueOnce(route({mode:'act',tools:['device.run']}))
+  const reply=await sendCompanionTurn(message,options)
+  expect(reply).toContain(action==='open_app'?'设备已接到请求':'确认回传')
+  expect(sendTaskAndWait).toHaveBeenCalledExactlyOnceWith('mobile',{action,goal},expect.anything())
+  expect(generate).toHaveBeenCalledTimes(1)
+  expect(search).not.toHaveBeenCalled()
+})
+
+it('uses the same receipt when the model chose a phone request without direct binding',async()=>{
+  const sendTaskAndWait=vi.fn(async()=>({task:{route:{id:'request'},payload:{type:'task',action:'request_file'},phase:'waiting'}}))
+  active.mockReturnValue({...client,sendTaskAndWait,getSnapshot:()=>({online:true,peers:[
+    {...phone('手机'),identity:{platform:'android',actions:['request_file']}},
+  ]})})
+  generate.mockResolvedValueOnce(route({mode:'act',tools:['device.run']}))
+    .mockResolvedValueOnce({type:'tool_call',call:{id:'remote-request',name:'device.run',arguments:{device:'手机',action:'request_file',goal:'刚下载的文档'}}})
+  const reply=await sendCompanionTurn('刚下载的文档，能从手机那边给我拿过来吗？',options)
+  expect(reply).toContain('确认回传')
+  expect(sendTaskAndWait).toHaveBeenCalledTimes(1)
+  expect(generate).toHaveBeenCalledTimes(2)
+})
+it('does not stream a raw presentation envelope in the no-tool chat lane',async()=>{
+  const value='{"version":1,"blocks":[{"type":"paragraph","text":"请到手机上确认。"}]}'
+  const onTextDelta=vi.fn()
+  generate.mockResolvedValueOnce(route({mode:'chat'}))
+    .mockImplementationOnce(async(_input,{onTextDelta:stream})=>{
+      stream?.('{')
+      stream?.(value.slice(1))
+      return {type:'text',text:value}
+    })
+  expect(await sendCompanionTurn('说句话', {...options,onTextDelta})).toBe('请到手机上确认。')
+  expect(onTextDelta.mock.calls.flat().join('')).not.toContain('blocks')
+})
+
+it('repairs a redundant device question before dispatch and requires a valid model decision',async()=>{
+  const sendTaskAndWait=vi.fn(async()=>({task:{route:{id:'open'},payload:{type:'task',action:'open_app'},phase:'submitted',answer:'交给 Android 打开'}}))
+  active.mockReturnValue({...client,sendTaskAndWait,getSnapshot:()=>({online:true,peers:[
+    {...phone('手机'),identity:{platform:'android',actions:['open_app']}},
+  ]})})
+  generate.mockResolvedValueOnce(route({mode:'clarify',missing:'device'}))
+    .mockResolvedValueOnce(route({mode:'act',tools:['device.run']}))
+  expect(await sendCompanionTurn('打开手机上的bilibili',options)).toContain('交给 Android')
+  expect(sendTaskAndWait).toHaveBeenCalledTimes(1)
+  generate.mockResolvedValueOnce(route({mode:'clarify',missing:'target'})).mockResolvedValueOnce({type:'text',text:'invalid'})
+  await sendCompanionTurn('打开手机上的bilibili',options)
+  generate.mockRejectedValueOnce(Error('model unavailable'))
+  await sendCompanionTurn('打开手机上的bilibili',options)
+  expect(sendTaskAndWait).toHaveBeenCalledTimes(1)
+})
+it('reuses the application when the next turn only supplies the missing device',async()=>{
+  const sendTaskAndWait=vi.fn(async()=>({task:{route:{id:'request'},payload:{type:'task',action:'open_app'},phase:'submitted',answer:'交给 Android'}}))
+  active.mockReturnValue({...client,sendTaskAndWait,getSnapshot:()=>({online:true,peers:[
+    {...phone('手机'),identity:{platform:'android',actions:['open_app']}},
+  ]})})
+  generate.mockResolvedValueOnce(route({mode:'clarify',missing:'device'}))
+    .mockResolvedValueOnce(route({mode:'act',tools:['device.run']}))
+  expect(await sendCompanionTurn('在另一台设备上打开bilibili',options)).toContain('bilibili')
+  expect(sendTaskAndWait).not.toHaveBeenCalled()
+  expect(await sendCompanionTurn('手机',options)).toContain('交给 Android')
+  expect(sendTaskAndWait).toHaveBeenCalledExactlyOnceWith('手机',{action:'open_app',goal:'bilibili'},expect.anything())
+})

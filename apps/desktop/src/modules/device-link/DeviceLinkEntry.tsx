@@ -1,3 +1,5 @@
+import { awaitingFile } from './requestedFile'
+import { RequestedFileActions } from './RequestedFileActions'
 import { useState } from 'react'
 import { Check, Copy, Download, ExternalLink, FileText, FolderOpen, MessageSquare, Send, Zap } from 'lucide-react'
 import { deviceId, finalTaskPhase, linkUrl, type DeviceLinkClient, type DeviceLinkRow } from '@yiyu/sync'
@@ -154,6 +156,7 @@ export function DeviceLinkEntry({ row, client, executor, perform, peerName, labe
           </header>
           <p>{payload.continuation ? '发送所选文件' : payload.goal}</p>
           {row.answer && !row.continuedBy && <p className="device-link-result">{row.answer}</p>}
+          {awaitingFile(row,client.getSnapshot().me) && <RequestedFileActions client={client} row={row} android={executor.platform==='android'} peerName={peerName} disabled={submitting} run={doOnce} />}
           {choices.length ? (
             <div className="device-link-entry-actions">
               {choices.map(choice => (

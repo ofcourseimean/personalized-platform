@@ -40,6 +40,9 @@ final class DeviceLinkActions {
     private static final long LIMIT = 64L * 1024 * 1024;
     private static final Map<String, String[]> APP_ALIASES = new LinkedHashMap<>();
     static {
+        APP_ALIASES.put("tv.danmaku.bili", new String[]{"bilibili", "哔哩哔哩", "b站", "b 站"});
+        APP_ALIASES.put("tv.danmaku.bilibilihd", new String[]{"bilibili hd", "哔哩哔哩hd", "b站hd", "bilibili", "哔哩哔哩", "b站"});
+        APP_ALIASES.put("com.bilibili.app.in", new String[]{"bilibili国际版", "哔哩哔哩国际版", "bilibili", "哔哩哔哩", "b站"});
         APP_ALIASES.put("com.tencent.mm", new String[]{"微信", "wechat", "weixin", "wx"});
         APP_ALIASES.put("com.tencent.mobileqq", new String[]{"qq", "手机qq", "腾讯qq"});
         APP_ALIASES.put("com.android.chrome", new String[]{"chrome", "浏览器"});
@@ -51,6 +54,7 @@ final class DeviceLinkActions {
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private final ExecutorService runner = Executors.newCachedThreadPool();
     private ValueCallback<Uri[]> picker;
+    private boolean pickingFolder;
     private Stage stage;
     private volatile boolean closed;
 
@@ -72,7 +76,12 @@ final class DeviceLinkActions {
                 if (!foreground() || picker != null || !localPage()) return false;
                 picker = callback;
                 try {
-                    activity.startActivityForResult(params.createIntent().addCategory(Intent.CATEGORY_OPENABLE), PICK);
+                    String[] types = params.getAcceptTypes();
+                    pickingFolder = types.length == 1 && LinkDocumentPicker.LATEST.equals(types[0]);
+                    boolean single = types.length == 1 && LinkDocumentPicker.SINGLE.equals(types[0]);
+                    Intent intent = pickingFolder || single ? LinkDocumentPicker.intent(pickingFolder)
+                        : params.createIntent().addCategory(Intent.CATEGORY_OPENABLE);
+                    activity.startActivityForResult(intent, PICK);
                 } catch (RuntimeException error) { picker = null; callback.onReceiveValue(null); }
                 return true;
             }
@@ -108,7 +117,7 @@ final class DeviceLinkActions {
         }
         List<PhoneTaskApps.App> partial = new ArrayList<>();
         for (PhoneTaskApps.App app : all) {
-            if (app.label.toLowerCase(Locale.ROOT).contains(lower) || lower.contains(app.label.toLowerCase(Locale.ROOT))) {
+            if (app.label.toLowerCase(Locale.ROOT).contains(lower)) {
                 partial.add(app);
             }
         }
@@ -336,8 +345,24 @@ final class DeviceLinkActions {
     boolean result(int request, int result, Intent data) {
         if (request == PICK) {
             if (picker != null) {
-                ValueCallback<Uri[]> callback = picker; picker = null;
-                callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+                ValueCallback<Uri[]> callback = picker;
+                if (pickingFolder && result == Activity.RESULT_OK && data != null) {
+                    writer.execute(() -> {
+                        Uri selected = null;
+                        try { selected = LinkDocumentPicker.latest(activity.getContentResolver(), data.getData()); }
+                        catch (RuntimeException ignored) { /* Permission expired or provider disappeared. */ }
+                        final Uri item = selected;
+                        web.post(() -> {
+                            if (callback != picker) return;
+                            picker = null;
+                            if (item == null) android.widget.Toast.makeText(activity, "无法确定唯一的最新文件，请手动选择文件", android.widget.Toast.LENGTH_LONG).show();
+                            callback.onReceiveValue(item != null && localPage() && !closed ? new Uri[]{item} : null);
+                        });
+                    });
+                } else {
+                    picker = null;
+                    callback.onReceiveValue(localPage() ? WebChromeClient.FileChooserParams.parseResult(result, data) : null);
+                }
             }
             return true;
         }

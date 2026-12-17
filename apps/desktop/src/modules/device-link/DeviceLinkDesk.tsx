@@ -1,3 +1,4 @@
+import { awaitingFile } from './requestedFile'
 import { recentlyActive } from './presence'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightLeft, ArrowUpToLine, CircleDot, FolderUp, MonitorSmartphone, Send, Settings2, Trash2, X } from 'lucide-react'
@@ -54,7 +55,7 @@ export function DeviceLinkDesk({
   const notifications = view.rows.filter(row => row.payload.type === 'notification')
   const transfers = view.rows.filter(row => row.payload.type === 'file' || row.payload.type === 'snippet' || row.payload.type === 'message' || row.payload.type === 'task')
 
-  const pendingFiles = transfers.filter(row => row.route.to === view.me && row.payload.type === 'file' && ['offered', 'downloading'].includes(row.transfer ?? '')).length
+  const pendingFiles = transfers.filter(row => awaitingFile(row,view.me) || row.route.to === view.me && row.payload.type === 'file' && ['offered', 'downloading'].includes(row.transfer ?? '')).length
   const badge = notifications.length + pendingFiles
 
   const filteredNotifications = notifications.filter(row => {

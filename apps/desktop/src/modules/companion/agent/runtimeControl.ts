@@ -40,6 +40,7 @@ export function modelLoop(input:RunAgentInput, messages:AgentMessage[], limit:nu
   let rounds=0, repaired=false
   return async (tools:AgentToolDefinition[], buffer:boolean, partial:boolean, instruction?:string):Promise<ModelStep>=>{
     let streamed=false
+    let prefix=''
     try {
       if (++rounds > limit) throw new AgentRuntimeError('AgentStepLimit', '已达到'+limit+'次模型轮次上限，本轮安全停止')
       const response=await withCancellation(input.provider.generate({
@@ -47,6 +48,12 @@ export function modelLoop(input:RunAgentInput, messages:AgentMessage[], limit:nu
         context:input.context, tools,
       },{
         onTextDelta:buffer ? undefined : delta=>{
+          if(!streamed){
+            prefix+=delta
+            // Hold possible presentation envelopes until ReplySession validates them.
+            if(!prefix.trim() || /^\s*(?:\{|\x60)/u.test(prefix))return
+            delta=prefix
+          }
           streamed=true
           input.onTextDelta?.(delta)
         },

@@ -7,6 +7,8 @@ import { clearFolderChoice,folderChoiceCount } from './folderFlow'
 import { clearTransferTurn,pending } from './transferChoices'
 import { forgetRecentTurn } from './turnRouting'
 
+import { forgetDeviceTurn } from './remoteDeviceTurn'
+
 const identities = new Map<string,{signature:string}>()
 type ScheduleDraft = { ids:string[]; expires:number }
 const schedules = new Map<string,ScheduleDraft>()
@@ -25,6 +27,7 @@ function scheduleMessages(data:LibraryData,channel:string,draft?:ScheduleDraft) 
 }
 
 export function clearTurnContext(channel:string) {
+  forgetDeviceTurn(channel)
   identities.delete(channel)
   schedules.delete(channel)
   forgetRecentTurn(channel)

@@ -145,7 +145,7 @@ export const desktopExecutor: DeviceExecutor = {
   actions: native ? ['open_app', 'open_url', 'find_file', 'browser_query', 'assist', 'request_file'] : ['request_file'],
   run: (action, goal, meta) => runDesktopAction(action, goal, meta, false),
   autoExecute: (task, from, taskId, signal, _progress, _expires, selectedFilePath) =>
-    runDesktopAction(task.action, task.goal, { from, taskId, confirmedBySender: task.confirmedBySender, signal, selectedFilePath }, true),
+    task.action === 'request_file' ? Promise.resolve(undefined) : runDesktopAction(task.action, task.goal, { from, taskId, confirmedBySender: task.confirmedBySender, signal, selectedFilePath }, true),
   autoReceiveFile: (row: DeviceLinkRow) => {
     const settings = loadDeviceLinkSettings()
     if (!settings.autoDownloadFiles || row.payload.type !== 'file') return false

@@ -242,7 +242,7 @@ export class LinkTaskLifecycle {
       if (result) await this.report(id, result.phase, result.answer, result)
       else await this.exclusive(id, async () => {
         const row = await this.client.row(id)
-        if (row?.phase === 'running') await this.commitResult({ ...row, autoDeferred: true, owner: undefined }, 'waiting', '当前设备需要另行处理这项请求。')
+        if (row?.phase === 'running') await this.commitResult({ ...row, autoDeferred: true, owner: undefined }, 'waiting', job.task.action === 'request_file' ? '请在接收设备的快传中选择文件并确认回传。' : '当前设备需要另行处理这项请求。')
       })
     } catch (error) {
       const answer = signal.aborted ? (job.current.dispatched ? cancelledAfterDispatch : cancelledBeforeDispatch)

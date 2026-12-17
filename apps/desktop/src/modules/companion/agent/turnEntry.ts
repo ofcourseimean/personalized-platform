@@ -17,6 +17,7 @@ import { isScheduledRequest } from './scheduledIntent'
 import { decideTurn } from './turnRouting'
 import type { AgentContextSnapshot, AgentToolDefinition } from './types'
 import type { IntentPlan } from './intentPlan'
+import { deviceBinding,forgetDeviceTurn } from './remoteDeviceTurn'
 
 interface Entry {
   data:LibraryData
@@ -35,17 +36,31 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
   const {companion}=data
   const bound=!!options.operation || !!resuming
   const context=turnContext(data,channel,directText)
-  const request=bound?undefined:decideTurn(context.text,data,localTime,definitions,{
-    signal:options.signal,channel,context:context.instruction,requestPrivacyReview:options.requestPrivacyReview,
-    onStart:()=>options.onStatus?.({phase:'thinking'}),
+  const remote=!bound && context.text===directText && definitions.some(tool=>tool.name==='device.run') ?
+    deviceBinding(directText,channel,data.settings.trust.retainConversationHistory && data.settings.trust.shareRecentConversation):undefined
+  const decide=(repair='')=>decideTurn(context.text,data,localTime,definitions,{
+    signal:options.signal,channel,context:context.instruction+(remote?.instruction??'')+repair,
+    requestPrivacyReview:options.requestPrivacyReview,onStart:()=>options.onStatus?.({phase:'thinking'}),
   })
-  return request?request.then(dispatch).finally(()=>options.onStatus?.(undefined)):dispatch()
+  const request=bound?undefined:decide()
+  if(!request)return dispatch()
+  return request.then(async result=>{
+    options.signal?.throwIfAborted()
+    if(!context.active())throw Error('会话已变化，本次请求已停止。')
+    if(remote?.repair(result.intent)) {
+      const revised=await decide('\n上次路由与已有设备或传输方向冲突。复核原话，取回对端文件和打开对端应用都用 device.run。')
+      if(revised)return dispatch(revised)
+    }
+    return dispatch(result)
+  }).finally(()=>options.onStatus?.(undefined))
 
   function dispatch(routing?:Awaited<ReturnType<typeof decideTurn>>) {
     options.signal?.throwIfAborted()
     if(!context.active())throw Error('会话已变化，本次请求已停止。')
     const fallback=!routing && !bound && companion.provider.providerId==='mock'
-    const plan=routing?.intent ?? (routing&&!routing.site
+    const device=routing && !routing.site ? remote?.resolve(routing.intent) : undefined
+    if(!device)forgetDeviceTurn(channel)
+    const plan=device ?? routing?.intent ?? (routing&&!routing.site
       ?{mode:'clarify' as const,question:'模型回复中缺少有效的任务信息，尚未执行操作。请重试。'}:undefined)
     const next=plan?.mode==='continue'?plan.task:undefined
     const canResume=next && context.slots[next]
