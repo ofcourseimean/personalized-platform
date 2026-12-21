@@ -1,4 +1,3 @@
-import { VisionSettings } from '../vision/VisionSettings'
 import { cancelBrowserHandoff } from './handoff'
 import { clearBrowserSessions } from '../taskSession'
 import { useEffect,useState } from 'react'
@@ -50,7 +49,7 @@ export function ManagedBrowserSection(){
         </div>)}
       </div>}
       <ManagedBrowserSites settings={settings} busy={busy} run={run} login={login} notify={setNotice} />
-      <VisionSettings />
+      <p>网页看图与本地识别可在「小鱼 → 模型服务」中配置。</p>
       <BrowserRecordingCard />
       <details className="browser-install-options browser-advanced">
         <summary>选站与隐私</summary>

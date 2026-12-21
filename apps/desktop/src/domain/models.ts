@@ -314,7 +314,7 @@ export interface CompanionData {
   expression: 'calm' | 'warm' | 'thinking'
   appearance: { hair: 'ink' | 'short' | 'long'; outfit: 'linen' | 'night' | 'sage'; portraitAssetId?: string }
   desktop: { visible: boolean; pixelPetEnabled?: boolean; pixelPetStyle?: CompanionPetStyle; pixelPetSide?: CompanionPetSide; pixelEnhancements?: import('./pixelPetEnhancements').PixelPetEnhancements; mode: CompanionDesktopMode; visual: CompanionVisual; videoAssets?: Partial<Record<CompanionVideoState, string>>; videoClips?: CompanionVideoLibrary; videoPlacements?: CompanionVideoPlacements; toggleShortcut: string; quietShortcut: string; characterPackage?: CompanionCharacterPackage }
-  provider: { providerId: 'mock' | 'deepseek' | 'custom'; endpoint: string; model: string }
+  provider: { providerId: 'mock' | 'deepseek' | 'openai' | 'custom'; endpoint: string; model: string; savedModels?: Partial<Record<'deepseek' | 'openai', string>> }
   voice: {
     stt: { providerId: 'none' | 'elevenlabs' | 'custom'; endpoint: string; model: string }
     tts: { providerId: 'none' | 'elevenlabs' | 'custom'; endpoint: string; model: string; voice: string }
@@ -519,7 +519,7 @@ export interface LibraryData {
     /** Legacy single-background field. Normalization migrates it into backgrounds.default. */
     backgroundImage?: string
     ai: { providerId: 'mock' | 'openrouter' | 'custom'; endpoint: string; model: string; stylePreset: string }
-    webSearch: { providerId: 'tencent' | 'bocha' | 'bing'; fallbackToBing: boolean }
+    webSearch: { providerId: 'model' | 'tencent' | 'bocha' | 'bing'; fallbackToBing: boolean }
     backup: { dailyEnabled: boolean; directory: string; intervalDays: number; retentionCount: number; lastAutomaticDate?: string; lastAutomaticError?: string }
     security: { autoLockMinutes: number }
     trust: {

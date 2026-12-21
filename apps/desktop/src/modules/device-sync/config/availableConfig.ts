@@ -21,7 +21,7 @@ export async function availableConfig(
   const model = handoffModels.find((id) => id === provider.model.trim())
   if (provider.providerId !== 'deepseek' ||
     !['https://api.deepseek.com', 'https://api.deepseek.com/v1'].includes(provider.endpoint.replace(/\/$/, '')))
-    unavailable.model = '请在 AI 伙伴设置中选择 DeepSeek 官方服务'
+    unavailable.model = provider.providerId === 'openai' ? 'OpenAI 密钥仅在本机使用，请在另一台设备单独配置' : '请在 AI 伙伴设置中选择 DeepSeek 官方服务'
   else if (!model)
     unavailable.model = 'DeepSeek 模型不支持交接，请检查模型 ID，例如 deepseek-flash'
   else config.model = { model }

@@ -1,3 +1,4 @@
+import { chatLabel } from '../../domain/chatProviders'
 import { createCompanionProvider } from '../../infrastructure/companionProvider'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { createPrivacyProtectedProvider, type PrivacyReviewRequest } from '../privacy'
@@ -121,7 +122,7 @@ export async function sendRemoteCompanionTurn(goal: string, options: RemoteOptio
     registry, services, permissions, intent,
     provider: createPrivacyProtectedProvider(createCompanionProvider(provider), {
       trust: { ...data.settings.trust, outboundProtection: true },
-      destination: provider.providerId === 'deepseek' ? 'DeepSeek' : provider.providerId,
+      destination: chatLabel(provider.providerId),
       purpose: '跨设备代办', requestReview: requestPrivacyReview, assertAllowed,
       authorizeSanitizedQuery: browserGuard && browser?.origins.length && !data.companion.browser?.confirmQueryEgress ? services.authorizeBrowserQueryEgress : undefined,
       reviewEachRequest: Boolean(browserGuard && data.companion.browser?.confirmQueryEgress),

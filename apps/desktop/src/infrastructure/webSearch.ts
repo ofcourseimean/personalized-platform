@@ -1,13 +1,14 @@
+import type { SearchProvider } from '../domain/searchRoute'
 import { invoke } from '@tauri-apps/api/core'
 
 export type WebSearchProviderId = 'tencent' | 'bocha' | 'bing'
-export interface WebSearchConfig { providerId: WebSearchProviderId; fallbackToBing: boolean }
+export interface WebSearchConfig { providerId: SearchProvider; fallbackToBing: boolean }
 
 export interface WebSearchResult {
   title: string
   snippet: string
   url: string
-  provider: 'tencent' | 'bocha' | 'bing-fallback'
+  provider: Exclude<SearchProvider, 'bing'> | 'bing-fallback'
 }
 
 const isTauriRuntime = () => '__TAURI_INTERNALS__' in window

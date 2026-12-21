@@ -36,7 +36,10 @@ function nativeFor(connection: SyncConfig): ConfigNative {
     state: () => run('state'),
     applyPublic: async (config) => {
       const store = useLibraryStore.getState()
-      if (config.model)
+      if (config.model && store.data.companion.provider.providerId === 'openai') {
+        // A DeepSeek handoff may refresh its saved model, never switch a live OpenAI session.
+        store.setCompanionProvider({ savedModels: { ...store.data.companion.provider.savedModels, deepseek: config.model.model } })
+      } else if (config.model)
         store.setCompanionProvider({
           providerId: 'deepseek',
           endpoint: 'https://api.deepseek.com',

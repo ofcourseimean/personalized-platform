@@ -3,7 +3,7 @@ import { hasCompanionKey } from '../../../infrastructure/companionProvider'
 import { localBrowserFailure,browserNativeError } from '../nativeError'
 import { useEffect,useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { endpoints,isLocal,loadVision,saveVision,validConfig,validEndpoint,type VisionMode } from './config'
+import { visionChatService,endpoints,isLocal,loadVision,saveVision,validConfig,validEndpoint,type VisionMode } from './config'
 import { clearHints,hintCount } from './experience'
 import './vision.css'
 
@@ -15,16 +15,18 @@ export function VisionSettings(){
   const [count,setCount]=useState(hintCount)
   const [busy,setBusy]=useState(false)
   const {mode,endpoint,model,learn,reuseCompanionKey}=value
-  const deepseek=useLibraryStore(s=>s.data.companion.provider.providerId==='deepseek')
+  const service=visionChatService(endpoint)
+  const matches=useLibraryStore(s=>s.data.companion.provider.providerId===service)
+  const label=service==='openai'?'OpenAI':'DeepSeek'
   const [testing,askTest]=useState(false)
   const local=isLocal(endpoint)
   useEffect(()=>{
     let current=true
     mark(false)
     if(mode==='model'&&validEndpoint(endpoint)&&'__TAURI_INTERNALS__' in window)
-      void (reuseCompanionKey?hasCompanionKey():invoke<boolean>('managed_browser_vision_key',{endpoint,action:'has'})).then(ok=>{if(current)mark(ok)}).catch(()=>{})
+      void (reuseCompanionKey&&service?hasCompanionKey(service):invoke<boolean>('managed_browser_vision_key',{endpoint,action:'has'})).then(ok=>{if(current)mark(ok)}).catch(()=>{})
     return ()=>{current=false}
-  },[endpoint,mode,reuseCompanionKey])
+  },[endpoint,mode,reuseCompanionKey,service])
   function change(patch:Partial<typeof value>){
     tell('');askTest(false)
     const next={...value,...patch}
@@ -37,7 +39,7 @@ export function VisionSettings(){
     askTest(false)
     if(!validConfig(value)||secret||JSON.stringify(value)!==JSON.stringify(loadVision()))return tell('请先保存有效的视觉服务配置。')
     const {settings,companion}=useLibraryStore.getState().data
-    if(reuseCompanionKey&&companion.provider.providerId!=='deepseek')return tell('对话服务已变更，请检查密钥选择。')
+    if(reuseCompanionKey&&companion.provider.providerId!==service)return tell('对话服务已变更，请检查密钥选择。')
     if(!local&&(!settings.trust.externalAiProcessing||!(companion.permissions.internet||companion.permissions.fullAccess)))return tell('外部测试需要联网和外部 AI 处理授权。')
     if(!local&&!saved)return tell('请先保存模型密钥。')
     setBusy(true)
@@ -57,7 +59,7 @@ export function VisionSettings(){
         setSecret('');mark(false);tell('已删除这个地址的密钥。')
         return
       }
-      if(mode==='model'&&reuseCompanionKey&&!deepseek)return tell('当前对话服务未使用 DeepSeek，请改用独立密钥。')
+      if(mode==='model'&&reuseCompanionKey&&!matches)return tell('当前对话与视觉服务不同，请改用独立密钥。')
       if(mode==='model'&&!reuseCompanionKey&&secret.trim()){
         await invoke('managed_browser_vision_key',{endpoint,action:'store',key:secret.trim()})
         mark(true);setSecret('')
@@ -69,7 +71,7 @@ export function VisionSettings(){
     finally{setBusy(false)}
   }
   return <details className="browser-install-options browser-advanced">
-    <summary>视觉辅助与执行经验</summary>
+    <summary data-settings-anchor="视觉辅助与执行经验 网页看图">视觉辅助与执行经验</summary>
     <div className="browser-install-body vision-settings">
       <label>网页视觉辅助<select value={mode} disabled={busy} onChange={e=>change({mode:e.target.value as VisionMode})}>
         <option value="off">关闭</option><option value="local">本机识字与控件定位</option><option value="model">本机识字与独立视觉模型</option>
@@ -79,14 +81,14 @@ export function VisionSettings(){
         <label>视觉服务<select disabled={busy} value={local?'local':Object.keys(endpoints).find(k=>endpoints[k as keyof typeof endpoints]===endpoint)??'local'}
           onChange={e=>{
             const selected=e.target.value as keyof typeof endpoints
-            change({endpoint:endpoints[selected],model:selected==='DeepSeek'?'deepseek-flash':'',reuseCompanionKey:false})
+            change({endpoint:endpoints[selected],model:selected==='DeepSeek'?'deepseek-flash':selected==='OpenAI'?'gpt-5.4-mini':'',reuseCompanionKey:false})
           }}>
           {Object.keys(endpoints).map(k=><option key={k} value={k}>{k==='local'?'本机兼容服务':k}</option>)}
         </select></label>
         <label>完整接口地址<input value={endpoint} disabled={busy} readOnly={validEndpoint(endpoint)&&!local} onChange={e=>change({endpoint:e.target.value})}/></label>
         <label>模型 ID<input placeholder="填写支持图片输入的模型 ID" value={model} disabled={busy} onChange={e=>change({model:e.target.value.trim()})}/></label>
-        {endpoint===endpoints.DeepSeek&&<label><span><input type="checkbox" checked={!!reuseCompanionKey} disabled={busy||!deepseek&&!reuseCompanionKey}
-          onChange={e=>change({reuseCompanionKey:e.target.checked})}/> 使用当前 DeepSeek 对话密钥{!deepseek?'（请先启用 DeepSeek 对话服务）':''}</span></label>}
+        {service&&<label><span><input type="checkbox" checked={!!reuseCompanionKey} disabled={busy||!matches&&!reuseCompanionKey}
+          onChange={e=>change({reuseCompanionKey:e.target.checked})}/> 使用当前 {label} 对话密钥{!matches?'（请先切换到同一对话服务）':''}</span></label>}
         {!reuseCompanionKey&&<div className="vision-actions"><input type="password" autoComplete="off" aria-label="独立视觉密钥" disabled={busy}
           placeholder={saved?'已安全保存，输入可替换':local?'本机密钥（可选）':'视觉服务密钥'} value={secret} onChange={e=>setSecret(e.target.value)}/>
           {saved&&<button type="button" disabled={busy} onClick={()=>void apply(true)}>删除密钥</button>}

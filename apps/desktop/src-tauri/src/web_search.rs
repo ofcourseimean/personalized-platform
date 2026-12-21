@@ -1,3 +1,4 @@
+mod models;
 use std::{error::Error as _, time::Duration};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,7 +10,7 @@ const BOCHA_ENDPOINT: &str = "https://api.bochaai.com/v1/web-search";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum WebSearchProvider { Tencent, Bocha, Bing }
+pub enum WebSearchProvider { Tencent, Bocha, Bing, DeepSeek, OpenAi, Disabled }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,9 +22,12 @@ impl PreparedSearch {
     pub(crate) fn bing() -> Self { Self { provider: WebSearchProvider::Bing, fallback: false, key: None } }
     pub(crate) fn configured(config: WebSearchConfig, secrets: &SecretRepository) -> Result<Self, String> {
         let key = match config.provider_id.secret_id() { Some(id) => secrets.load(id)?, None => None };
-        Ok(Self { provider: config.provider_id, fallback: config.fallback_to_bing, key: key.filter(|value| !value.trim().is_empty()) })
+        Ok(Self { provider: config.provider_id, fallback: config.fallback_to_bing && matches!(config.provider_id, WebSearchProvider::Tencent | WebSearchProvider::Bocha), key: key.filter(|value| !value.trim().is_empty()) })
     }
     pub(crate) async fn fetch(&self, query: &str) -> Result<Vec<WebSearchResult>, String> {
+        if matches!(self.provider, WebSearchProvider::Disabled) {
+            return Err("WEB_SEARCH_DISABLED:请在模型服务中配置公开搜索".into());
+        }
         if self.provider.secret_id().is_some() {
             if let Some(key) = &self.key {
                 match fetch_key_provider(self.provider, query, key).await {
@@ -39,10 +43,10 @@ impl PreparedSearch {
 
 impl WebSearchProvider {
     fn label(self) -> &'static str {
-        match self { Self::Tencent => "tencent", Self::Bocha => "bocha", Self::Bing => "bing" }
+        match self { Self::Tencent => "tencent", Self::Bocha => "bocha", Self::Disabled => "disabled", Self::Bing => "bing", Self::OpenAi => "openai", Self::DeepSeek => "deepseek" }
     }
     fn secret_id(self) -> Option<&'static str> {
-        match self { Self::Tencent => Some("web-search-tencent"), Self::Bocha => Some("web-search-bocha"), Self::Bing => None }
+        match self { Self::Tencent => Some("web-search-tencent"), Self::Bocha => Some("web-search-bocha"), Self::Disabled | Self::Bing => None, Self::OpenAi => Some("companion-openai"), Self::DeepSeek => Some("companion-provider") }
     }
 }
 
@@ -59,7 +63,7 @@ impl WebSearchResult {
 
 fn result(title: &str, snippet: &str, url: &str, provider: &'static str) -> Option<WebSearchResult> {
     let parsed = reqwest::Url::parse(url).ok()?;
-    if parsed.scheme() != "https" || title.trim().is_empty() { return None; }
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() || title.trim().is_empty() { return None; }
     Some(WebSearchResult {
         title: strip_html(title),
         snippet: strip_html(snippet).chars().take(1200).collect(),
@@ -147,7 +151,9 @@ async fn fetch_key_provider(provider: WebSearchProvider, query: &str, api_key: &
     let (endpoint, body) = match provider {
         WebSearchProvider::Tencent => (TENCENT_ENDPOINT, serde_json::json!({ "Query": query })),
         WebSearchProvider::Bocha => (BOCHA_ENDPOINT, serde_json::json!({ "query": query, "count": 10, "summary": true })),
-        WebSearchProvider::Bing => return fetch_bing(query).await,
+        WebSearchProvider::DeepSeek => ("https://api.deepseek.com/v1/tools/search", serde_json::json!({ "query": query, "count": 10 })),
+        WebSearchProvider::OpenAi => ("https://api.openai.com/v1/responses", models::openai_request(query)),
+        WebSearchProvider::Bing | WebSearchProvider::Disabled => unreachable!(),
     };
     let response = client()?.post(endpoint)
         .header(reqwest::header::AUTHORIZATION, format!("Bearer {api_key}"))
@@ -159,7 +165,9 @@ async fn fetch_key_provider(provider: WebSearchProvider, query: &str, api_key: &
     let results = match provider {
         WebSearchProvider::Tencent => parse_tencent(body)?,
         WebSearchProvider::Bocha => parse_bocha(body)?,
-        WebSearchProvider::Bing => unreachable!(),
+        WebSearchProvider::DeepSeek => models::deepseek(&body)?,
+        WebSearchProvider::OpenAi => models::openai(&body)?,
+        WebSearchProvider::Bing | WebSearchProvider::Disabled => unreachable!(),
     };
     if results.is_empty() { Err(format!("WEB_SEARCH_EMPTY:{}", provider.label())) } else { Ok(results) }
 }

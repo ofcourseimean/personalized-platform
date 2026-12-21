@@ -1,6 +1,7 @@
 import { PrivacySession } from '../../desktop/src/modules/privacy/privacySession'
 import { findingsRequiringConfirmation } from '../../desktop/src/modules/privacy/reviewPolicy'
 import './native'
+import { currentChatLabel } from './chatSettings'
 import { readTurnIntent, type TurnIntent, type RoutedAction } from './companion/turnIntent'
 export async function requestModel(
   material: string,
@@ -22,7 +23,7 @@ export async function requestModel(
     throw new Error('这轮需要隐私确认，请回一隅后再发送；没有向模型发送。')
   if (
     needsReview &&
-    !confirm(`将把已脱敏的文字发送给 DeepSeek：\n\n${clean.text.slice(0, 600)}\n\n是否继续？`)
+    !confirm(`将把已脱敏的文字发送给 ${currentChatLabel()}：\n\n${clean.text.slice(0, 600)}\n\n是否继续？`)
   )
     throw new Error('已取消，内容没有发送。')
   if (signal?.aborted) throw new Error('本轮已暂停。')

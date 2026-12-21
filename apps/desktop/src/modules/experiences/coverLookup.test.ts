@@ -46,12 +46,12 @@ describe('bounded cover reuse', () => {
   it('uses the current search settings and does not replay candidates from another provider', async () => {
     vi.mocked(experienceCovers.search).mockClear()
     vi.mocked(experienceCovers.search).mockResolvedValue([{ id: 'configured', provider: 'webnovel', title: '配置检索作品', creator: '', year: '', sourceUrl: 'https://www.qidian.com/book/123/', credit: '起点' }])
-    const config = useLibraryStore.getState().data.settings.webSearch
+    const config = { providerId: 'bing', fallbackToBing: false }
     const hints = { title: '配置检索作品', creator: '', year: '' }
     await lookupCovers('webnovel', 'novel', hints)
     expect(experienceCovers.search).toHaveBeenLastCalledWith('webnovel', 'novel', hints.title, '', config)
     const data = useLibraryStore.getState().data
-    const changed = { providerId: 'bing' as const, fallbackToBing: false }
+    const changed = { providerId: 'bocha' as const, fallbackToBing: false }
     useLibraryStore.setState({ data: { ...data, settings: { ...data.settings, webSearch: changed } } })
     await lookupCovers('webnovel', 'novel', hints)
     expect(experienceCovers.search).toHaveBeenCalledTimes(2)

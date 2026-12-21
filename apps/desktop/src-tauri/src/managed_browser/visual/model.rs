@@ -58,6 +58,9 @@ impl Endpoint {
         if self.url.as_str() == DEEPSEEK {
             return Ok("companion-provider");
         }
+        if self.url.as_str() == OPENAI {
+            return Ok("companion-openai");
+        }
         Err(ENDPOINT.into())
     }
 
@@ -76,7 +79,10 @@ impl Endpoint {
 
     fn output_limits(&self, body: &mut Value) {
         match self.url.as_str() {
-            OPENAI => body["max_completion_tokens"] = json!(900),
+            OPENAI => {
+                body["store"] = json!(false);
+                body["max_completion_tokens"] = json!(900);
+            }
             DEEPSEEK => {
                 body["max_tokens"] = json!(900);
                 body["thinking"] = json!({"type":"disabled"});
@@ -220,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn companion_key_is_opt_in_and_only_for_the_exact_deepseek_url() {
+    fn companion_key_is_opt_in_and_bound_to_the_exact_official_service() {
         for raw in HTTPS
             .into_iter()
             .chain(["http://127.0.0.1:11434/v1/chat/completions"])
@@ -229,6 +235,9 @@ mod tests {
             assert_ne!(endpoint.credential_id(false).unwrap(), "companion-provider");
             if raw == DEEPSEEK {
                 assert_eq!(endpoint.credential_id(true).unwrap(), "companion-provider")
+            } else if raw == OPENAI {
+                assert_ne!(endpoint.credential_id(false).unwrap(), "companion-openai");
+                assert_eq!(endpoint.credential_id(true).unwrap(), "companion-openai")
             } else {
                 assert!(endpoint.credential_id(true).is_err())
             }

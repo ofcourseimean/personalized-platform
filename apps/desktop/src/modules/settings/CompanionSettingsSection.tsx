@@ -1,45 +1,66 @@
 import { CheckCircle2, KeyRound, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { chatServices, isChatService, selectChatService, type ChatService } from '../../domain/chatProviders'
 import { createCompanionProvider, deleteCompanionKey, hasCompanionKey, storeCompanionKey } from '../../infrastructure/companionProvider'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
 
 export function CompanionSettingsSection() {
   const { data, setCompanionProvider } = useLibraryStore()
-  const [message, setMessage] = useState('DeepSeek 仅连接官方 api.deepseek.com；自定义 Provider 暂不联网。')
-  const [key, setKey] = useState('')
-  const [keySaved, setKeySaved] = useState(false)
-  const onlineProvider = data.companion.provider.providerId !== 'mock'
-  useEffect(() => { void hasCompanionKey().then(setKeySaved) }, [])
-
-  const chooseProvider = (providerId: 'mock' | 'deepseek' | 'custom') => {
-    if (providerId === 'deepseek') setCompanionProvider({ providerId, endpoint: 'https://api.deepseek.com', model: 'deepseek-chat' })
-    else setCompanionProvider({ providerId })
-  }
-  const saveKey = async () => {
-    try {
-      await storeCompanionKey(key)
-      setKey('')
-      setKeySaved(true)
-      setMessage('对话模型 API Key 已由 Windows 安全存储保护。')
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '密钥保存失败')
-    }
-  }
-  const checkProvider = async () => {
-    try {
-      assertExternalAiAllowed(data.companion.provider.providerId, data.settings.trust, 'companion')
-      setMessage(await createCompanionProvider(data.companion.provider).testConnection())
-    }
-    catch (error) { setMessage(error instanceof Error ? error.message : '配置检查失败') }
-  }
-
+  const provider = data.companion.provider
+  const id = provider.providerId
   return <section className="settings-section intelligence-section">
-    <div className="settings-title"><Sparkles /><div><h3>对话模型</h3><p>用于对话、想法工坊和任务规划。</p></div></div>
+    <div className="settings-title"><Sparkles /><div><h3 data-settings-anchor="OpenAI ChatGPT DeepSeek GPT API Key">对话模型</h3><p>对话、想法工坊、朝问和任务规划共用。切换时保留各自的模型与密钥。</p></div></div>
     <div className="settings-subsection">
-      <label className="setting-row"><div><strong>服务提供方</strong><span>DeepSeek 已支持对话与 Tool Calling</span></div><select value={data.companion.provider.providerId} onChange={(event) => chooseProvider(event.target.value as 'mock' | 'deepseek' | 'custom')}><option value="mock">本地 Mock（离线）</option><option value="deepseek">DeepSeek</option><option value="custom">其他兼容 Provider（暂不联网）</option></select></label>
-      {onlineProvider && <><label className="setting-row"><div><strong>服务地址</strong><span>{data.companion.provider.providerId === 'deepseek' ? '仅允许 DeepSeek 官方地址' : '等待单独授权与协议适配'}</span></div><input readOnly={data.companion.provider.providerId === 'deepseek'} value={data.companion.provider.endpoint} placeholder="https://…" onChange={(event) => setCompanionProvider({ endpoint: event.target.value })} /></label><label className="setting-row"><div><strong>模型 ID</strong><span>DeepSeek 默认 deepseek-chat</span></div><input value={data.companion.provider.model} onChange={(event) => setCompanionProvider({ model: event.target.value })} /></label><div className="secret-setting"><KeyRound /><input type="password" autoComplete="off" value={key} placeholder={keySaved ? '对话 Key 已安全保存；输入可替换' : '输入对话模型 API Key'} onChange={(event) => setKey(event.target.value)} /><button disabled={!key} onClick={() => void saveKey()}>{keySaved ? '替换' : '保存'}</button>{keySaved && <button title="删除对话模型密钥" onClick={() => void deleteCompanionKey().then(() => { setKeySaved(false); setMessage('对话模型 API Key 已删除。') })}><Trash2 size={14} /></button>}</div></>}
-      <div className="provider-test"><button className="ghost-button" onClick={() => void checkProvider()}><CheckCircle2 size={14} />检查配置</button><span>{message}</span></div>
+      <label className="setting-row"><div><strong>服务提供方</strong><span>{isChatService(id) ? chatServices[id].endpoint : '本地模拟不调用在线模型'}</span></div>
+        <select aria-label="对话服务" value={id} onChange={event => setCompanionProvider(selectChatService(provider, event.target.value))}>
+          <option value="mock">本地模拟 · 离线</option><option value="deepseek">DeepSeek</option><option value="openai">OpenAI · ChatGPT 系列</option>
+          {id === 'custom' && <option value="custom" disabled>自定义服务暂不可用</option>}
+        </select>
+      </label>
+      {isChatService(id) && <ModelCredentials key={id} service={id} />}
     </div>
   </section>
+}
+
+function ModelCredentials({ service }: { service: ChatService }) {
+  const { data, setCompanionProvider } = useLibraryStore()
+  const [message, setMessage] = useState('')
+  const [key, setKey] = useState('')
+  const [saved, setSaved] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const { label, model } = chatServices[service]
+  useEffect(() => {
+    let current = true
+    void hasCompanionKey(service).then(ok => { if (current) setSaved(ok) }).catch(() => setMessage('无法检查本机密钥'))
+    return () => { current = false }
+  }, [service])
+  async function run(action: 'test' | 'save' | 'delete') {
+    setBusy(true)
+    try {
+      if (action === 'test') {
+        assertExternalAiAllowed(service, data.settings.trust, 'companion')
+        setMessage('正在测试连接…')
+        setMessage(await createCompanionProvider(data.companion.provider).testConnection())
+      } else {
+        if (action === 'save') await storeCompanionKey(key.trim(), service)
+        else await deleteCompanionKey(service)
+        setKey('')
+        setSaved(action === 'save')
+        setMessage(action === 'save' ? '密钥已保存在本机。' : '本机密钥已删除。')
+      }
+    } catch (error) { setMessage(action === 'test' ? error instanceof Error ? error.message : String(error).slice(0, 180) : '本机密钥更新失败') }
+    finally { setBusy(false) }
+  }
+  return <>
+    <label className="setting-row"><div><strong>模型 ID</strong><span>默认 {model}，需支持工具调用。</span></div>
+      <input disabled={busy} value={data.companion.provider.model} placeholder={model} onChange={event => { setMessage(''); setCompanionProvider({ model: event.target.value.trim() }) }} /></label>
+    <div className="secret-setting"><KeyRound />
+      <input type="password" autoComplete="off" aria-label={label + ' API Key'} disabled={busy} value={key} placeholder={saved ? '已保存，输入新密钥可替换' : '输入 ' + label + ' API Key'} onChange={event => setKey(event.target.value)} />
+      <button disabled={busy || !key.trim()} onClick={() => void run('save')}>{saved ? '替换' : '保存'}</button>
+      {saved && <button disabled={busy} title="删除当前服务密钥" onClick={() => void run('delete')}><Trash2 size={14} /></button>}
+    </div>
+    <div className="provider-test"><button disabled={busy || !!key || !data.companion.provider.model} className="ghost-button" onClick={() => void run('test')}><CheckCircle2 size={14} />测试连接</button>
+      <span role="status">{message || (service === 'openai' ? '使用 OpenAI API 密钥，与 ChatGPT 订阅分开计费。' : '密钥仅用于所选官方服务。')}</span></div>
+  </>
 }

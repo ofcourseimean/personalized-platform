@@ -20,7 +20,7 @@ export const experienceCovers = {
     desktopOnly()
     return invoke('experience_cover_search', { provider, category, query: query.trim(), creator: creator.trim(), ...(catalogSearch && provider === 'webnovel' ? { catalogSearch } : {}) })
   },
-  async resolveLink(url: string, catalogSearch?: WebSearchConfig): Promise<CoverCandidate> {
+  async resolveLink(url: string, catalogSearch?: WebSearchConfig | {providerId: 'disabled'; fallbackToBing: false}): Promise<CoverCandidate> {
     desktopOnly()
     return invoke('experience_cover_link', { url: url.trim(), ...(catalogSearch ? { catalogSearch } : {}) })
   },

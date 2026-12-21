@@ -269,7 +269,7 @@ export default function IdeasPage({ records, target }: { records: Records; targe
           )}
         </div>
         <p className="footnote">
-          仅本份想法与近期推敲参与 DeepSeek 处理；不读取其他资料。原卷与手改成稿保留。
+          仅本份想法与近期推敲参与 当前对话模型 处理；不读取其他资料。原卷与手改成稿保留。
         </p>
       </div>
       {drafting && session && (

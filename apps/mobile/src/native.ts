@@ -39,6 +39,8 @@ export interface MobileNative {
   cancelLinkPlan?(id: string): void
   showPet(): void
   hidePet(): void
+  chatSettings?(): string
+  configureChat?(id: string, model: string, key: string, clear: boolean): boolean
   saveApiKey(value: string): boolean
   configHandoff?(operation: string, input: string): string
   chat(id: string, prompt: string): void

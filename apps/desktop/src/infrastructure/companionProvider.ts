@@ -1,10 +1,12 @@
+import { chatLabel, chatServices, isChatService, type ChatService } from '../domain/chatProviders'
 import { modelMessages } from './modelMessages'
 import { companionIdentityPrompt, normalizeCompanionName } from '../domain/companionIdentity'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { AgentMessage, AgentModelProvider, AgentModelRequest, AgentModelResponse, AgentToolResult } from '../modules/companion/agent/types'
 
 const isTauriRuntime = () => '__TAURI_INTERNALS__' in window
-const companionSecretId = 'companion-provider'
+const secretId = (id: ChatService) => id === 'openai' ? 'companion-openai' : 'companion-provider'
+const storageId = (id: ChatService) => id === 'openai' ? 'yiyu.companion.openai.key' : 'yiyu.companion.key'
 
 function latestUserMessage(messages: AgentMessage[]) {
   return [...messages].reverse().find((message) => message.role === 'user')?.content ?? ''
@@ -107,21 +109,23 @@ class MockCompanionModel implements AgentModelProvider {
 }
 
 class CustomCompanionModel implements AgentModelProvider {
-  readonly id: 'deepseek' | 'custom'
+  readonly id: ChatService | 'custom'
   private readonly endpoint: string
   private readonly model: string
-  constructor(id: 'deepseek' | 'custom', endpoint: string, model: string) { this.id = id; this.endpoint = endpoint; this.model = model }
+  constructor(id: ChatService | 'custom', endpoint: string, model: string) { this.id = id; this.endpoint = endpoint; this.model = model }
 
   async testConnection() {
-    if (this.id !== 'deepseek') throw new Error('自定义 Provider 尚未授权联网；当前只开放 DeepSeek')
-    if (!this.endpoint.startsWith('https://api.deepseek.com')) throw new Error('DeepSeek 服务地址必须使用 https://api.deepseek.com')
-    if (!await hasCompanionKey()) throw new Error('请先安全保存对话模型 API Key')
+    if (!isChatService(this.id)) throw new Error('自定义 Provider 尚未授权联网')
+    if (!await hasCompanionKey(this.id)) throw new Error('请先安全保存对话模型 API Key')
     await this.generate({ messages: [{ role: 'user', content: '只回复：连接正常' }], context: { page: 'settings', companion: { name: '一隅' }, localTime: { timeZone: 'Asia/Shanghai', date: '2000-01-01', time: '00:00:00', weekday: '星期六', period: '凌晨' } }, tools: [] })
-    return `DeepSeek 已连接：${this.model || '未命名模型'}。`
+    return `${chatLabel(this.id)} 已连接：${this.model || '未命名模型'}。`
   }
 
   async generate(request: AgentModelRequest, options?: { onTextDelta?: (delta: string) => void; signal?: AbortSignal }): Promise<AgentModelResponse> {
-    if (this.id !== 'deepseek') throw new Error('PROVIDER_PROTOCOL_UNCONFIGURED:自定义 Provider 尚未开放联网')
+    if (!isChatService(this.id)) throw new Error('PROVIDER_PROTOCOL_UNCONFIGURED:自定义 Provider 尚未开放联网')
+    const base = chatServices[this.id].endpoint
+    const paths = this.id === 'deepseek' ? ['', '/', '/v1', '/chat/completions', '/v1/chat/completions'] : ['', '/chat/completions']
+    if (!paths.some(path => base + path === this.endpoint)) throw new Error('请重新选择官方对话服务')
     const toolNames = new Map(request.tools.map((tool) => [tool.name.replaceAll('.', '__'), tool.name]))
     const context = [
       companionIdentityPrompt(request.context.companion.name),
@@ -161,8 +165,9 @@ class CustomCompanionModel implements AgentModelProvider {
         calls.set(item.index, current)
       })
     }
-    await invoke('companion_chat_completion_stream', { endpoint: this.endpoint, model: this.model, messages, tools, onEvent: channel })
+    await invoke('companion_chat_completion_stream', { providerId: this.id, endpoint: this.endpoint, model: this.model, messages, tools, onEvent: channel })
     if (options?.signal?.aborted) throw new Error('AGENT_CANCELLED:已中止本轮回答')
+    if (this.id === 'openai' && calls.size > 1) throw new Error('MODEL_TOOL_INVALID:本轮收到多个操作，已暂停执行')
     const call = [...calls.entries()].sort(([left], [right]) => left - right)[0]?.[1]
     if (call) {
       let argumentsValue: unknown
@@ -176,20 +181,20 @@ class CustomCompanionModel implements AgentModelProvider {
   }
 }
 
-export function createCompanionProvider(config: { providerId: 'mock' | 'deepseek' | 'custom'; endpoint: string; model: string }): AgentModelProvider {
+export function createCompanionProvider(config: { providerId: 'mock' | ChatService | 'custom'; endpoint: string; model: string }): AgentModelProvider {
   return config.providerId === 'mock' ? new MockCompanionModel() : new CustomCompanionModel(config.providerId, config.endpoint, config.model)
 }
 
-export async function storeCompanionKey(secret: string) {
-  if (isTauriRuntime()) await invoke('store_secret', { id: companionSecretId, secret })
-  else sessionStorage.setItem('yiyu.companion.key', secret)
+export async function storeCompanionKey(secret: string, id: ChatService = 'deepseek') {
+  if (isTauriRuntime()) await invoke('store_secret', { id: secretId(id), secret })
+  else sessionStorage.setItem(storageId(id), secret)
 }
 
-export async function deleteCompanionKey() {
-  if (isTauriRuntime()) await invoke('delete_secret', { id: companionSecretId })
-  else sessionStorage.removeItem('yiyu.companion.key')
+export async function deleteCompanionKey(id: ChatService = 'deepseek') {
+  if (isTauriRuntime()) await invoke('delete_secret', { id: secretId(id) })
+  else sessionStorage.removeItem(storageId(id))
 }
 
-export async function hasCompanionKey() {
-  return isTauriRuntime() ? invoke<boolean>('has_secret', { id: companionSecretId }) : Boolean(sessionStorage.getItem('yiyu.companion.key'))
+export async function hasCompanionKey(id: ChatService = 'deepseek') {
+  return isTauriRuntime() ? invoke<boolean>('has_secret', { id: secretId(id) }) : Boolean(sessionStorage.getItem(storageId(id)))
 }

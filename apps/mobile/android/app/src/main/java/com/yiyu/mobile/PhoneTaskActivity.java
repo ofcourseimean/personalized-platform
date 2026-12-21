@@ -31,6 +31,7 @@ public final class PhoneTaskActivity extends Activity {
     private EditText task;
     private TextView feedback;
     private Button picker, open, begin, authorization;
+    private ChatService consentService;
     private CheckBox modelConsent, preview;
     private String turn;
     private boolean handedOff;
@@ -94,7 +95,8 @@ public final class PhoneTaskActivity extends Activity {
             List<PhoneTaskApps.App> matches = DeviceLinkActions.matchTaskApps(this, draft);
             if (matches.size() <= 5) matches.forEach(app -> chosen.add(app.owner()));
         }
-        modelConsent = check("允许本轮向 DeepSeek 发送必要的控件名称、可见文字和任务目标。常见私密标识会先遮盖。", false);
+        consentService = ChatService.current(this);
+        modelConsent = check("允许本轮向 " + consentService.label + " 发送必要的控件名称、可见文字和任务目标。常见私密标识会先遮盖。", false);
         if (Build.VERSION.SDK_INT >= 34) preview = check("需要我接手时，允许预览当前 App 画面（仅本机）", false);
         authorization = button("打开手机代办授权设置", this::openAuthorization);
         begin = button("开始代办", this::begin);
@@ -171,9 +173,10 @@ public final class PhoneTaskActivity extends Activity {
         String goal = task.getText().toString().trim();
         String safe = PhoneActionPolicy.outbound(goal, 600);
         if (safe.isEmpty()) { feedback.setText("请先写下要完成的事。"); return; }
-        if (!modelConsent.isChecked()) { feedback.setText("请先确认这轮可用 DeepSeek 判断控件。"); return; }
+        if (consentService != ChatService.current(this)) { feedback.setText("对话服务已改变，请重新打开展示授权的页面。"); return; }
+        if (!modelConsent.isChecked()) { feedback.setText("请先确认这轮可用所选模型判断控件。"); return; }
         if (PhoneActionPolicy.privateField(goal)) { feedback.setText("请先在原 App 处理账号凭据、验证码或敏感步骤，再继续其他任务。"); return; }
-        if (!SecretStore.exists(this, SecretStore.MODEL)) { feedback.setText("先在手机的连接与设置里配置对话模型。"); return; }
+        if (!consentService.ready(this)) { feedback.setText("先在手机的连接与设置里配置对话模型。"); return; }
         String receiptTurn = turn;
         if (service == null || service.active() || !service.start(this, safe, selected(), preview != null && preview.isChecked(), null,
                 (phase, note) -> PhoneTaskStatus.record(receiptTurn, phase, note))) {

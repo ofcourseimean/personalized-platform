@@ -1,3 +1,4 @@
+import { chatLabel } from '../../domain/chatProviders'
 import { inboxVerifier } from '../browser-connection/workflows/inboxTool'
 import { isCapabilityQuestion } from './agent/adaptiveTurn'
 import type { MailPlanner } from '../browser-connection/workflows/mailPlanner'
@@ -187,7 +188,7 @@ export async function sendCompanionTurn(message: string, options: CompanionTurnO
       context,
       provider: (!privateBrowserQuery && !scheduleTurn && entry.provider) || createPrivacyProtectedProvider(createCompanionProvider(data.companion.provider), {
         trust: { ...data.settings.trust, outboundProtection: !!scheduleTurn || !privateSession || data.settings.trust.outboundProtection || Boolean(data.companion.browser?.enabled) },
-        destination: data.companion.provider.providerId === 'deepseek' ? 'DeepSeek' : data.companion.provider.providerId,
+        destination: chatLabel(data.companion.provider.providerId),
         purpose: 'AI 伙伴对话',
         requestReview: options.requestPrivacyReview,
         assertAllowed: scheduleTurn?.assertAllowed ?? assertBrowserAllowed,

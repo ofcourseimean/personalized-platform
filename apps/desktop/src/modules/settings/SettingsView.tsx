@@ -93,7 +93,7 @@ export function SettingsView() {
             onClick={() => choose(item.id)}>{item.title}</button>)}
         </nav>
         <h2 id="settings-pane-title" className="settings-pane-title">{current.title}</h2>
-        <div className="settings-pane-content" key={page}><SettingsPageContent page={page} /></div>
+        <div className="settings-pane-content" key={page}><SettingsPageContent page={page} choose={choose} /></div>
       </section>
     </div>
   </main>

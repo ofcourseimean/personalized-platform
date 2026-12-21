@@ -1,3 +1,4 @@
+import { ModelSettings } from '../companion/ModelSettings'
 import { ConfigScopes } from '../../../desktop/src/modules/device-sync/config/ConfigScopes'
 import { useConfigScopes } from '../../../desktop/src/modules/device-sync/config/useConfigScopes'
 import { useState } from 'react'
@@ -21,7 +22,6 @@ export function SettingsPage({
 }) {
   const { state, lastSync, syncStatus } = snapshot
   const [invitation, setInvitation] = useState(''),
-    [apiKey, setApiKey] = useState(''),
     [message, setMessage] = useState('')
   const [inherit, setInherit] = useConfigScopes()
   const [deviceName, setDeviceName] = useState('我的安卓设备')
@@ -137,38 +137,13 @@ export function SettingsPage({
         </p>
       </section>
       <CompanionSettings />
+      <ModelSettings />
       <VoiceSettings />
       {window.YiyuMobile?.openPhoneTask && <section className="paper-card">
         <h2>手机代办</h2>
         <PhoneAccessSettings refreshKey={message} />
         <button onClick={() => window.YiyuMobile?.openPhoneTask?.('')}>选择应用或打开文件</button>
       </section>}
-      <section className="paper-card">
-        <h2>这台设备的对话模型</h2>
-        <label>
-          DeepSeek API Key
-          <input
-            type="password"
-            autoComplete="off"
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-          />
-        </label>
-        <button
-          disabled={!window.YiyuMobile}
-          onClick={() => {
-            const ok = window.YiyuMobile?.saveApiKey(apiKey.trim())
-            setApiKey('')
-            setMessage(ok ? '本机模型密钥已更新。' : '保存失败，原设置未确认改变。')
-          }}
-        >
-          保存本机密钥
-        </button>
-        <p className="footnote">
-          仅存 Android Keystore
-          保护的本机密文；也可在上方申请加密交接。手动保存会改为本机配置，阻止原交接覆盖。保存空值删除手机密钥。聊天和想法工坊复用它，不自动发送其他资料。
-        </p>
-      </section>
       <details className="paper-card">
         <summary>安卓设备与电脑的能力边界</summary>
         <p>

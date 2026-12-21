@@ -6,6 +6,9 @@ export const endpoints = {
   DashScope:'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
   OpenRouter:'https://openrouter.ai/api/v1/chat/completions',
 }
+export function visionChatService(endpoint: string) {
+  return endpoint === endpoints.DeepSeek ? 'deepseek' : endpoint === endpoints.OpenAI ? 'openai' : undefined
+}
 export type VisionMode = 'off'|'local'|'model'
 export type VisionConfig = {mode:VisionMode; endpoint:string; model:string; learn:boolean;reuseCompanionKey?:boolean}
 export const defaultConfig:VisionConfig={mode:'off',endpoint:endpoints.DeepSeek,model:'deepseek-flash',learn:false,reuseCompanionKey:false}
@@ -18,7 +21,7 @@ export function validEndpoint(endpoint:string) {
   return isLocal(endpoint)||Object.values(endpoints).includes(endpoint)
 }
 export function validConfig(config:VisionConfig) {
-  return (!config.reuseCompanionKey||config.reuseCompanionKey===true&&config.endpoint===endpoints.DeepSeek)
+  return (!config.reuseCompanionKey||config.reuseCompanionKey===true&&!!visionChatService(config.endpoint))
     && validEndpoint(config.endpoint) && ['off','local','model'].includes(config.mode)
     && typeof config.learn==='boolean' && typeof config.model==='string'
     && (config.model==='' && config.mode!=='model'||/^[\w/.:-]{1,120}$/.test(config.model))

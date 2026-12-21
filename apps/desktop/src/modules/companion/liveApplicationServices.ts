@@ -1,3 +1,4 @@
+import { searchLabel, searchRoute } from '../../domain/searchRoute'
 import { validAssignmentDate } from '../../domain/assignments/dates'
 import { isTodoCompletedOn, recurringTodoOccursOn } from '../planner/plannerDates'
 import { flushChapter } from '../../state/chapterWrites'
@@ -279,9 +280,15 @@ export function createLiveCompanionApplicationServices(
     },
     searchWeb: async (query) => searchWeb(await protectOutboundText(query, {
       trust: chosenBrowserTask?.publicSearch ? { ...data.settings.trust, outboundProtection: true } : data.settings.trust,
-      destination: data.settings.webSearch.providerId === 'tencent' ? '腾讯云联网搜索' : data.settings.webSearch.providerId === 'bocha' ? '博查联网搜索' : 'Bing Search',
+      destination: searchLabel(searchRoute(data).providerId),
       purpose: '联网查询',
       requestReview: requestPrivacyReview,
-    }), data.settings.webSearch),
+    }).then(safe => {
+      const live = useLibraryStore.getState().data
+      if (live.settings.trust !== data.settings.trust || live.companion.provider !== data.companion.provider ||
+          live.settings.webSearch !== data.settings.webSearch || !(live.companion.permissions.fullAccess || live.companion.permissions.internet))
+        throw new Error('联网权限或服务已变化，请重新查询')
+      return safe
+    }), searchRoute(data)),
   }))
 }

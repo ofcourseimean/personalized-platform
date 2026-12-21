@@ -96,7 +96,7 @@ final class ConfigHandoff {
                     case "state": { JSONObject value = record(context); output = value == null ? new JSONObject() : new JSONObject().put("request",value.getString("request")).put("sequence",value.getLong("sequence")).put("detached",value.optBoolean("detached")); break; }
                     case "available": {
                         JSONObject payload = new JSONObject();
-                        String model = setting(context, "model", "model", "deepseek-chat");
+                        String model = ChatService.DEEPSEEK.model(context);
                         if (SecretStore.exists(context, SecretStore.MODEL) && ConfigModels.supportsChat(model))
                             payload.put("model", new JSONObject().put("model", model).put("key", SecretStore.read(context, SecretStore.MODEL)));
                         String voice = setting(context, "voice", "voice", "");

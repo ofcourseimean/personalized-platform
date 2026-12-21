@@ -54,3 +54,25 @@ it('locates the self-check without starting it or requiring pairing', async () =
   fireEvent.click(check)
   expect(await screen.findByText(/尚未配对。/)).toBeVisible()
 })
+
+it('resolves the old search entry to a single model panel and isolates credential drafts', async () => {
+  localStorage.setItem('yiyu.settings.activeTab', 'search')
+  render(<SettingsView />)
+  const service = screen.getByLabelText('对话服务')
+  fireEvent.change(service, { target: { value: 'openai' } })
+  expect(screen.getByLabelText('搜索服务')).toHaveValue('model')
+  expect(screen.getByText('视觉辅助与执行经验')).toBeInTheDocument()
+  const key = screen.getByLabelText('OpenAI API Key')
+  fireEvent.change(key, { target: { value: 'fixture' } })
+  await act(async () => { fireEvent.change(service, { target: { value: 'deepseek' } }) })
+  expect(screen.getByLabelText('DeepSeek API Key')).toHaveValue('')
+  expect(screen.getByText(/复用 DeepSeek 密钥/)).toBeInTheDocument()
+})
+
+it('opens voice credentials from wake settings without starting a microphone', async () => {
+  localStorage.setItem('yiyu.settings.activeTab', 'voice')
+  render(<SettingsView />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '配置语音服务' })) })
+  expect(screen.getByText('语音服务 · ElevenLabs').closest('details')).toHaveAttribute('open')
+  expect(screen.getByLabelText('对话服务')).toBeInTheDocument()
+})

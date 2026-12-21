@@ -34,7 +34,7 @@ function sources(receipts: readonly ToolReceipt[]) {
     const data = r.result.data
     return (Array.isArray(data) ? data : [data]).flatMap(raw => {
       const item = object(raw), url = safeReplyUrl(item.url ?? item.sourceUrl)
-      return url ? [{ url, label: text(item.title, 70) ?? new URL(url).hostname, read: r.call.name !== 'web.search' }] : []
+      return url ? [{ url, citation: r.call.name === 'web.search' && item.provider === 'openai', label: text(item.title, 70) ?? new URL(url).hostname, read: r.call.name !== 'web.search' }] : []
     })
   }).sort((a, b) => Number(b.read) - Number(a.read))
   const seen = new Set<string>()
@@ -76,6 +76,11 @@ export function composeQueryAnswer(receipts: readonly ToolReceipt[], value?: str
   if (reason) blocks.push({ type: 'text', text: reason })
   const available = sources(receipts)
   const selected = answer?.sourceIds.length ? available.filter(source => answer.sourceIds.includes(source.id)) : available.slice(0, 2)
+  const cited = available.filter(source => source.citation)
+  if (!showSources && answer && cited.length) {
+    const references = selected.some(source => source.citation) ? selected : cited
+    blocks.push({ type: 'list', items: references.slice(0, 3).map(source => ({ title: source.label, link: { label: '引用', url: source.url } })) })
+  }
   if (showSources && selected.length) blocks.push({ type: 'list', items: selected.map(source => ({ title: source.label, link: { label: '查询来源', url: source.url } })) })
   return formatBlocks(showSources ? blocks : withoutSourceLinks(blocks)).join('\n\n')
 }

@@ -1,3 +1,4 @@
+import { chatLabel } from '../../domain/chatProviders'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Monitor, Pause, Play, Square, X } from 'lucide-react'
 import { createComputerService } from '../../infrastructure/computerService'
@@ -20,6 +21,8 @@ export function TakeoverPanel() {
   const [foreground, setForeground] = useState(false)
   const [goal, setGoal] = useState('')
   const [control, setControl] = useState(false)
+  const service = useLibraryStore(state => state.data.companion.provider.providerId)
+  useEffect(() => setConsent(false), [service])
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState('')
   const [operation, setOperation] = useState<OperationSelection>()
@@ -98,7 +101,7 @@ export function TakeoverPanel() {
       {operation && <p className="takeover-hint">按选定方法重新观察。方法不能授权账号或扩大本次窗口范围；要改目标请返回方法库修改。</p>}
       <label className="takeover-choice"><input type="checkbox" checked={control} onChange={event => { setControl(event.target.checked); setConsent(false) }} />允许填写、搜索和操作普通控件</label>
       {!!otherWindows.length && control && <label className="takeover-choice"><input type="checkbox" checked={foreground} onChange={event => { setForeground(event.target.checked); setConsent(false) }} />切换时在前台显示目标窗口</label>}
-      <label className="takeover-choice"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />同意本任务将选定窗口的控件文字发给 DeepSeek。截图留在本机。</label>
+      <label className="takeover-choice"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />同意本任务将选定窗口的控件文字发给 {chatLabel(service)}。截图留在本机。</label>
       <p className="takeover-hint">时限 3 分钟，最多 {takeoverActionLimit} 次操作。可在选定窗口间继续，也能处理任务打开的对话框。</p>
       <button className="primary-button" type="submit" disabled={!settings.enabled || !target || !goal.trim() || !consent}><Play size={13} />开始本次任务</button>
     </form>}

@@ -1,3 +1,4 @@
+import { chatLabel } from '../../domain/chatProviders'
 import { createCompanionProvider } from '../../infrastructure/companionProvider'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { IDEA_LIMITS, type IdeaFrame } from '../../domain/ideas/types'
@@ -40,7 +41,7 @@ export async function generateIdeaRound(request: IdeaRequest, factory: typeof cr
       `【本轮方式】${session.pending!.mode === 'collect' ? '阶段收束，形成可用手稿' : '继续澄清和深化，一次一个关键问题'}`,
       `【用户本轮的表达】\n${session.pending!.input}`,
     ].join('\n\n')
-    const provider: AgentModelProvider = createPrivacyProtectedProvider(factory(config), { trust: initial.settings.trust, destination: config.providerId === 'deepseek' ? 'DeepSeek' : config.providerId, purpose: '想法工坊：仅本份想法与手稿', requestReview: request.requestReview, assertAllowed: assertCurrent })
+    const provider: AgentModelProvider = createPrivacyProtectedProvider(factory(config), { trust: initial.settings.trust, destination: chatLabel(config.providerId), purpose: '想法工坊：仅本份想法与手稿', requestReview: request.requestReview, assertAllowed: assertCurrent })
     const messages: AgentMessage[] = [{ role: 'system', content: IDEA_PROMPT }, { role: 'user', content: material }]
     const aborted = new Promise<never>((_, reject) => {
       rejectAbort = () => { try { assertCurrent() } catch (error) { reject(error) } }

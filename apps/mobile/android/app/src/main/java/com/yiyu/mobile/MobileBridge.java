@@ -105,7 +105,7 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public boolean setLinkKeepAlive(boolean enabled) { return LinkKeepAliveService.setEnabled(activity, enabled); }
     @JavascriptInterface public String phoneTaskStatus() { return PhoneTaskStatus.snapshot().toString(); }
     @JavascriptInterface public String phoneTaskAccess() { return PhoneAccess.state(activity); }
-    @JavascriptInterface public boolean phoneModelConfigured() { return SecretStore.exists(activity, SecretStore.MODEL); }
+    @JavascriptInterface public boolean phoneModelConfigured() { return ChatService.current(activity).ready(activity); }
     @JavascriptInterface public void openPhoneTaskAccess() { if (!closed) PhoneAccess.settings(activity); }
     @JavascriptInterface public void openPhoneTask(String goal) { activity.runOnUiThread(() -> activity.openPhoneTask(goal)); }
     @JavascriptInterface public boolean openPhoneTaskForTurn(String turn, String goal) {
@@ -118,6 +118,11 @@ public class MobileBridge extends ModelBridge {
     @Override void dispose() { closed = true; VoiceEvents.remove(voice); PhoneTaskStatus.remove(phoneTask); super.dispose(); }
     @JavascriptInterface public void showPet() { activity.runOnUiThread(activity::requestPet); }
     @JavascriptInterface public void hidePet() { activity.stopService(new Intent(activity, PetService.class)); activity.stopService(new Intent(activity, VoiceService.class)); }
+    @JavascriptInterface public String chatSettings() { return ChatService.status(activity); }
+    @JavascriptInterface public boolean configureChat(String id, String model, String key, boolean clear) {
+        try { return ChatService.parse(id).update(activity, model.trim(), key.trim(), clear); }
+        catch (Exception error) { return false; }
+    }
     @JavascriptInterface public boolean saveApiKey(String key) {
         try { ChatBackend.saveKey(activity, key); return true; } catch (Exception error) { return false; }
     }

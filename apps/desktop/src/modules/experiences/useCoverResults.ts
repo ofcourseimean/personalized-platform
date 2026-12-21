@@ -1,9 +1,17 @@
+import { searchRoute } from '../../domain/searchRoute'
 import { useEffect, useRef, useState } from 'react'
 import type { ExperienceCategory, CoverProvider } from '../../domain/experiences'
 import { experienceCovers, type CoverCandidate } from '../../infrastructure/experienceCovers'
 import { lookupCovers, lookupCoverImage } from './coverLookup'
 import { rankCoverResults, type CoverHints } from './coverMatching'
 import { useLibraryStore } from '../../state/useLibraryStore'
+
+// Direct links (e.g. Bangumi) still work with model access disabled. Never
+// omit the config in that case: the native compatibility default is Bing.
+function linkSearch() {
+  try { return searchRoute(useLibraryStore.getState().data) }
+  catch { return { providerId: 'disabled', fallbackToBing: false } as const }
+}
 
 export interface CoverResult { candidate: CoverCandidate; file?: File; imagePending: boolean; imageError?: string }
 export function useCoverResults() {
@@ -42,9 +50,9 @@ export function useCoverResults() {
   return { results, loading, message,
     search: (provider: CoverProvider | 'auto', category: ExperienceCategory, hints: CoverHints) => run(() => lookupCovers(provider, category, hints), hints),
     resolve: (url: string) => run(async () => {
-      const config = useLibraryStore.getState().data.settings.webSearch
+      const config = linkSearch()
       const candidate = await experienceCovers.resolveLink(url, config)
-      if (config !== useLibraryStore.getState().data.settings.webSearch) throw new Error('搜索服务配置已变化，请重新识别')
+      if (JSON.stringify(config) !== JSON.stringify(linkSearch())) throw new Error('搜索服务配置已变化，请重新识别')
       return [candidate]
     }),
     clear: () => { generation.current++; setResults([]); setLoading(false); setMessage('') },

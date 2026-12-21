@@ -1,3 +1,4 @@
+import { searchRoute } from '../../domain/searchRoute'
 import { experienceCovers, suggestedProvider, type CoverCandidate } from '../../infrastructure/experienceCovers'
 import type { CoverProvider, ExperienceCategory } from '../../domain/experiences'
 import { rankCovers, type CoverHints } from './coverMatching'
@@ -11,14 +12,14 @@ export async function automaticCoverProvider(category: ExperienceCategory): Prom
 }
 export async function lookupCovers(provider: CoverProvider | 'auto', category: ExperienceCategory, hints: CoverHints) {
   const selected = provider === 'auto' ? await automaticCoverProvider(category) : provider
-  const config = selected === 'webnovel' ? useLibraryStore.getState().data.settings.webSearch : undefined
+  const config = selected === 'webnovel' ? searchRoute(useLibraryStore.getState().data) : undefined
   const key = JSON.stringify([selected, category, hints.title.trim(), hints.creator.trim(), config])
   let saved = searches.get(key)
   // Empty results must not make an explicit second search replay a 30-minute failure.
   const incompleteNovel = selected === 'webnovel' && saved?.candidates.some(candidate => !candidate.coverUrl)
   if (!saved || !saved.candidates.length || incompleteNovel || Date.now() - saved.time >= ttl) {
     const candidates = config ? await experienceCovers.search(selected, category, hints.title, hints.creator, config) : await experienceCovers.search(selected, category, hints.title, hints.creator)
-    if (config && config !== useLibraryStore.getState().data.settings.webSearch) throw new Error('搜索服务配置已变化，请重新查找')
+    if (config && JSON.stringify(config) !== JSON.stringify(searchRoute(useLibraryStore.getState().data))) throw new Error('搜索服务配置已变化，请重新查找')
     saved = { time: Date.now(), candidates }
     searches.delete(key); searches.set(key, saved)
     while (searches.size > 32) searches.delete(searches.keys().next().value!)

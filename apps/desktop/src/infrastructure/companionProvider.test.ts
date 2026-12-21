@@ -83,3 +83,16 @@ it('bounds long browser turns at the native boundary without orphaning results o
   for(const [i,m] of messages.entries())if(m.role==='tool')expect(messages[i-1].tool_calls[0].id).toBe(m.tool_call_id)
   expect(history).toHaveLength(96)
 })
+
+it('routes OpenAI separately and never tests it with the DeepSeek credential', async () => {
+  const ai = createCompanionProvider({ providerId: 'openai', endpoint: 'https://api.openai.com/v1', model: 'gpt-5.4-mini' })
+  await storeCompanionKey('test-only')
+  await expect(ai.testConnection()).rejects.toThrow('API Key')
+  await storeCompanionKey('test-different', 'openai')
+  invokeMock.mockImplementationOnce(streamChunks({ choices: [{ delta: { content: '连接正常' } }] }))
+  await expect(ai.testConnection()).resolves.toContain('OpenAI 已连接')
+  expect(invokeMock).toHaveBeenLastCalledWith('companion_chat_completion_stream', expect.objectContaining({providerId: 'openai', model: 'gpt-5.4-mini'}))
+  await expect(createCompanionProvider({providerId:'openai', endpoint:'https://api.deepseek.com', model:'test'}).testConnection()).rejects.toThrow('官方')
+  await deleteCompanionKey('openai')
+  await deleteCompanionKey()
+})

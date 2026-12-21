@@ -64,3 +64,11 @@ describe('answer-first query presentation', () => {
     expect(validQueryAnswer([search()], answer('预计有雨。', ['s99']))).toBeUndefined()
   })
 })
+
+it('keeps clickable citations for OpenAI web answers without listing raw excerpts', () => {
+  const receipt = search()
+  receipt.result.data = [{ title: '公开预报', url: 'https://example.com/today', snippet: 'raw', provider: 'openai' }]
+  const value = composeQueryAnswer([receipt], answer('明天有雨。', ['s1']))
+  expect(value).toContain('https://example.com/today')
+  expect(value).not.toContain('raw')
+})

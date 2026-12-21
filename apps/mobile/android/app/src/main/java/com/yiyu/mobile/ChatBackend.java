@@ -76,17 +76,20 @@ final class ChatBackend {
     }
 
     static String complete(Context context, JSONArray messages, int tokens, Request task) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) new URL("https://api.deepseek.com/chat/completions").openConnection();
+        ChatService service = ChatService.current(context);
+        String key = SecretStore.read(context, service.alias);
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(service.endpoint).openConnection();
         if (task != null) task.attach(connection);
         connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod("POST"); connection.setDoOutput(true);
-        connection.setRequestProperty("Authorization", "Bearer " + SecretStore.read(context, SecretStore.MODEL));
+        connection.setRequestProperty("Authorization", "Bearer " + key);
         connection.setRequestProperty("Content-Type", "application/json");
         try {
-            String model = ConfigHandoff.setting(context, "model", "model", "deepseek-chat");
-            JSONObject payload = new JSONObject().put("model", model).put("stream", false).put("max_tokens", tokens).put("messages", messages);
+            String model = service.model(context);
+            JSONObject payload = new JSONObject().put("model", model).put("stream", false).put(service == ChatService.OPENAI ? "max_completion_tokens" : "max_tokens", tokens).put("messages", messages);
             // V4 defaults to thinking, which can consume the whole short mobile reply budget.
-            if (ConfigModels.currentDeepSeek(model)) payload.put("thinking", new JSONObject().put("type", "disabled"));
+            if (service == ChatService.OPENAI) payload.put("store", false);
+            else if (ConfigModels.currentDeepSeek(model)) payload.put("thinking", new JSONObject().put("type", "disabled"));
             if (task != null) payload.put("response_format", new JSONObject().put("type", "json_object"));
             byte[] request = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (java.io.OutputStream out = connection.getOutputStream()) { out.write(request); }
@@ -96,7 +99,10 @@ final class ChatBackend {
                 byte[] chunk = new byte[4096]; int count;
                 while ((count = input.read(chunk)) != -1) { if (buffer.size() + count > 200000) throw new Exception("response too large"); buffer.write(chunk, 0, count); }
             }
-            return new JSONObject(buffer.toString("UTF-8")).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+            JSONObject choice = new JSONObject(buffer.toString("UTF-8")).getJSONArray("choices").getJSONObject(0);
+            if (!"stop".equals(choice.optString("finish_reason")) || choice.getJSONObject("message").isNull("content"))
+                throw new Exception("incomplete response");
+            return choice.getJSONObject("message").getString("content");
         } finally { connection.disconnect(); }
     }
 }

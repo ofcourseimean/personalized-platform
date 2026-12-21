@@ -1,6 +1,6 @@
 import { transport } from './vision/transport'
 import type { VisionInvoke } from './vision/types'
-import { loadVision } from './vision/config'
+import { loadVision, visionChatService } from './vision/config'
 import { useLibraryStore } from '../../state/useLibraryStore'
 import { browserOrigin, bilibiliBrowserSites,bilibiliCreatorSites,browserPageUrl } from '../../domain/browser'
 import { assertExternalAiAllowed } from '../trust/trustPolicy'
@@ -70,7 +70,7 @@ export function createBrowserServices(goal: string, signal?: AbortSignal, chosen
     guard()
     if(!task?.interactionAllowed||task.clarification||!acceptsOrigin(view.origin)||!execution.owns(view)
       ||!initial.companion.browser?.interactionSites?.includes(view.origin)||config.mode==='off'
-      ||config.reuseCompanionKey&&initial.companion.provider.providerId!=='deepseek'&&config.mode==='model'
+      ||config.reuseCompanionKey&&initial.companion.provider.providerId!==visionChatService(config.endpoint)&&config.mode==='model'
       ||JSON.stringify(config)!==JSON.stringify(loadVision())||uncertainAction||collecting||Date.now()>=deadline)
       throw browserNativeError('BROWSER_SITE_PERMISSION:')
   },signal)

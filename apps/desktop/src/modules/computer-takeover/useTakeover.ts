@@ -1,3 +1,4 @@
+import { chatLabel, isChatService } from '../../domain/chatProviders'
 import { occupiesExecutor } from '../../domain/taskSchedule'
 import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
@@ -39,7 +40,7 @@ export function useTakeover() {
   }, [])
   useEffect(() => {
     const module = moduleStatus(data.settings.modules, 'companion')
-    if (!module.enabled || !module.available || !data.companion.computer.enabled || !data.settings.trust.externalAiProcessing || data.companion.provider.providerId !== 'deepseek') void stop()
+    if (!module.enabled || !module.available || !data.companion.computer.enabled || !data.settings.trust.externalAiProcessing || !isChatService(data.companion.provider.providerId)) void stop()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.settings.modules, data.companion.computer.enabled, data.settings.trust.externalAiProcessing, data.companion.provider.providerId, data.companion.provider.endpoint, data.companion.provider.model])
   const start = async (windowId: string, goal: string, control: boolean, consent: boolean, operation?: OperationSelection, scope?: TakeoverWindowScope) => {
@@ -55,7 +56,7 @@ export function useTakeover() {
       const method = learned && operation ? resolveOperation(learned, operation) : undefined
       if (method && method.scope !== 'window') throw new Error('这个方法不是窗口执行范围')
       setOperationRun(undefined)
-      if (initial.companion.provider.providerId !== 'deepseek') throw new Error('请先配置已接入的 DeepSeek 对话模型；本地 Mock 不会接管电脑')
+      if (!isChatService(initial.companion.provider.providerId)) throw new Error('请先配置在线对话模型；本地 Mock 不会接管电脑')
       const identity = JSON.stringify({ provider: initial.companion.provider, trust: initial.settings.trust, computer: initial.companion.computer })
       const assertAllowed = () => {
         const live = useLibraryStore.getState().data
@@ -77,7 +78,7 @@ export function useTakeover() {
         testConnection: () => baseProvider.testConnection(),
         generate: (request, options) => { assertAllowed(); if (options?.signal?.aborted) throw new DOMException('接管已取消', 'AbortError'); return baseProvider.generate(request, options) },
       }, {
-        trust: { ...initial.settings.trust, outboundProtection: true }, destination: 'DeepSeek', purpose: '选定窗口的受控电脑接管',
+        trust: { ...initial.settings.trust, outboundProtection: true }, destination: chatLabel(initial.companion.provider.providerId), purpose: '选定窗口的受控电脑接管',
         requestReview: request => new Promise(resolve => { reviewResolve.current = resolve; setReview(request) }),
       })
       const safeContext = () => { const live = useLibraryStore.getState().data; const context = buildAgentContext(live, buildAgentAccess(live, [])); return { page: 'computer-takeover', companion: context.companion, localTime: context.localTime } }

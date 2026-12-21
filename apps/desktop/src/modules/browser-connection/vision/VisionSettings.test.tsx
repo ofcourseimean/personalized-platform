@@ -35,7 +35,9 @@ it('switches accounts without copying the conversation key and tests only a synt
   select('视觉服务','OpenAI')
   expect((screen.getByLabelText('独立视觉密钥') as HTMLInputElement).value).toBe('')
   expect(screen.queryByLabelText(/使用当前 DeepSeek/)).toBeNull()
-  expect(validConfig({...defaultConfig,endpoint:endpoints.OpenAI,reuseCompanionKey:true})).toBe(false)
+  expect(screen.getByLabelText(/使用当前 OpenAI/)).toBeDisabled()
+  expect(validConfig({...defaultConfig,endpoint:endpoints.OpenAI,reuseCompanionKey:true})).toBe(true)
+  expect(validConfig({...defaultConfig,endpoint:endpoints.OpenRouter,reuseCompanionKey:true})).toBe(false)
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith('managed_browser_vision_key',{endpoint:endpoints.OpenAI,action:'has'}))
 })
 

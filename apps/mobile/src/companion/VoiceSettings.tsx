@@ -78,7 +78,7 @@ export function VoiceSettings() {
         </p>
       )}
       <p className="footnote">
-        明确开启后才录音：音频送 ElevenLabs 识别，识别文字与本会话最近几轮送 DeepSeek，回复文字送
+        明确开启后才录音：音频送 ElevenLabs 识别，识别文字与本会话最近几轮送 当前对话模型，回复文字送
         ElevenLabs
         朗读。原始音频只在内存处理，不写入手机资料库或中枢；服务商处理规则仍适用。可在配置交接中申请沿用兼容语音，不继承麦克风权限。
       </p>

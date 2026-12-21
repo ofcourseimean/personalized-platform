@@ -185,7 +185,7 @@ export function createSeedLibrary(): LibraryData {
       navigationOrder: ['home', 'ideas', 'answerBook', 'truth', 'fortune', 'experiences', 'calendar', 'todos', 'writing', 'diary', 'people', 'places', 'timeline', 'assets', 'music', 'help', 'settings'],
       backgrounds: { images: {}, sidebarMode: 'decoration' },
       ai: { providerId: 'mock', endpoint: '', model: 'mock-illustration-v1', stylePreset: '温暖手绘' },
-      webSearch: { providerId: 'tencent', fallbackToBing: true },
+      webSearch: { providerId: 'model', fallbackToBing: false },
       backup: { dailyEnabled: true, directory: '', intervalDays: 3, retentionCount: 3 },
       security: { autoLockMinutes: 15 },
       trust: { externalAiProcessing: false, shareAuthorizedContext: true, shareRecentConversation: true, retainConversationHistory: true, outboundProtection: true, outboundReviewMode: 'balanced', privateDictionary: [] },

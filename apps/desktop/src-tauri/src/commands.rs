@@ -300,78 +300,18 @@ pub fn delete_secret(window: WebviewWindow, app: AppHandle, id: String) -> Resul
 pub async fn companion_chat_completion(
     window: WebviewWindow,
     app: AppHandle,
+    provider_id: String,
     endpoint: String,
     model: String,
     messages: Value,
     tools: Value,
 ) -> Result<Value, String> {
     require_main(&window)?;
-    let base = reqwest::Url::parse(&endpoint)
-        .map_err(|_| "MODEL_ENDPOINT_INVALID:DeepSeek 服务地址无效")?;
-    if base.scheme() != "https" || base.host_str() != Some("api.deepseek.com") {
-        return Err("MODEL_ENDPOINT_DENIED:当前联网对话仅允许 api.deepseek.com".into());
-    }
-    if !matches!(
-        base.path(),
-        "" | "/" | "/v1" | "/chat/completions" | "/v1/chat/completions"
-    ) || base.query().is_some()
-        || base.fragment().is_some()
-    {
-        return Err("MODEL_ENDPOINT_INVALID:DeepSeek 服务路径无效".into());
-    }
-    if model.trim().is_empty() {
-        return Err("MODEL_INVALID:模型 ID 不能为空".into());
-    }
-    let message_count = messages.as_array().map_or(0, Vec::len);
-    if message_count == 0 || message_count > 80 {
-        return Err("MODEL_MESSAGES_INVALID:消息数量无效".into());
-    }
-    if messages.to_string().len() > 256_000 || tools.to_string().len() > 64_000 {
-        return Err("MODEL_PAYLOAD_TOO_LARGE:模型请求内容过大".into());
-    }
-    let api_key = SecretRepository::from_app(&app)?
-        .load("companion-provider")?
-        .ok_or_else(|| "MODEL_KEY_MISSING:请先在 AI 伙伴设置中保存 DeepSeek API Key".to_string())?;
-    let url = if endpoint.trim_end_matches('/').ends_with("/chat/completions") {
-        endpoint.trim_end_matches('/').to_string()
-    } else {
-        format!("{}/chat/completions", endpoint.trim_end_matches('/'))
-    };
-    let mut body = serde_json::json!({
-        "model": model,
-        "messages": messages,
-        "thinking": { "type": "disabled" }
-    });
-    if tools.as_array().is_some_and(|items| !items.is_empty()) {
-        body["tools"] = tools;
-    }
-    let response = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|error| format!("MODEL_CLIENT_ERROR:{error}"))?
-        .post(url)
-        .bearer_auth(api_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| format!("MODEL_NETWORK_ERROR:{error}"))?;
-    let status = response.status();
-    let value = response
+    crate::chat_api::send(&app, &provider_id, &endpoint, &model, messages, tools, false)
+        .await?
         .json::<Value>()
         .await
-        .map_err(|error| format!("MODEL_RESPONSE_INVALID:{error}"))?;
-    if !status.is_success() {
-        let message = value
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("模型服务返回错误");
-        return Err(format!(
-            "MODEL_HTTP_ERROR:{}:{}",
-            status.as_u16(),
-            message.chars().take(240).collect::<String>()
-        ));
-    }
-    Ok(value)
+        .map_err(|_| "MODEL_RESPONSE_INVALID:未收到有效的模型响应".into())
 }
 
 fn send_model_stream_line(line: &[u8], on_event: &Channel<Value>) -> Result<bool, String> {
@@ -391,6 +331,9 @@ fn send_model_stream_line(line: &[u8], on_event: &Channel<Value>) -> Result<bool
     }
     let value = serde_json::from_slice::<Value>(data)
         .map_err(|error| format!("MODEL_STREAM_INVALID:{error}"))?;
+    if value.get("error").is_some() {
+        return Err("MODEL_STREAM_ERROR:模型服务返回错误".into());
+    }
     on_event
         .send(value)
         .map_err(|error| format!("MODEL_STREAM_CHANNEL_ERROR:{error}"))?;
@@ -401,6 +344,7 @@ fn send_model_stream_line(line: &[u8], on_event: &Channel<Value>) -> Result<bool
 pub async fn companion_chat_completion_stream(
     window: WebviewWindow,
     app: AppHandle,
+    provider_id: String,
     endpoint: String,
     model: String,
     messages: Value,
@@ -408,76 +352,7 @@ pub async fn companion_chat_completion_stream(
     on_event: Channel<Value>,
 ) -> Result<(), String> {
     require_main(&window)?;
-    let base = reqwest::Url::parse(&endpoint)
-        .map_err(|_| "MODEL_ENDPOINT_INVALID:DeepSeek 服务地址无效")?;
-    if base.scheme() != "https" || base.host_str() != Some("api.deepseek.com") {
-        return Err("MODEL_ENDPOINT_DENIED:当前联网对话仅允许 api.deepseek.com".into());
-    }
-    if !matches!(
-        base.path(),
-        "" | "/" | "/v1" | "/chat/completions" | "/v1/chat/completions"
-    ) || base.query().is_some()
-        || base.fragment().is_some()
-    {
-        return Err("MODEL_ENDPOINT_INVALID:DeepSeek 服务路径无效".into());
-    }
-    if model.trim().is_empty() {
-        return Err("MODEL_INVALID:模型 ID 不能为空".into());
-    }
-    let message_count = messages.as_array().map_or(0, Vec::len);
-    if message_count == 0 || message_count > 80 {
-        return Err("MODEL_MESSAGES_INVALID:消息数量无效".into());
-    }
-    if messages.to_string().len() > 256_000 || tools.to_string().len() > 64_000 {
-        return Err("MODEL_PAYLOAD_TOO_LARGE:模型请求内容过大".into());
-    }
-    let api_key = SecretRepository::from_app(&app)?
-        .load("companion-provider")?
-        .ok_or_else(|| "MODEL_KEY_MISSING:请先在 AI 伙伴设置中保存 DeepSeek API Key".to_string())?;
-    let url = if endpoint.trim_end_matches('/').ends_with("/chat/completions") {
-        endpoint.trim_end_matches('/').to_string()
-    } else {
-        format!("{}/chat/completions", endpoint.trim_end_matches('/'))
-    };
-    // The desktop companion prioritizes low-latency streaming. Explicitly disable
-    // DeepSeek thinking mode so tool continuations do not require storing and
-    // replaying private reasoning_content across conversation turns.
-    let mut body = serde_json::json!({
-        "model": model,
-        "messages": messages,
-        "stream": true,
-        "thinking": { "type": "disabled" }
-    });
-    if tools.as_array().is_some_and(|items| !items.is_empty()) {
-        body["tools"] = tools;
-    }
-    let mut response = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .build()
-        .map_err(|error| format!("MODEL_CLIENT_ERROR:{error}"))?
-        .post(url)
-        .bearer_auth(api_key)
-        .header(reqwest::header::ACCEPT, "text/event-stream")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| format!("MODEL_NETWORK_ERROR:{error}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        let value = response
-            .json::<Value>()
-            .await
-            .map_err(|error| format!("MODEL_RESPONSE_INVALID:{error}"))?;
-        let message = value
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("模型服务返回错误");
-        return Err(format!(
-            "MODEL_HTTP_ERROR:{}:{}",
-            status.as_u16(),
-            message.chars().take(240).collect::<String>()
-        ));
-    }
+    let mut response = crate::chat_api::send(&app, &provider_id, &endpoint, &model, messages, tools, true).await?;
     let mut buffer = Vec::<u8>::new();
     let mut done = false;
     while let Some(chunk) = response
@@ -502,9 +377,7 @@ pub async fn companion_chat_completion_stream(
         done = send_model_stream_line(&buffer, &on_event)?;
     }
     if !done {
-        on_event
-            .send(serde_json::json!({ "done": true }))
-            .map_err(|error| format!("MODEL_STREAM_CHANNEL_ERROR:{error}"))?;
+        return Err("MODEL_STREAM_INVALID:模型响应中断，请重新尝试".into());
     }
     Ok(())
 }

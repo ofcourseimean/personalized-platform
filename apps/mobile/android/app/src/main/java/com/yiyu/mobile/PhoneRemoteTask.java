@@ -76,7 +76,7 @@ final class PhoneRemoteTask {
             outcome.accept("failed", "手机已有代办正在执行，请先在手机结束上一项。");
             return;
         }
-        if (!SecretStore.exists(context, SecretStore.MODEL)) {
+        if (!ChatService.current(context).ready(context)) {
             outcome.accept("failed", "请先在手机的一隅设置中配置对话模型。");
             return;
         }

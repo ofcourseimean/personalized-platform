@@ -1,3 +1,4 @@
+mod chat_api;
 mod commands;
 mod save_exit;
 mod device_sync;

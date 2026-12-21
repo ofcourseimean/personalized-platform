@@ -62,7 +62,7 @@ function parseJson(text: string) {
 export async function generateDailyQuestion(companion: CompanionData, history: DailyQuestion[], trust: LibraryData['settings']['trust'], date = beijingDate()): Promise<DailyQuestion> {
   const tone = toneForDate(date)
   if (companion.provider.providerId === 'mock') {
-    throw new Error('请先在 AI 伙伴设置中选择并配置 DeepSeek，朝问不会使用内置问题库')
+    throw new Error('请先在 AI 伙伴设置中选择并配置在线模型，朝问不会使用内置问题库')
   }
   assertExternalAiAllowed(companion.provider.providerId, trust, 'daily_question')
   const recentTopics = history.slice(-90).map((item) => item.topic)

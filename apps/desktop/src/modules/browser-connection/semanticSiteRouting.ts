@@ -1,3 +1,4 @@
+import { chatLabel } from '../../domain/chatProviders'
 import { websiteRole } from './siteProfile'
 import { stripCompanionAddress } from '../../domain/companionIdentity'
 import { interpretLiveStatus } from '../../domain/liveStatusIntent'
@@ -123,7 +124,7 @@ export function routeBrowserTurn(message: string, data: LibraryData, localTime: 
     testConnection: () => provider.testConnection(),
   }, {
     trust: { ...data.settings.trust, outboundProtection: true },
-    destination: data.companion.provider.providerId === 'deepseek' ? 'DeepSeek' : data.companion.provider.providerId,
+    destination: chatLabel(data.companion.provider.providerId),
     purpose: '依据用途选择网站',
     assertAllowed,
     reviewEachRequest: browser.confirmQueryEgress,
