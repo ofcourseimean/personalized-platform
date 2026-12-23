@@ -4,6 +4,11 @@ import { bindBrowserSite, resolveBrowserTask, type BrowserTaskGoal } from '../ta
 import { librarySeatOrigin } from '../librarySeats'
 
 const number = '零一二三四五六七八九'
+// This is a value shape for an already asked question, never a booking trigger.
+export function isFloorAnswer(text: string) {
+  return /^(?:[一二三四五六七八九1-9]\s*[层楼]|F[1-9])(?:\s*[A-Z]\s*区)?[。.!！\s]*$/iu.test(text.trim())
+}
+
 export function position(text: string, previous = 0) {
   const match = /第\s*([一二三四五六七八九十]|\d{1,2})\s*(?:封|条|个|项|行)/u.exec(text)
   if (match) return Number(match[1]) || (match[1] === '十' ? 10 : number.indexOf(match[1]))

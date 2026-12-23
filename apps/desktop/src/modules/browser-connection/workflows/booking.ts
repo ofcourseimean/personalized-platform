@@ -47,7 +47,7 @@ export function planBooking(text:string, memory:string, now=Date.now()) {
   const floor=current.floor ?? area?.floor ?? (sameVenue ? saved.floor : undefined)
   if (area && (area.venue!==venue.id || floor!==area.floor || current.zone && current.zone!==area.zone))
     return '指定的区域和分馆、楼层或座号对不上，请核对后再预约。'
-  if (floor===undefined) return '想坐在'+venue.name+'的几楼？'
+  if (floor===undefined) return {awaiting:'floor' as const,question:'想坐在'+venue.name+'的几楼？'}
   const sameFloor=sameVenue && floor===saved.floor
   const zone=current.zone ?? area?.zone ?? (sameFloor ? saved.zone : undefined)
   const seats=current.seatCodes.length ? current.seatCodes : sameFloor && zone===saved.zone ? saved.seatCodes : []
@@ -142,9 +142,10 @@ export async function booking(text:string, kind:'book'|'preference', options:Com
   const task={localWorkflow:'booking' as const,objective:'page' as const,origins:[origin],candidates:[origin],interactionAllowed:browser.interactionSites?.includes(origin)}
   if(!seatAuthorization(task) || !initial.canWrite) return '请先允许座位系统的页面导航与检索，并开启伙伴写入权限。'
   const plan=planBooking(text,initial.memory)
-  if(typeof plan==='string') {
-    rememberBrowserTurn(task,useLibraryStore.getState().data.companion,channel,text,'booking')
-    return plan
+  if(typeof plan==='string' || plan.awaiting==='floor') {
+    const awaiting=typeof plan==='string'?undefined:plan.awaiting
+    rememberBrowserTurn(task,useLibraryStore.getState().data.companion,channel,text,'booking',awaiting)
+    return typeof plan==='string'?plan:plan.question
   }
   const session=localSession(text,task,options)
   const {areaName,...request}=plan

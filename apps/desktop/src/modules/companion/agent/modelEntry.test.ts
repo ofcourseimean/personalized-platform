@@ -103,6 +103,68 @@ it.each(['二楼','我想坐二楼，麻烦啦'])('routes a seat request with th
   expect(await sendCompanionTurn(detail,options)).toContain('已有预约')
   expect(generate).toHaveBeenCalledTimes(2)
 })
+it.each([true,false])('repairs an invalid floor reply without changing the requested venue or submitting (%s)',async semantic=>{
+  useLibraryStore.getState().data.companion.browser!.semanticRouting=semantic
+  const voice={...options,inputMode:'voice' as const}
+  const goal='帮我预约人文社科图书馆座位。'
+  generate.mockResolvedValueOnce(route({mode:'seat',action:'book'}))
+  expect(await sendCompanionTurn(goal,voice)).toContain('几楼')
+  generate.mockResolvedValueOnce(route({mode:'continue',task:'browser',choice:3}))
+    .mockResolvedValueOnce(route({mode:'continue',task:'browser'}))
+  invoke.mockImplementation(async (cmd,args)=>{
+    if(cmd==='managed_browser_configure')return {enabled:true,epoch:2,mode:'background'}
+    expect(args.request).toMatchObject({kind:'seats',floor:3,venue:89})
+    return {state:'existing'}
+  })
+  expect(await sendCompanionTurn('三楼。',voice)).toContain('已有预约')
+  expect(generate).toHaveBeenCalledTimes(3)
+  for (const [request] of generate.mock.calls.slice(1)) {
+    expect(request.tools).toEqual([])
+    expect(JSON.stringify(request.messages)).not.toContain('人文社科')
+    expect(request.messages[0].content).toContain('楼层')
+  }
+  expect(invoke.mock.calls.filter(([,args])=>args?.request?.kind==='seats')).toHaveLength(1)
+  expect(permission).not.toHaveBeenCalled()
+})
+it('previews the requested floor once after a repeated voice request and discards on refusal',async()=>{
+  const voice={...options,inputMode:'voice' as const}
+  const goal='帮我预约人文社科图书馆座位。'
+  generate.mockResolvedValueOnce(route({mode:'seat',action:'book'}))
+    .mockResolvedValueOnce(route({mode:'seat',action:'book'}))
+    .mockResolvedValueOnce(route({mode:'continue',task:'browser'}))
+  expect(await sendCompanionTurn(goal,voice)).toContain('几楼')
+  expect(await sendCompanionTurn(goal,voice)).toContain('几楼')
+  invoke.mockImplementation(async(cmd,args)=>{
+    if(cmd==='managed_browser_configure')return {enabled:true,epoch:2,mode:'background'}
+    if(args.request.kind==='discard')return {}
+    expect(args.request).toMatchObject({kind:'seats',floor:3,venue:89})
+    return {state:'preview',code:'F3A012',ticket:'preview',zone:'A',time:'08:00–22:00'}
+  })
+  permission.mockResolvedValue(false)
+  expect(await sendCompanionTurn('三楼。',voice)).toContain('没有提交预约')
+  expect(permission).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([,args])=>args?.request?.kind).filter(Boolean)).toEqual(['seats','discard'])
+})
+it('does not retry or start a preview when the floor decision is unavailable',async()=>{
+  generate.mockResolvedValueOnce(route({mode:'seat',action:'book'}))
+    .mockRejectedValueOnce(new Error('MODEL_HTTP_ERROR:401'))
+  expect(await sendCompanionTurn('帮我预约文科馆座位',options)).toContain('几楼')
+  expect(await sendCompanionTurn('三楼。',options)).toContain('密钥')
+  expect(generate).toHaveBeenCalledTimes(2)
+  expect(invoke).not.toHaveBeenCalled()
+})
+it('keeps a failed floor clarification pending and never accepts an invented tool on retry',async()=>{
+  generate.mockResolvedValueOnce(route({mode:'seat',action:'book'}))
+    .mockResolvedValueOnce(route({mode:'continue',task:'booking'}))
+    .mockResolvedValueOnce(route({mode:'schedule'}))
+  await sendCompanionTurn('帮我预约文科馆座位',options)
+  expect(await sendCompanionTurn('三楼。',options)).toContain('楼层')
+  expect(invoke).not.toHaveBeenCalled()
+  expect(permission).not.toHaveBeenCalled()
+  generate.mockResolvedValueOnce(route({mode:'continue',task:'browser'}))
+  invoke.mockImplementation(async cmd=>cmd==='managed_browser_configure'?{enabled:true,epoch:2,mode:'background'}:{state:'existing'})
+  expect(await sendCompanionTurn('三层',options)).toContain('已有预约')
+})
 it('prevents a bad or rejected model decision from dispatching a local file action',async()=>{
   for(const reply of [route({...transfer,device:'新平板'}),route({...transfer,device:'我'}),route({...transfer,folder:'其他'}),
     route({...transfer,path:'D:/secret'}),{type:'tool_call',call:{name:'device.run'}},{type:'text',text:'invalid'}]){

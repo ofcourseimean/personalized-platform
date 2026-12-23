@@ -5,6 +5,7 @@ import type { CompanionTurnOptions } from '../companionConversation'
 import { consumeLiveTarget,continueLiveStatusTurn } from '../liveStatusSession'
 import { forgetBrowserTurn,prepareBrowserTurn } from '../../browser-connection/taskSession'
 import { localBrowserTurn } from '../../browser-connection/workflows/turn'
+import { isFloorAnswer } from '../../browser-connection/workflows/requests'
 import { parseBrowserDelivery } from '../../browser-connection/deliveryPlan'
 import { prepareFolderFlow } from './folderFlow'
 import { clearTurnContext,turnContext } from './turnContext'
@@ -36,10 +37,11 @@ export function enterTurn({data,channel,resuming,userText,directText,options,def
   const {companion}=data
   const bound=!!options.operation || !!resuming
   const context=turnContext(data,channel,directText)
+  const floorReply=context.slots.browser?.awaiting==='floor' && context.text===directText && isFloorAnswer(directText)
   const remote=!bound && context.text===directText && definitions.some(tool=>tool.name==='device.run') ?
     deviceBinding(directText,channel,data.settings.trust.retainConversationHistory && data.settings.trust.shareRecentConversation):undefined
   const decide=(repair='')=>decideTurn(context.text,data,localTime,definitions,{
-    signal:options.signal,channel,context:context.instruction+(remote?.instruction??'')+repair,
+    signal:options.signal,channel,floorReply,context:context.instruction+(remote?.instruction??'')+repair,
     requestPrivacyReview:options.requestPrivacyReview,onStart:()=>options.onStatus?.({phase:'thinking'}),
   })
   const request=bound?undefined:decide()

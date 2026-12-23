@@ -26,8 +26,18 @@ type RouteOptions = {
   requestPrivacyReview?:(request:PrivacyReviewRequest)=>Promise<boolean>
   onStart:()=>void
   context?:string
+  floorReply?:boolean
   channel:string
 }
+
+// A floor is a value supplied by the user, never an ordinal picked by the
+// model. An invalid response cannot select a site or dispatch tools.
+const floorInstruction = [
+  '本会话正在预约图书馆座位，刚刚询问了楼层。只判断本轮是否在回答该问题。',
+  '补充楼层或区域仅返回 {"route":{"mode":"continue","task":"browser"}}。不要填写 choice、楼层、网址或其他参数。',
+  '明确放弃用 {"route":{"mode":"cancel"}}，闲聊用 {"route":{"mode":"chat"}}，不确定用 {"route":{"mode":"clarify","missing":"target"}}。',
+].join('\n')
+
 function unavailable(error:unknown):IntentPlan {
   const reason=String(error)
   const issue=/MODEL_KEY_MISSING|MODEL_HTTP_ERROR:401/.test(reason)?'请检查模型密钥。':
@@ -69,7 +79,7 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
     }
     return {site:chosen,intent:chosen?undefined:plan}
   }
-  const pending=routeBrowserTurn(message,data,localTime,{
+  const pending=options.floorReply?undefined:routeBrowserTurn(message,data,localTime,{
     onTransportFailure:error=>{intent=unavailable(error)},
     signal:options.signal,requestPrivacyReview:options.requestPrivacyReview,onStart:options.onStart,
     localPageIntent:true,routeInstruction:instruction,onRoute:value=>{intent=checkedPlan(value,message,tools)},
@@ -94,6 +104,24 @@ export function decideTurn(message:string,data:LibraryData,localTime:AgentContex
     reviewEachRequest:!!data.companion.browser?.enabled && !!data.companion.browser.confirmQueryEgress})
   options.onStart()
   const safeText=explicitBrowserTargets(message).namesOnly.replace(/\0+/g,'[指定站点]')
+  if(options.floorReply) {
+    const answer=async():Promise<TurnPlan>=>{
+      for(const suffix of ['', '\n上次格式不符。请重新判断，只返回上述四种完整 JSON 之一。']){
+        assertAllowed()
+        const plan=await requestIntent(provider,safeText,floorInstruction+suffix,localTime,[],options.signal,message)
+        assertAllowed()
+        if(intent)return intent // transport failure
+        if(plan?.mode==='chat'||plan?.mode==='cancel'||
+          plan?.mode==='continue'&&plan.task==='browser'&&!plan.list&&!plan.repeat)return plan
+        if(plan?.mode==='clarify'&&plan.missing)break
+      }
+      return {mode:'clarify',question:'刚才的预约还在等你确认楼层。请把分馆和楼层一起告诉我，尚未提交预约。'}
+    }
+    return answer().then(plan=>{
+      choosing=false
+      return {...resolve(plan),provider}
+    })
+  }
   return requestIntent(provider,safeText,instruction,localTime,tools,options.signal,message).then(plan=>{
     assertAllowed()
     choosing=false
