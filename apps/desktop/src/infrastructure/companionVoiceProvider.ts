@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
+import { dialogueFile, playDialogue } from './elevenDialogue'
+import { recordingModel, usesDialogue } from '../domain/voiceModels'
 import type { CompanionData } from '../domain/models'
 
 const voiceSecretId = 'companion-voice-elevenlabs'
@@ -11,7 +13,8 @@ export interface SpeechToTextProvider {
 
 export interface TextToSpeechProvider {
   readonly id: string
-  synthesize(text: string): Promise<Blob>
+  stream?: (text: string, started: () => void) => ReturnType<typeof playDialogue>
+  synthesize(text: string, signal?: AbortSignal): Promise<Blob>
 }
 
 class UnconfiguredSpeechToText implements SpeechToTextProvider {
@@ -60,20 +63,25 @@ class ElevenLabsTextToSpeech implements TextToSpeechProvider {
   private readonly model: string
   private readonly voice: string
   constructor(model: string, voice: string) { this.model = model; this.voice = voice }
-  async synthesize(text: string) {
+  get stream() {
+    if (!usesDialogue(this.model)) return undefined
+    return (text: string, started: () => void) => playDialogue({ text, model: this.model, voice: this.voice }, started)
+  }
+  async synthesize(text: string, signal = new AbortController().signal) {
     if (!isTauriRuntime()) throw new Error('VOICE_DESKTOP_REQUIRED:语音合成只在桌面应用中可用')
+    if (usesDialogue(this.model)) return dialogueFile({ text, model: this.model, voice: this.voice, signal })
     const bytes = await invoke<number[]>('elevenlabs_text_to_speech', { text, model: this.model, voice: this.voice })
     return new Blob([new Uint8Array(bytes)], { type: 'audio/mpeg' })
   }
 }
 
 export function createSpeechToTextProvider(config: CompanionData['voice']['stt']): SpeechToTextProvider {
-  if (config.providerId === 'elevenlabs') return new ElevenLabsSpeechToText(config.model || 'scribe_v2')
+  if (config.providerId === 'elevenlabs') return new ElevenLabsSpeechToText(recordingModel(config.model))
   return config.providerId === 'none' ? new UnconfiguredSpeechToText() : new UnsupportedSpeechToText(config.providerId)
 }
 
 export function createTextToSpeechProvider(config: CompanionData['voice']['tts']): TextToSpeechProvider {
-  if (config.providerId === 'elevenlabs') return new ElevenLabsTextToSpeech(config.model || 'eleven_flash_v2_5', config.voice)
+  if (config.providerId === 'elevenlabs') return new ElevenLabsTextToSpeech(config.model || 'eleven_v4_turbo', config.voice)
   return config.providerId === 'none' ? new UnconfiguredTextToSpeech() : new UnsupportedTextToSpeech(config.providerId)
 }
 

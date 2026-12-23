@@ -45,7 +45,30 @@ public final class VoiceService extends Service {
         main.postDelayed(() -> sample(source),50);
     }
     private AudioFocusRequest focus;
-    private long turn;
+    private volatile long turn;
+    private VoiceEngines engines;
+    private VoiceStreamPlayer streamPlayer;
+    private VoiceInterrupt monitor;
+    static void interrupt(String session) {
+        VoiceService service = current;
+        if (service == null) return;
+        long round = service.turn;
+        service.main.post(() -> service.interruptSpeech(session, round, new byte[0]));
+    }
+    private void interruptSpeech(String id, long round, byte[] prefix) {
+        if (!valid(id) || round != turn || !answering || !"speaking".equals(VoiceEvents.phase)) return;
+        releasePlayer();
+        listen(prefix);
+    }
+    private void speaking(String id, long round) {
+        VoiceEvents.emit("speaking", id, "", "");
+        if (engines.interrupt && monitor == null) {
+            VoiceInterrupt detector = new VoiceInterrupt();
+            monitor = detector;
+            new Thread(() -> detector.monitor(this, prefix ->
+                main.post(() -> interruptSpeech(id, round, prefix))), "yiyu-local-interrupt").start();
+        }
+    }
     private boolean answering;
     private boolean observing;
     private final BroadcastReceiver screen = new BroadcastReceiver() { @Override public void onReceive(Context context, Intent intent) { if (active) end("锁屏后已结束语音。", false); } };
@@ -91,6 +114,7 @@ public final class VoiceService extends Service {
                 end("手机已锁定或已离开唤醒页。",false);
                 return START_NOT_STICKY;
             }
+            engines = new VoiceEngines(this);
             active = true;
             if (first != null) {
                 VoiceEvents.emit("thinking",session,"",first);
@@ -99,7 +123,8 @@ public final class VoiceService extends Service {
         } catch (RuntimeException error) { end("系统未允许启动后台语音，请在一隅内重新开启。", true); }
         return START_NOT_STICKY;
     }
-    private void listen() {
+    private void listen() { listen(new byte[0]); }
+    private void listen(byte[] initial) {
         if (!active) return;
         answering = false;
         final long round = ++turn;
@@ -107,14 +132,11 @@ public final class VoiceService extends Service {
         VoiceEvents.emit("thinking", id, "正在准备麦克风。", "");
         worker.execute(() -> {
             try {
-                byte[] audio = microphone.capture(this, () -> valid(id), () -> publish(id, "listening", ""));
-                if (!valid(id)) return;
-                if (audio == null) { main.post(() -> { if (valid(id)) end("安静了一分钟，语音已自动结束。", false); }); return; }
-                if (audio.length == 0) { main.post(() -> { if (valid(id)) listen(); }); return; }
-                publish(id, "thinking", "");
-                String transcript;
-                try { transcript = backend.transcribe(this, audio); } finally { java.util.Arrays.fill(audio, (byte)0); }
-                if (!valid(id)) return;
+                String transcript = microphone.recognize(this, engines, backend, () -> valid(id) && turn == round,
+                    () -> publish(id, "listening", ""), () -> publish(id, "thinking", ""), initial);
+                if (!valid(id) || turn != round) return;
+                if (transcript == null) { main.post(() -> { if (valid(id)) end("安静了一分钟，语音已自动结束。", false); }); return; }
+                if (transcript.length() > 3000) throw new IllegalArgumentException();
                 if (transcript.isEmpty()) { main.post(() -> { if (valid(id)) listen(); }); return; }
                 publish(id, "thinking", transcript);
                 main.postDelayed(() -> { if (valid(id) && !answering && round == turn && "thinking".equals(VoiceEvents.phase)) end("这轮返回较慢，已停止采集；可查看对话后重试。", true); }, 90_000);
@@ -126,9 +148,22 @@ public final class VoiceService extends Service {
         if (!valid(id) || answering || !"thinking".equals(VoiceEvents.phase)) return;
         if (text == null || text.trim().isEmpty() || text.length() > 4000) { end("这轮文字较长，请在对话里查看。", true); return; }
         answering = true;
+        long round = turn;
+        VoiceStreamPlayer stream = engines.dialogue() ? new VoiceStreamPlayer() : null;
+        streamPlayer = stream;
         worker.execute(() -> {
             try {
                 if (!valid(id)) return;
+                if (stream != null) {
+                    stream.play(this, engines, text, () -> main.post(() -> {
+                        if (valid(id) && round == turn) speaking(id, round);
+                    }), level -> {
+                        if (valid(id) && round == turn && RoseStage.visible())
+                            main.post(() -> { if (valid(id) && round == turn) RoseStage.mouth(id, level); });
+                    });
+                    main.post(() -> { if (valid(id) && round == turn) { releasePlayer(); listen(); } });
+                    return;
+                }
                 byte[] audio = backend.speak(this, text);
                 main.post(() -> {
                     if (!valid(id)) { java.util.Arrays.fill(audio, (byte)0); return; }
@@ -140,16 +175,18 @@ public final class VoiceService extends Service {
                             worker.execute(envelope);
                         }
                         playback = new MemoryAudio(audio); player.setDataSource(playback);
-                        player.setOnPreparedListener(ready -> { if (ready==player && valid(id)) { VoiceEvents.emit("speaking", id, "", ""); ready.start(); sample(ready); } });
+                        player.setOnPreparedListener(ready -> { if (ready==player && valid(id)) { ready.start(); speaking(id, round); sample(ready); } });
                         player.setOnCompletionListener(done -> { if (done==player && valid(id)) { releasePlayer(); listen(); } });
                         player.setOnErrorListener((broken, what, extra) -> { if (broken==player && valid(id)) end("朗读未能播放，已结束语音。", true); return true; });
                         player.prepareAsync();
                     } catch (Exception error) { java.util.Arrays.fill(audio, (byte)0); end("朗读没有准备好，已结束语音。", true); }
                 });
-            } catch (Exception error) { main.post(() -> { if (valid(id)) end("朗读未接通，回复仍可在对话里查看。", true); }); }
+            } catch (Exception error) { main.post(() -> { if (valid(id) && round == turn) end("朗读未接通，回复仍可在对话里查看。", true); }); }
         });
     }
     private void releasePlayer() {
+        if (monitor != null) { monitor.stop(); monitor = null; }
+        if (streamPlayer != null) { streamPlayer.stop(); streamPlayer = null; }
         if (envelope!=null) { envelope.stop(); envelope=null; }
         if (player != null) { try { player.stop(); } catch (IllegalStateException ignored) { } player.release(); player = null; } if (playback != null) { playback.close(); playback = null; } }
     private void releaseSession() {

@@ -1,3 +1,4 @@
+import { recognitionModels, realtimeModel, speechModels } from '../../domain/voiceModels'
 import { KeyRound, Mic2, Trash2, Volume2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useLibraryStore } from '../../state/useLibraryStore'
@@ -21,8 +22,8 @@ export function VoiceServiceSettings() {
     setKey('')
     if (providerId === 'elevenlabs') {
       setCompanionVoice({
-        stt: { providerId, endpoint: 'https://api.elevenlabs.io/v1/speech-to-text', model: voice.stt.model || 'scribe_v2' },
-        tts: { providerId, endpoint: 'https://api.elevenlabs.io/v1/text-to-speech', model: voice.tts.model || 'eleven_flash_v2_5' },
+        stt: { providerId, endpoint: 'https://api.elevenlabs.io/v1/speech-to-text', model: voice.stt.model || 'scribe_v3_live' },
+        tts: { providerId, endpoint: 'https://api.elevenlabs.io/v1/text-to-speech', model: voice.tts.model || 'eleven_v4_turbo' },
       })
     } else {
       setCompanionVoice({ stt: { providerId }, tts: { providerId }, autoSpeak: providerId === 'none' ? false : voice.autoSpeak, wakeEnabled: providerId === 'none' ? false : voice.wakeEnabled })
@@ -46,8 +47,17 @@ export function VoiceServiceSettings() {
       {provider === 'elevenlabs' && <>
         <label className="setting-row"><div><strong>Voice ID</strong><span>使用 ElevenLabs 声音库中的 Voice ID</span></div><input value={voice.tts.voice} placeholder="例如 JBFqnCBsd6RMkjVDRZzb" onChange={(event) => setCompanionVoice({ tts: { voice: event.target.value.trim() } })} /></label>
         <div className="compact-settings-grid">
-          <label className="setting-row"><div><strong><Volume2 size={13} />朗读模型</strong><span>默认低延迟多语言模型</span></div><input value={voice.tts.model} onChange={(event) => setCompanionVoice({ tts: { model: event.target.value.trim() } })} /></label>
-          <label className="setting-row"><div><strong><Mic2 size={13} />识别模型</strong><span>默认 Scribe v2</span></div><input value={voice.stt.model} onChange={(event) => setCompanionVoice({ stt: { model: event.target.value.trim() } })} /></label>
+          <label className="setting-row"><div><strong><Volume2 size={13} />朗读模型</strong><span>v4 系列边生成边播，按所选模型计费</span></div>
+            <select aria-label="朗读模型" value={voice.tts.model} onChange={event => setCompanionVoice({ tts: { model: event.target.value } })}>
+              {!speechModels.some(([id]) => id === voice.tts.model) && <option value={voice.tts.model}>{voice.tts.model}</option>}
+              {speechModels.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <label className="setting-row"><div><strong><Mic2 size={13} />识别模型</strong><span>唤醒对话自动断句，手动听写由你结束</span></div>
+            <select aria-label="识别模型" value={realtimeModel(voice.stt.model)} onChange={event => setCompanionVoice({ stt: { model: event.target.value } })}>
+              {recognitionModels.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
         </div>
         <div className="secret-setting"><KeyRound /><input type="password" autoComplete="off" value={key} placeholder={keySaved ? '语音 Key 已安全保存；输入可替换' : '输入 ElevenLabs API Key'} onChange={(event) => setKey(event.target.value)} /><button disabled={!key.trim()} onClick={() => void saveKey()}>{keySaved ? '替换' : '保存'}</button>{keySaved && <button title="删除 ElevenLabs 密钥" onClick={() => void deleteCompanionVoiceKey().then(() => { setKeySaved(false); setMessage('ElevenLabs API Key 已删除。') })}><Trash2 size={14} /></button>}</div>
       </>}

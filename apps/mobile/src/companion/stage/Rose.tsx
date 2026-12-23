@@ -187,6 +187,11 @@ export default function Rose() {
           >
             {active ? <Square size={15} fill="currentColor" /> : <Mic />}
           </button>
+          {voice.phase === 'speaking' && native?.interruptVoice && (
+            <button aria-label="打断朗读，继续说话" onClick={() => native.interruptVoice?.(voice.session)}>
+              <Mic />
+            </button>
+          )}
           <span className="rose-phase" aria-live="polite">
             {active
               ? { listening: '在听', thinking: '思考中', speaking: '说话中', idle: '', error: '' }[

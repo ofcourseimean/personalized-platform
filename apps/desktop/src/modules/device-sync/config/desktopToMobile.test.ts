@@ -117,3 +117,14 @@ it('rejects lookalike endpoints and unknown identifiers before checking keys', a
   expect(result.unavailable.model).toContain('DeepSeek 官方')
   expect(result.unavailable.voice).toContain('ElevenLabs 朗读模型')
 })
+
+it('allows Live and Turbo handoff without transferring microphone behaviour', async () => {
+  const result = await availableConfig({
+    ...companion,
+    voice: {
+      stt: { ...companion.voice.stt, model: 'scribe_v3_live' },
+      tts: { ...companion.voice.tts, model: 'eleven_v4_turbo' },
+    },
+  }, async value => value)
+  expect(result.voice).toEqual({ voice, sttModel: 'scribe_v3_live', ttsModel: 'eleven_v4_turbo' })
+})

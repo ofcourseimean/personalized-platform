@@ -32,6 +32,7 @@ export function playAudioBlob(blob: Blob, audioRef: { current: HTMLAudioElement 
 }
 
 interface ReplySpeechOptions {
+  stream?(safe: string, spoken: string): Promise<void>
   provider?: { synthesize(text: string): Promise<Blob> }
   limit: number
   sanitize(text: string): string
@@ -47,6 +48,7 @@ export function replySpeechLimit(mode: 'summary' | 'full', input: 'text' | 'voic
 // One reply's synthesis/playback queue; the bridge retains turn and visual ownership.
 export function createReplySpeechQueue(options: ReplySpeechOptions) {
   let speechBuffer = ''
+  let batch = ''
   let speechQueue = Promise.resolve()
   let synthesisQueue = Promise.resolve()
   let spokenCharacters = 0
@@ -65,6 +67,7 @@ export function createReplySpeechQueue(options: ReplySpeechOptions) {
     if (!options.provider || !spoken || speechClosed || !options.isActive()) return
     if (spokenCharacters > 0 && spokenCharacters + spoken.length > options.limit) { closeLongSpeech(); return }
     spokenCharacters += spoken.length
+    if (options.stream) { batch += spoken + ' '; return }
     const provider = options.provider
     const protectedText = options.sanitize(spoken)
     const synthesis = synthesisQueue.then(() => options.isActive() ? provider.synthesize(protectedText) : undefined)
@@ -87,6 +90,18 @@ export function createReplySpeechQueue(options: ReplySpeechOptions) {
         match = speechBuffer.match(/^([\s\S]*?)([。！？!?；;]|\n\n)/)
       }
       if (speechBuffer.trim()) { queueSpeech(speechBuffer); speechBuffer = '' }
+      if (batch && options.stream) {
+        const stream = options.stream
+        // Sanitize before chunking so a boundary cannot split a private phrase.
+        const characters = Array.from(options.sanitize(batch.trim()))
+        batch = ''
+        for (let i = 0; i < characters.length; i += 3500) {
+          const safe = characters.slice(i, i + 3500).join('')
+          speechQueue = speechQueue.then(async () => {
+            if (options.isActive() && safe.trim()) await stream(safe, safe)
+          })
+        }
+      }
       return speechQueue
     },
   }

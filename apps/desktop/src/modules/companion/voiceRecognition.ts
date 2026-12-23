@@ -1,4 +1,5 @@
 import { AudioFormat, CommitStrategy, RealtimeEvents, Scribe } from '@elevenlabs/client'
+import { realtimeModel } from '../../domain/voiceModels'
 import type { createPostWakeAudio } from './postWakeAudio'
 
 export function openVoiceRecognition(token: string, audio: ReturnType<typeof createPostWakeAudio>, callbacks: {
@@ -8,11 +9,14 @@ export function openVoiceRecognition(token: string, audio: ReturnType<typeof cre
   committed: (text: string) => void
   error: (message: string) => void
   closed: () => void
-}) {
+}, model?: string) {
+  const modelId = realtimeModel(model)
+  // The installed SDK forwards this wire value unchanged but lacks the new enum member.
+  const strategy = modelId === 'scribe_v3_live' ? 'turn_prediction' as CommitStrategy : CommitStrategy.VAD
   const connection = Scribe.connect({
-    token, modelId: 'scribe_v2_realtime', languageCode: 'zh', secondaryLanguages: ['en'],
-    commitStrategy: CommitStrategy.VAD, audioFormat: AudioFormat.PCM_16000, sampleRate: 16_000,
-    vadSilenceThresholdSecs: 1.2, vadThreshold: 0.4, minSpeechDurationMs: 200, minSilenceDurationMs: 700,
+    token, modelId, languageCode: 'zh', secondaryLanguages: ['en'],
+    commitStrategy: strategy, audioFormat: AudioFormat.PCM_16000, sampleRate: 16_000,
+    vadSilenceThresholdSecs: modelId === 'scribe_v3_live' ? 1.8 : 1.2, vadThreshold: 0.4, minSpeechDurationMs: 200, minSilenceDurationMs: 700,
     filterBackgroundAudio: false, noVerbatim: true,
   })
   connection.on(RealtimeEvents.SESSION_STARTED, () => {

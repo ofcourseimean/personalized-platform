@@ -316,6 +316,7 @@ export interface CompanionData {
   desktop: { visible: boolean; pixelPetEnabled?: boolean; pixelPetStyle?: CompanionPetStyle; pixelPetSide?: CompanionPetSide; pixelEnhancements?: import('./pixelPetEnhancements').PixelPetEnhancements; mode: CompanionDesktopMode; visual: CompanionVisual; videoAssets?: Partial<Record<CompanionVideoState, string>>; videoClips?: CompanionVideoLibrary; videoPlacements?: CompanionVideoPlacements; toggleShortcut: string; quietShortcut: string; characterPackage?: CompanionCharacterPackage }
   provider: { providerId: 'mock' | 'deepseek' | 'openai' | 'custom'; endpoint: string; model: string; savedModels?: Partial<Record<'deepseek' | 'openai', string>> }
   voice: {
+    engineVersion?: number
     stt: { providerId: 'none' | 'elevenlabs' | 'custom'; endpoint: string; model: string }
     tts: { providerId: 'none' | 'elevenlabs' | 'custom'; endpoint: string; model: string; voice: string }
     autoSpeak: boolean

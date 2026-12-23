@@ -99,9 +99,8 @@ final class ConfigHandoff {
                         String model = ChatService.DEEPSEEK.model(context);
                         if (SecretStore.exists(context, SecretStore.MODEL) && ConfigModels.supportsChat(model))
                             payload.put("model", new JSONObject().put("model", model).put("key", SecretStore.read(context, SecretStore.MODEL)));
-                        String voice = setting(context, "voice", "voice", "");
-                        String stt = setting(context, "voice", "sttModel", "scribe_v2");
-                        String tts = setting(context, "voice", "ttsModel", "eleven_multilingual_v2");
+                        VoiceEngines engines = new VoiceEngines(context);
+                        String voice = engines.voice, stt = engines.stt, tts = engines.tts;
                         if (SecretStore.exists(context, SecretStore.VOICE) && ConfigModels.supportsVoice(voice, stt, tts))
                             payload.put("voice", new JSONObject().put("voice", voice).put("sttModel", stt)
                                 .put("ttsModel", tts).put("key", SecretStore.read(context, SecretStore.VOICE)));
@@ -138,7 +137,11 @@ final class ConfigHandoff {
                         Iterator<String> received = payload.keys(); while (received.hasNext()) { String scope = received.next(); storedPayload.put(scope,payload.getJSONObject(scope)); }
                         JSONObject value = new JSONObject().put("request", bound.getString(2)).put("source", bound.getString(3)).put("sequence", bound.getLong(5)).put("digest", digest).put("payload",storedPayload);
                         context.stopService(new android.content.Intent(context, VoiceService.class));
-                        SecretStore.saveRaw(context, IMPORT, value.toString(), null); output = safe(payload); break;
+                        SecretStore.saveRaw(context, IMPORT, value.toString(), null);
+                        // Preserve an explicit choice of the older pair from an updated peer.
+                        if (payload.has("voice")) context.getSharedPreferences(SecretStore.VOICE, 0)
+                            .edit().putInt("voiceVersion", 2).apply();
+                        output = safe(payload); break;
                     }
                     case "detach": {
                         JSONObject value = record(context); if (value != null) { value.put("detached",true); SecretStore.saveRaw(context,IMPORT,value.toString(),null); }

@@ -6,6 +6,13 @@ final class VoiceGate {
     private double floor = 140;
     private int hot, silence, frames, voiced;
     private boolean speaking;
+    private final int silenceFrames;
+    VoiceGate() { this(false, false); }
+    VoiceGate(boolean live, boolean resumed) {
+        silenceFrames = live ? 120 : 45;
+        speaking = resumed;
+        if (resumed) voiced = 12;
+    }
     int accept(double rms) {
         frames++;
         boolean active = rms >= Math.max(380, floor * 3);
@@ -16,7 +23,7 @@ final class VoiceGate {
             return frames >= 3000 ? IDLE_END : WAIT;
         }
         if (active) { voiced++; silence = 0; } else silence++;
-        return silence >= 45 || frames >= 1000 ? (voiced >= 12 ? END : DISCARD) : CONTINUE;
+        return silence >= silenceFrames || frames >= 1000 ? (voiced >= 12 ? END : DISCARD) : CONTINUE;
     }
     static byte[] wav(byte[] pcm) {
         byte[] result = new byte[44 + pcm.length];

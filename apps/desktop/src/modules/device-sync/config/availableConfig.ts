@@ -6,7 +6,7 @@ type Source = {
   voice: Pick<CompanionData['voice'], 'stt' | 'tts'>
 }
 
-const transcription = ['scribe_v1', 'scribe_v2', 'scribe_v2_realtime', 'scribe_v3']
+const transcription = ['scribe_v1', 'scribe_v2', 'scribe_v2_realtime', 'scribe_v3', 'scribe_v3_live']
 const synthesis = [
   'eleven_multilingual_v2', 'eleven_flash_v2', 'eleven_flash_v2_5', 'eleven_turbo_v2_5',
   'eleven_v3', 'eleven_v3_conversational', 'eleven_v4', 'eleven_v4_turbo',
@@ -32,9 +32,9 @@ export async function availableConfig(
   else if (!/^[A-Za-z0-9_-]{10,100}$/.test(voice))
     unavailable.voice = '请在 ElevenLabs 语音设置中填写有效的 Voice ID'
   else if (!transcription.includes(sttModel))
-    unavailable.voice = 'ElevenLabs 识别模型不支持交接，请检查模型 ID，例如 scribe_v2'
+    unavailable.voice = 'ElevenLabs 识别模型不支持交接，请检查模型 ID，例如 scribe_v3_live'
   else if (!synthesis.includes(ttsModel))
-    unavailable.voice = 'ElevenLabs 朗读模型不支持交接，请检查模型 ID，例如 eleven_v3'
+    unavailable.voice = 'ElevenLabs 朗读模型不支持交接，请检查模型 ID，例如 eleven_v4_turbo'
   else config.voice = { voice, sttModel, ttsModel }
 
   const available = await checkKeys(config)

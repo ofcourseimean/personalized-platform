@@ -423,14 +423,28 @@ pub async fn elevenlabs_realtime_scribe_token(
     app: AppHandle,
 ) -> Result<String, String> {
     require_main(&window)?;
+    voice_stream_token(app, "realtime_scribe").await
+}
+
+#[tauri::command]
+pub async fn elevenlabs_dialogue_token(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<String, String> {
+    require_main(&window)?;
+    voice_stream_token(app, "tts_websocket").await
+}
+
+async fn voice_stream_token(app: AppHandle, scope: &str) -> Result<String, String> {
     let api_key = SecretRepository::from_app(&app)?
         .load("companion-voice-elevenlabs")?
         .ok_or_else(|| "VOICE_KEY_MISSING:请先保存 ElevenLabs API Key".to_string())?;
     let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|error| format!("VOICE_CLIENT_ERROR:{error}"))?
-        .post("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe")
+        .post(format!("https://api.elevenlabs.io/v1/single-use-token/{scope}"))
         .header("xi-api-key", api_key)
         .header(reqwest::header::CONTENT_LENGTH, 0)
         .body(Vec::new())
@@ -449,7 +463,7 @@ pub async fn elevenlabs_realtime_scribe_token(
         .ok()
         .and_then(|value| value.get("token").and_then(Value::as_str).map(str::to_owned))
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| "VOICE_RESPONSE_INVALID:ElevenLabs 未返回实时转写凭证".to_string())
+        .ok_or_else(|| "VOICE_RESPONSE_INVALID:ElevenLabs 未返回实时语音凭证".to_string())
 }
 
 #[tauri::command]

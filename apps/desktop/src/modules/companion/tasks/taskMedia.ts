@@ -82,7 +82,7 @@ export async function prepareSpeech(task: AgentTask, signal: AbortSignal) {
     for (const step of speechSteps) {
       if (signal.aborted) throw taskAbortError()
       const spoken = data.settings.trust.outboundProtection ? privacy.sanitize(step.text ?? '').text : step.text ?? ''
-      const blob = await waitForTaskRead(() => provider.synthesize(spoken), signal)
+      const blob = await waitForTaskRead(() => provider.synthesize(spoken, signal), signal)
       let path: string | undefined
       if (needsFiles) {
         const bytes = [...new Uint8Array(await blob.arrayBuffer())]

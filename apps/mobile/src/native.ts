@@ -48,6 +48,9 @@ export interface MobileNative {
   voiceReady?(): void
   startVoice?(): void
   stopVoice?(): void
+  interruptVoice?(session: string): void
+  voiceEngines?(): string
+  saveVoiceEngines?(key: string, voice: string, stt: string, tts: string, interrupt: boolean): boolean
   voiceReply?(session: string, text: string): void
   voiceReject?(session: string): void
   voiceConfigured?(): boolean

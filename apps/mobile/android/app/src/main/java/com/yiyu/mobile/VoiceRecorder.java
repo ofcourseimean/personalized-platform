@@ -12,9 +12,29 @@ import java.util.function.BooleanSupplier;
 
 final class VoiceRecorder {
     private volatile AudioRecord recording;
+    private volatile VoiceSocket stream;
+    private String committed;
+    String recognize(Context context, VoiceEngines config, VoiceBackend backend, BooleanSupplier active, Runnable acquired,
+                     Runnable processing, byte[] initial) throws Exception {
+        committed = null;
+        try {
+            byte[] wav = capture(context, config, active, acquired, initial);
+            if (!active.getAsBoolean() || wav == null) return null;
+            if (stream != null && committed != null) return committed;
+            if (wav.length == 0) return "";
+            processing.run();
+            try { return backend.transcribe(context, wav); }
+            finally { java.util.Arrays.fill(wav, (byte)0); }
+        } finally {
+            VoiceSocket current = stream;
+            stream = null;
+            if (current != null) current.close();
+            committed = null;
+        }
+    }
     private final Object lifecycle = new Object();
-    void stop() { synchronized (lifecycle) { AudioRecord current = recording; if (current != null) try { current.stop(); } catch (IllegalStateException ignored) { } } }
-    byte[] capture(Context context, BooleanSupplier active, Runnable acquired) throws Exception {
+    void stop() { VoiceSocket session = stream; if (session != null) session.close(); synchronized (lifecycle) { AudioRecord current = recording; if (current != null) try { current.stop(); } catch (IllegalStateException ignored) { } } }
+    private byte[] capture(Context context, VoiceEngines config, BooleanSupplier active, Runnable acquired, byte[] initial) throws Exception {
         if (!active.getAsBoolean()) return null;
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) throw new SecurityException("microphone not granted");
         int minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -26,9 +46,10 @@ final class VoiceRecorder {
             if (source.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new Exception("microphone not recording");
             if (!active.getAsBoolean()) return null;
             acquired.run();
-            VoiceGate gate = new VoiceGate();
+            VoiceGate gate = new VoiceGate(config.live(), initial.length > 0);
             ArrayDeque<byte[]> prefix = new ArrayDeque<>(); ByteArrayOutputStream utterance = new ByteArrayOutputStream();
-            short[] samples = new short[320]; boolean speaking = false;
+            short[] samples = new short[320]; boolean speaking = initial.length > 0;
+            if (speaking) utterance.write(initial);
             while (active.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
                 int count = 0;
                 while (count < samples.length && active.getAsBoolean()) {
@@ -42,9 +63,24 @@ final class VoiceRecorder {
                 int state = gate.accept(Math.sqrt(energy / count));
                 if (state == VoiceGate.START) { speaking = true; for (byte[] previous : prefix) utterance.write(previous); }
                 if (speaking) utterance.write(bytes); else { prefix.addLast(bytes); while (prefix.size() > 12) prefix.removeFirst(); }
-                if (state == VoiceGate.END) return VoiceGate.wav(utterance.toByteArray());
-                if (state == VoiceGate.IDLE_END) return null;
                 if (state == VoiceGate.DISCARD) return new byte[0];
+                if (speaking && config.live()) {
+                    if (stream == null) stream = new VoiceSocket(context, config, true);
+                    if (!active.getAsBoolean()) return null;
+                    boolean finish = state == VoiceGate.END;
+                    committed = stream.transcript(false);
+                    if (committed != null) return new byte[0];
+                    if (utterance.size() >= 3200 || finish) {
+                        stream.audio(utterance.toByteArray(), finish);
+                        utterance.reset();
+                    }
+                    if (finish) {
+                        source.stop();
+                        committed = stream.transcript(true);
+                        return new byte[0];
+                    }
+                } else if (state == VoiceGate.END) return VoiceGate.wav(utterance.toByteArray());
+                if (state == VoiceGate.IDLE_END) return null;
             }
             return null;
         } finally { synchronized (lifecycle) { if (recording == source) recording = null; try { source.stop(); } catch (IllegalStateException ignored) { } source.release(); } }

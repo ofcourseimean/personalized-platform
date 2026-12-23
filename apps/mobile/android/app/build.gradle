@@ -12,7 +12,10 @@ android {
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/yiyuAssets')
     sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/yiyuResources')
 }
-dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}
 tasks.register('prepareYiyuAssets', Sync) {
     doFirst {
         if (!file('../../dist/index.html').exists()) throw new GradleException('请先在仓库根运行 pnpm mobile:build')

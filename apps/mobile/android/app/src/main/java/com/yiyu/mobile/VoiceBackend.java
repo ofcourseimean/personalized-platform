@@ -36,7 +36,7 @@ final class VoiceBackend {
         if (wav.length > 1_000_000) throw new Exception("utterance too long");
         String boundary = "yiyu-" + java.util.UUID.randomUUID();
         ByteArrayOutputStream body = new ByteArrayOutputStream();
-        String model = ConfigModels.fileTranscription(ConfigHandoff.setting(context, "voice", "sttModel", "scribe_v2"));
+        String model = ConfigModels.fileTranscription(new VoiceEngines(context).stt);
         body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model_id\"\r\n\r\n" + model + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"utterance.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         body.write(wav); body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         String text = new JSONObject(new String(request(context, "speech-to-text", "multipart/form-data; boundary=" + boundary, body.toByteArray(), 100000), StandardCharsets.UTF_8)).optString("text", "").trim();
@@ -47,7 +47,7 @@ final class VoiceBackend {
         if (text.isEmpty() || text.length() > 4000) throw new Exception("speech too long");
         String voice = voice(context);
         if (!voice.matches("[A-Za-z0-9_-]{10,100}")) throw new Exception("voice not configured");
-        byte[] body = new JSONObject().put("text", text).put("model_id", ConfigHandoff.setting(context,"voice","ttsModel","eleven_multilingual_v2")).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] body = new JSONObject().put("text", text).put("model_id", new VoiceEngines(context).tts).toString().getBytes(StandardCharsets.UTF_8);
         return request(context, "text-to-speech/" + voice + "?output_format=mp3_44100_128", "application/json", body, 8_000_000);
     }
 }

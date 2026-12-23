@@ -76,6 +76,9 @@ export function VoiceControl() {
       >
         {active ? '结束语音' : '和小鱼说话'}
       </button>
+      {voice.phase === 'speaking' && window.YiyuMobile?.interruptVoice && (
+        <button className="primary" onClick={() => window.YiyuMobile?.interruptVoice?.(voice.session)}>打断，继续说</button>
+      )}
       <span role="status">
         {voice.note ||
           {

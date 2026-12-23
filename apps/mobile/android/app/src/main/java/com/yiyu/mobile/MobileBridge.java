@@ -37,6 +37,11 @@ public class MobileBridge extends ModelBridge {
     @JavascriptInterface public void stopVoice() { activity.stopService(new Intent(activity, VoiceService.class)); }
     @JavascriptInterface public void voiceReply(String id, String text) { VoiceService.reply(id, text); }
     @JavascriptInterface public void voiceReject(String id) { VoiceService.reject(id, "这轮需要处理或隐私确认，已停止采集。请在一隅中查看。" ); }
+    @JavascriptInterface public void interruptVoice(String session) { VoiceService.interrupt(session); }
+    @JavascriptInterface public String voiceEngines() { return new VoiceEngines(activity).publicSettings(); }
+    @JavascriptInterface public boolean saveVoiceEngines(String key, String voice, String stt, String tts, boolean interrupt) {
+        return VoiceEngines.save(activity, key, voice, stt, tts, interrupt);
+    }
     @JavascriptInterface public boolean voiceConfigured() { return VoiceBackend.configured(activity); }
     @JavascriptInterface public boolean saveVoiceConfig(String key, String voiceId) {
         if (voiceId == null || !voiceId.matches("[A-Za-z0-9_-]{10,100}")) return false;

@@ -7,6 +7,7 @@ import { useChatPresentation } from './useChatPresentation'
 import { useTaskDetailFocus } from './feedback/useTaskDetailFocus'
 import './feedback/taskFeedback.css'
 import { emitTo, listen } from '@tauri-apps/api/event'
+import { realtimeModel } from '../../domain/voiceModels'
 import { CommitStrategy, RealtimeConnection, RealtimeEvents, Scribe } from '@elevenlabs/client'
 import { CircleStop, Minimize2, MessageSquarePlus, Mic, Pause, Play, Send, VolumeX } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
@@ -152,6 +153,7 @@ export function DesktopCompanionChatWindow() {
       stopTransientMessage?.()
       stopTransientClear?.()
       realtimeConnection.current?.close()
+      realtimeConnection.current = undefined
       void emitTo('main', 'companion:voice-activity', { active: false })
       window.clearTimeout(sendAckTimer.current)
       pendingTokenRequests.forEach((pending) => pending.reject(new Error('VOICE_CANCELLED:语音窗口已关闭')))
@@ -196,9 +198,11 @@ export function DesktopCompanionChatWindow() {
   const toggleRecording = async () => {
     if (recording) {
       if (realtimeConnection.current) {
-        realtimeConnection.current.commit()
+        const connection = realtimeConnection.current
+        connection.mute()
+        connection.commit()
         setRecording(false)
-        window.setTimeout(() => { realtimeConnection.current?.close(); realtimeConnection.current = undefined }, 700)
+        window.setTimeout(() => connection.close(), 1800)
         return
       }
       recorder.current?.stop()
@@ -211,13 +215,15 @@ export function DesktopCompanionChatWindow() {
         setSpeechNote('已停止上一条回答，现在听你说。')
       }
       if (snapshot.voice.sttProviderId === 'elevenlabs') {
+        realtimeConnection.current?.close()
+        realtimeConnection.current = undefined
         const token = await requestVoiceToken()
         const prefix = draft.trim()
         let committed = ''
-        const updateDraft = (partial = '') => { voiceDraft.current = true; setDraft([prefix, committed, partial].filter(Boolean).join(' ')) }
+        const updateDraft = (partial = '') => { if (realtimeConnection.current !== connection) return; voiceDraft.current = true; setDraft([prefix, committed, partial].filter(Boolean).join(' ')) }
         const connection = Scribe.connect({
           token,
-          modelId: 'scribe_v2_realtime',
+          modelId: realtimeModel(snapshot.voice.sttModel),
           languageCode: 'zh',
           secondaryLanguages: ['en'],
           commitStrategy: CommitStrategy.MANUAL,
@@ -229,13 +235,15 @@ export function DesktopCompanionChatWindow() {
             workletPaths: { scribeAudioProcessor: '/vendor/elevenlabs/scribe-audio-processor.js' },
           },
         })
-        connection.on(RealtimeEvents.PARTIAL_TRANSCRIPT, (event) => { void emitTo('main', 'companion:voice-activity', { active: true }); updateDraft(event.text) })
-        connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (event) => { committed = [committed, event.text.trim()].filter(Boolean).join(' '); updateDraft() })
+        connection.on(RealtimeEvents.PARTIAL_TRANSCRIPT, (event) => { if (connection !== realtimeConnection.current) return; void emitTo('main', 'companion:voice-activity', { active: true }); updateDraft(event.text) })
+        connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (event) => { committed = [committed, event.text.trim()].filter(Boolean).join(' '); updateDraft(); if (connection.isMuted) connection.close() })
         connection.on(RealtimeEvents.ERROR, (event) => {
+          if (connection !== realtimeConnection.current) return
+          connection.close()
           setRecording(false)
           setDraft((value) => value || `语音暂不可用：${event.error || '实时转写失败'}`)
         })
-        connection.on(RealtimeEvents.CLOSE, () => { void emitTo('main', 'companion:voice-activity', { active: false }); setRecording(false); realtimeConnection.current = undefined })
+        connection.on(RealtimeEvents.CLOSE, () => { if (connection !== realtimeConnection.current) return; void emitTo('main', 'companion:voice-activity', { active: false }); setRecording(false); realtimeConnection.current = undefined })
         realtimeConnection.current = connection
         setRecording(true)
         return

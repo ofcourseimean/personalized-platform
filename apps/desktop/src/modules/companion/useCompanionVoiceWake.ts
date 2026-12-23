@@ -253,7 +253,7 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
           }
           if (armed.current) retryConnection()
         },
-        })
+        }, voice.sttModel)
         cloudConnection.current = connection
       } catch (error) {
         if (disposed || !armed.current || generation !== sessionGeneration) return
@@ -351,5 +351,5 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
       bargeInStartedAt.current = undefined
       setVoiceActivity(false)
     }
-  }, [microphoneRevision, agentBusy, recentSpeech, requestToken, setSpeechNote, speechBusy, spokenText, voice.conversationMode, voice.speakerVerification, voice.sttProviderId, voice.wakeEnabled, voice.wakeSensitivity, voice.wakeWord])
+  }, [microphoneRevision, agentBusy, recentSpeech, requestToken, setSpeechNote, speechBusy, spokenText, voice.conversationMode, voice.speakerVerification, voice.sttProviderId, voice.sttModel, voice.wakeEnabled, voice.wakeSensitivity, voice.wakeWord])
 }

@@ -230,6 +230,7 @@ pub fn run() {
             commands::elevenlabs_text_to_speech,
             commands::elevenlabs_speech_to_text,
             commands::elevenlabs_realtime_scribe_token,
+            commands::elevenlabs_dialogue_token,
             local_voice::local_voice_status,
             local_voice::local_voice_install_models,
             local_voice::local_voice_cancel_install,

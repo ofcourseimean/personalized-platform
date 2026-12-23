@@ -1,3 +1,4 @@
+import type { VoiceStream } from '../../infrastructure/elevenDialogue'
 import { clearConversationContexts } from './agent/turnContext'
 import { occupiesExecutor } from '../../domain/taskSchedule'
 import { useChatPresentationBridge } from './useChatPresentationBridge'
@@ -48,6 +49,7 @@ export function CompanionDesktopBridge() {
   const learnedTrack = useRef<string | undefined>(undefined)
   const sending = useRef(false)
   useEffect(()=>isTauri()?receiveBrowserHandoff('desktop',message=>{if(sending.current)return false;void emitTo('main','companion:chat-send',{message,resumeBrowserTask:true});return true}):undefined,[])
+  const dialogue = useRef<VoiceStream | undefined>(undefined)
   const spokenAudio = useRef<HTMLAudioElement | undefined>(undefined)
   const resetStateTimer = useRef<number | undefined>(undefined)
   const wasDesktopVisible = useRef(false)
@@ -113,6 +115,14 @@ export function CompanionDesktopBridge() {
       chatVisible.current = true
       if (chatPresentation.current === 'full') await pair.chat.setFocus().catch(() => undefined)
     }
+    const stopPlayback = () => {
+      speechGeneration.current += 1
+      dialogue.current?.stop()
+      dialogue.current = undefined
+      const audio = spokenAudio.current
+      audio?.pause()
+      audio?.dispatchEvent(new Event('ended'))
+    }
     const cancelActiveTurn = () => {
       activeTurn.current?.abort()
       activeTurn.current = undefined
@@ -121,10 +131,7 @@ export function CompanionDesktopBridge() {
       permissionRequests.current.clear()
       privacyRequests.current.forEach((resolve) => resolve(false))
       privacyRequests.current.clear()
-      speechGeneration.current += 1
-      const audio = spokenAudio.current
-      audio?.pause()
-      audio?.dispatchEvent(new Event('ended'))
+      stopPlayback()
       setAgentStatus(undefined)
       setVisualState(undefined)
       void emitTo('companion-chat', 'companion:stream-text', { text: '' })
@@ -193,19 +200,17 @@ export function CompanionDesktopBridge() {
       resolve(event.payload.allowed)
     }).then((stop) => { stopPrivacy = stop })
     void listen('companion:speech-stop', () => {
-      speechGeneration.current += 1
-      const audio = spokenAudio.current
-      audio?.pause()
-      audio?.dispatchEvent(new Event('ended'))
+      stopPlayback()
       setVisualState(undefined)
       setAgentStatus(undefined)
       void emitTo('companion-chat', 'companion:speech-state', { active: false, paused: false })
     }).then((stop) => { stopSpeech = stop })
     void listen<{ paused: boolean }>('companion:speech-pause', (event) => {
       const audio = spokenAudio.current
-      if (!audio) return
-      if (event.payload.paused) audio.pause()
-      else { setVisualState('speaking'); void audio.play() }
+      if (!audio && !dialogue.current) return
+      dialogue.current?.pause(event.payload.paused)
+      if (event.payload.paused) audio?.pause()
+      else { setVisualState('speaking'); void audio?.play() }
       void emitTo('companion-chat', 'companion:speech-state', { active: true, paused: event.payload.paused })
     }).then((stop) => { stopSpeechPause = stop })
     void listen<{ active: boolean }>('companion:voice-activity', (event) => {
@@ -261,16 +266,26 @@ export function CompanionDesktopBridge() {
           resetStateTimer.current = window.setTimeout(() => setVisualState(undefined), isTransientVideoState(responseVisualState) ? 15_000 : responseVisualState === 'sleepy' ? 60_000 : 6000)
         }
       }
+      const speaking = (spoken: string) => {
+        window.clearTimeout(resetStateTimer.current)
+        setVisualState('speaking')
+        void emitTo('companion-chat', 'companion:speech-state', { active: true, paused: false, text: spoken })
+      }
+      const stream = speechProvider?.stream
       const speechQueue = createReplySpeechQueue({
         provider: speechProvider,
         limit: speechLimit,
         sanitize: (text) => trust.outboundProtection ? speechPrivacy.sanitize(text).text : text,
         isActive: () => speechId === speechGeneration.current,
         onLimit: () => { void emitTo('companion-chat', 'companion:speech-note', { message: '回答较长，其余内容已静默呈现。' }) },
+        stream: stream && (async (text, spoken) => {
+          const playback = stream(text, () => speaking(spoken))
+          dialogue.current = playback
+          try { await playback.result }
+          finally { if (dialogue.current === playback) dialogue.current = undefined }
+        }),
         play: async (blob, spoken) => {
-          window.clearTimeout(resetStateTimer.current)
-          setVisualState('speaking')
-          void emitTo('companion-chat', 'companion:speech-state', { active: true, paused: false, text: spoken })
+          speaking(spoken)
           await playAudioBlob(blob, spokenAudio)
         },
       })
@@ -331,7 +346,7 @@ export function CompanionDesktopBridge() {
         if (!speechProvider) { showResponseVisual(); return }
         setAgentStatus({ phase: 'responding' })
         return spokenReply
-          .catch((error) => emitTo('companion-chat', 'companion:voice-error', { message: error instanceof Error ? error.message : '语音朗读失败' }))
+          .catch((error) => { if (speechId === speechGeneration.current) void emitTo('companion-chat', 'companion:voice-error', { message: error instanceof Error ? error.message : '语音朗读失败' }) })
           .finally(() => { if (speechId === speechGeneration.current) { void emitTo('companion-chat', 'companion:speech-state', { active: false }); showResponseVisual() } })
       }).catch((error) => {
         if (turn.signal.aborted) return
@@ -383,7 +398,7 @@ export function CompanionDesktopBridge() {
         .catch((error) => emitTo('companion-chat', 'companion:voice-token-response', { requestId: event.payload.requestId, error: error instanceof Error ? error.message : String(error) }))
     }).then((stop) => { stopVoiceToken = stop })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount must clean the latest in-flight resources stored in refs.
-    return () => { stopHide?.(); stopOpen?.(); stopReady?.(); stopTransient?.(); stopToggleChat?.(); stopOpenChat?.(); stopMoved?.(); stopChat?.(); stopNewChat?.(); stopVoice?.(); stopVoiceActivity?.(); stopVoiceToken?.(); stopPermission?.(); stopPrivacy?.(); stopSpeech?.(); stopSpeechPause?.(); stopTurn?.(); stopVoiceShow?.(); stopVoiceEnd?.(); stopVoiceHide?.(); stopTray?.(); stopTaskControl?.(); stopTaskSpeech?.(); activeTurn.current?.abort(); permissionRequests.current.forEach((resolve) => resolve(false)); permissionRequests.current.clear(); privacyRequests.current.forEach((resolve) => resolve(false)); privacyRequests.current.clear(); speechGeneration.current += 1; const audio = spokenAudio.current; audio?.pause(); audio?.dispatchEvent(new Event('ended')); window.clearTimeout(resetStateTimer.current) }
+    return () => { stopHide?.(); stopOpen?.(); stopReady?.(); stopTransient?.(); stopToggleChat?.(); stopOpenChat?.(); stopMoved?.(); stopChat?.(); stopNewChat?.(); stopVoice?.(); stopVoiceActivity?.(); stopVoiceToken?.(); stopPermission?.(); stopPrivacy?.(); stopSpeech?.(); stopSpeechPause?.(); stopTurn?.(); stopVoiceShow?.(); stopVoiceEnd?.(); stopVoiceHide?.(); stopTray?.(); stopTaskControl?.(); stopTaskSpeech?.(); activeTurn.current?.abort(); permissionRequests.current.forEach((resolve) => resolve(false)); permissionRequests.current.clear(); privacyRequests.current.forEach((resolve) => resolve(false)); privacyRequests.current.clear(); stopPlayback(); window.clearTimeout(resetStateTimer.current) }
   }, [clearCompanionMessages, publish, setCompanionDesktop])
   useEffect(() => {
     if (!isTauri()) return

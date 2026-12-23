@@ -94,7 +94,7 @@ fn validate(payload: &Value, bound: &Value) -> Result<(), String> {
                     (10..=100).contains(&s.len())
                         && s.bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                }) && ["scribe_v1", "scribe_v2", "scribe_v2_realtime", "scribe_v3"]
+                }) && ["scribe_v1", "scribe_v2", "scribe_v2_realtime", "scribe_v3", "scribe_v3_live"]
                     .contains(&value["sttModel"].as_str().unwrap_or(""))
                     && [
                         "eleven_multilingual_v2",
@@ -358,6 +358,10 @@ mod tests {
                 "sttModel":"scribe_v2_realtime","ttsModel":"eleven_v3_conversational"}
         });
         validate(&payload, &bound).unwrap();
+        let mut live = payload.clone();
+        live["voice"]["sttModel"] = json!("scribe_v3_live");
+        live["voice"]["ttsModel"] = json!("eleven_v4_turbo");
+        validate(&live, &bound).unwrap();
         assert!(!sanitized(&payload).to_string().contains("fixture"));
         assert!(validate(&json!({"model":payload["model"]}), &bound).is_err());
         let single = json!([1, "", "", "", "", 1, ["model"], ""]);
