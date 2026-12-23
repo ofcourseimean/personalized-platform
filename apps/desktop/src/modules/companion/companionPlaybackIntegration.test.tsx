@@ -1,3 +1,4 @@
+import { showcaseSnapshot } from './webmShowcase'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSeedLibrary } from '../../domain/seed'
@@ -132,6 +133,38 @@ describe('desktop WebM scheduler', () => {
     expect(video.loop).toBe(false)
     fireEvent.ended(video)
     expect(present(container).src).toContain('/s2')
+  })
+
+  it('plays only manual clips in showcase, replays the last take and exits without chat', async () => {
+    const container = await mount()
+    const demo = showcaseSnapshot(snapshot, { idle: ['base'], greeting: ['hello'], hair_adjust: ['hair'], speaking: ['s1', 's2'] })
+    await sendEvent('companion:snapshot', demo)
+    expect(present(container).loop).toBe(true)
+    const press = (code: string) => fireEvent.keyDown(window, { code })
+    fireEvent.keyDown(window, { code: 'KeyW', ctrlKey: true, altKey: true })
+    expect(container.querySelector('video.pending')).toBeNull()
+    press('Digit1')
+    const hello = present(container)
+    expect(hello.src).toContain('/hello')
+    expect(hello.loop).toBe(false)
+    fireEvent.ended(hello)
+    expect(present(container).src).toContain('/base')
+    press('Space')
+    expect(present(container).src).toContain('/hello')
+    press('Digit7')
+    expect(present(container).src).toContain('/s1')
+    await sendEvent('companion:snapshot', { ...demo, showcase: { ...demo.showcase } })
+    press('Numpad7')
+    expect(present(container).src).toContain('/s2')
+    press('KeyE')
+    expect(present(container).src).toContain('/hair')
+    press('Backspace')
+    expect(present(container).src).toContain('/base')
+    press('Escape')
+    expect(mocks.emit).toHaveBeenCalledWith('main', 'companion:showcase-end')
+    await sendEvent('companion:snapshot', snapshot)
+    press('Digit1')
+    expect(container.querySelector('video.pending')).toBeNull()
   })
 
   it('plays an explicit preview once and restores the normal state', async () => {

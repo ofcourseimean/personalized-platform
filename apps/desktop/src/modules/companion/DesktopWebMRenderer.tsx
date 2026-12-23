@@ -87,8 +87,8 @@ export function DesktopWebMRenderer({ snapshot, receivedSnapshot, previewRequest
     setSelectedVideoId(displayedAction === 'idle' ? videoCandidates[0] : rotation.current.choose(`clips:${displayedAction}`, videoCandidates))
   }, [displayedAction, selectedVideoId, snapshot.visual, videoCandidates])
   useEffect(() => {
-    if (snapshot.action !== 'idle') { setIdleInterlude(undefined); setIdleInterludeReady(false) }
-  }, [snapshot.action])
+    if (snapshot.showcase || snapshot.action !== 'idle') { setIdleInterlude(undefined); setIdleInterludeReady(false) }
+  }, [snapshot.action, snapshot.showcase])
   useEffect(() => {
     if (!interludeConfigKey || snapshot.visual.type !== 'video' || snapshot.action !== 'idle' || idleInterlude || idleInterludeReady || previewRequest) return
     const timer = window.setTimeout(() => setIdleInterludeReady(true), nextIdleInterludeDelay())
@@ -229,7 +229,7 @@ export function DesktopWebMRenderer({ snapshot, receivedSnapshot, previewRequest
   const endPointer = (event: React.PointerEvent) => {
     if (pointerId.current !== event.pointerId) return
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    if (pointerStart.current && !dragged.current) void emitTo('main', 'companion:chat-toggle')
+    if (!snapshot.showcase && pointerStart.current && !dragged.current) void emitTo('main', 'companion:chat-toggle')
     pointerStart.current = undefined
     pointerId.current = undefined
     dragged.current = false
@@ -241,6 +241,6 @@ export function DesktopWebMRenderer({ snapshot, receivedSnapshot, previewRequest
     dragged.current = false
   }
   return <main className={`desktop-companion mode-${snapshot.desktopMode} action-${snapshot.action} visual-${snapshot.visual.type}`}>
-    <div className="desktop-visual">{visual}<div className="desktop-interaction-layer" role="button" tabIndex={0} onPointerDown={beginPointer} onPointerMove={movePointer} onPointerUp={endPointer} onPointerCancel={cancelPointer} onDoubleClick={() => void emitTo('main', 'companion:open-main')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') void emitTo('main', 'companion:chat-toggle') }} aria-label={`${snapshot.name}，${snapshot.actionLabel}`} /></div>
+    <div className="desktop-visual">{visual}<div className="desktop-interaction-layer" role="button" tabIndex={0} onPointerDown={beginPointer} onPointerMove={movePointer} onPointerUp={endPointer} onPointerCancel={cancelPointer} onDoubleClick={() => void emitTo('main', snapshot.showcase ? 'companion:showcase-end' : 'companion:open-main')} onKeyDown={(event) => { if (!snapshot.showcase && (event.key === 'Enter' || event.key === ' ')) void emitTo('main', 'companion:chat-toggle') }} aria-label={`${snapshot.name}，${snapshot.actionLabel}`} /></div>
   </main>
 }

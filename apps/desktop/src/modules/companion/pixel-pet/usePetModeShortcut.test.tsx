@@ -89,6 +89,20 @@ describe('Ctrl+Alt+Q mode shortcut', () => {
     unmount()
     await waitFor(() => expect(native.unregister).toHaveBeenCalledExactlyOnceWith(PET_MODE_SHORTCUT))
   })
+  it('recovers without restarting after a conflicting app releases Q', async () => {
+    vi.useFakeTimers()
+    try {
+      native.register.mockRejectedValueOnce(new Error('occupied'))
+      const { unmount } = renderHook(() => usePetModeShortcut('', '', '', vi.fn()))
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(native.register).toHaveBeenCalledTimes(2)
+      expect(native.unregister).not.toHaveBeenCalled()
+      expect(localStorage.getItem(PET_MODE_STATUS)).toContain('已启用')
+      unmount()
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+      expect(native.register).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
   it('serializes rebind and ignores the old handler after releasing the key', async () => {
     const order: string[] = []
     native.register.mockImplementation(async () => { order.push('register') })

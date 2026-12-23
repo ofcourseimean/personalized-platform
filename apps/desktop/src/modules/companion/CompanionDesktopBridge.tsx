@@ -1,3 +1,4 @@
+import { useWebmShowcase } from './useWebmShowcase'
 import type { VoiceStream } from '../../infrastructure/elevenDialogue'
 import { clearConversationContexts } from './agent/turnContext'
 import { occupiesExecutor } from '../../domain/taskSchedule'
@@ -72,7 +73,8 @@ export function CompanionDesktopBridge() {
   usePetModeShortcut(companion.desktop.toggleShortcut, companion.desktop.quietShortcut, companion.computer.enabled ? companion.computer.emergencyShortcut : '', switchPetMode)
   usePetVersionShortcut(companion.desktop.toggleShortcut, companion.desktop.quietShortcut, companion.computer.enabled ? companion.computer.emergencyShortcut : '')
   const [agentStatus, setAgentStatus] = useState<AgentRuntimeStatus>()
-  const snapshot = useMemo(() => companionDesktopSnapshot(companion, activeView, playing, assets, visualState, agentStatus, externalAiProcessing, desktopModeOverride), [companion, activeView, playing, assets, visualState, agentStatus, externalAiProcessing, desktopModeOverride])
+  const sourceSnapshot = useMemo(() => companionDesktopSnapshot(companion, activeView, playing, assets, visualState, agentStatus, externalAiProcessing, desktopModeOverride), [companion, activeView, playing, assets, visualState, agentStatus, externalAiProcessing, desktopModeOverride])
+  const snapshot = useWebmShowcase(sourceSnapshot, companion.desktop, () => Boolean(permissionRequests.current.size || privacyRequests.current.size))
   useEffect(() => {
     void syncBackgroundRuntime(companion.voice.wakeEnabled || companion.computer.backgroundReminders).catch((error) => {
       console.warn('Unable to synchronize background voice wake:', error)
@@ -402,10 +404,10 @@ export function CompanionDesktopBridge() {
   }, [clearCompanionMessages, publish, setCompanionDesktop])
   useEffect(() => {
     if (!isTauri()) return
-    const visible = companion.desktop.visible
+    const visible = snapshot.desktopVisible
     const becameVisible = visible && !wasDesktopVisible.current
     wasDesktopVisible.current = visible
-    if (becameVisible && !snapshotRef.current.pixelPetEnabled && visualStateRef.current !== 'listening' && Date.now() - lastGreetingAt.current >= 2 * 60 * 60 * 1000 && configuredClipsForState(snapshotRef.current.visual, 'greeting').length > 0) {
+    if (becameVisible && !snapshotRef.current.showcase && !snapshotRef.current.pixelPetEnabled && visualStateRef.current !== 'listening' && Date.now() - lastGreetingAt.current >= 2 * 60 * 60 * 1000 && configuredClipsForState(snapshotRef.current.visual, 'greeting').length > 0) {
       lastGreetingAt.current = Date.now()
       window.clearTimeout(resetStateTimer.current)
       setVisualState('greeting')
@@ -421,7 +423,7 @@ export function CompanionDesktopBridge() {
         await Promise.all([desktop.hide(), chat?.hide()])
       }
     })
-  }, [companion.desktop.visible, publish])
+  }, [snapshot.desktopVisible, publish])
   useEffect(() => {
     if (!isTauri()) return
     const shortcut = companion.desktop.toggleShortcut

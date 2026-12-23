@@ -1,12 +1,13 @@
 import { supportsNameWake } from '../../domain/companionIdentity'
 import { normalizePixelEnhancements } from '../../domain/pixelPetEnhancements'
 import { selectCompanionTask } from './feedback/taskFeedback'
-import type { AgentTask, Asset, CompanionData, CompanionDesktopMode, CompanionMessage, CompanionVideoPlacements, CompanionVideoState, CompanionVisual } from '../../domain/models'
+import type { CompanionVideoLibrary, AgentTask, Asset, CompanionData, CompanionDesktopMode, CompanionMessage, CompanionVideoPlacements, CompanionVideoState, CompanionVisual } from '../../domain/models'
 import { normalizeCompanionPetSide, normalizeCompanionPetStyle } from '../../domain/companionPetStyle'
 import type { AgentRuntimeStatus } from './agent'
 import { isLegacyBrowserSummary } from './browserHistorySummary'
 
 export interface CompanionDesktopSnapshot {
+  showcase?: CompanionVideoLibrary
   name: string
   expression: CompanionData['expression']
   appearance: CompanionData['appearance']

@@ -1,3 +1,5 @@
+import { showcaseKeys } from '../companion/webmShowcase'
+import { SHOWCASE_STATUS, SHOWCASE_TOGGLE } from '../companion/useWebmShowcase'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { Check, Film, ImagePlus, LoaderCircle, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -42,6 +44,12 @@ export function CompanionPortraitSection() {
     .map((asset) => ({ asset, placement: placements[asset.id] }))
   const [editingAssetId, setEditingAssetId] = useState<string>()
   const [status, setStatus] = useState<ImportStatus>({ tone: 'neutral', message: '选择一种桌面形象方式进行设置。' })
+  const [demoNotice, setDemoNotice] = useState(() => sessionStorage.getItem(SHOWCASE_STATUS))
+  useEffect(() => {
+    const update = () => setDemoNotice(sessionStorage.getItem(SHOWCASE_STATUS))
+    window.addEventListener(SHOWCASE_STATUS, update)
+    return () => window.removeEventListener(SHOWCASE_STATUS, update)
+  }, [])
   const [busy, setBusy] = useState('')
   useEffect(() => {
     if (!('__TAURI_INTERNALS__' in window)) return
@@ -108,7 +116,7 @@ export function CompanionPortraitSection() {
     const assets = (clips[item.id] ?? []).map((id) => data.assets.find((entry) => entry.id === id && !entry.deletedAt)).filter((asset): asset is NonNullable<typeof asset> => Boolean(asset))
     return <div className={`companion-video-slot ${featured ? 'featured' : ''} ${assets.length ? 'filled' : ''}`} key={item.id}>
       <span className="video-slot-icon">{busy === item.id ? <LoaderCircle className="spin" size={15} /> : assets.length ? <Check size={15} /> : <Film size={15} />}</span>
-      <span><strong>{item.label}</strong><small>{assets.length ? `${assets.length} 段素材 · 播放时自动选择` : item.hint}</small></span>
+      <span><strong>{item.label} <kbd className="webm-key">{showcaseKeys[item.id]}</kbd></strong><small>{assets.length ? `${assets.length} 段素材 · 播放时自动选择` : item.hint}</small></span>
       <label className={busy ? 'disabled' : ''}>{busy === item.id ? '导入中…' : <><Plus size={12} />{assets.length ? '继续添加' : featured ? '选择 WebM' : '添加'}</>}<input type="file" accept="video/webm,.webm" disabled={Boolean(busy)} onChange={(event) => { void importVideo(item.id, event.target.files?.[0]); event.target.value = '' }} /></label>
       {assets.length > 0 && <div className="video-slot-assets">{assets.map((asset, index) => <CompanionVideoAssetRow key={asset.id} asset={asset} busy={Boolean(busy)} open={editingAssetId === asset.id} placement={placements[asset.id]} roleLabel={item.id === 'idle' ? index === 0 ? '基础 idle' : `变化 idle ${index}` : undefined} referenceAssets={calibrationAssets} onToggle={() => toggleVideoEditor(asset.id)} onRemove={() => { removeCompanionVideo(item.id, asset.id); setEditingAssetId((current) => current === asset.id ? undefined : current) }} onPlacementChange={(placement) => setCompanionVideoPlacement(asset.id, placement)} />)}</div>}
     </div>
@@ -132,6 +140,14 @@ export function CompanionPortraitSection() {
       {portrait ? <div className="portrait-settings-preview"><AssetImage asset={portrait} thumbnail={false} alt={data.companion.name + '立绘'} /><span><strong>{portrait.fileName}</strong><small>{portrait.width} × {portrait.height}</small></span></div> : <div className="visual-empty-state"><ImagePlus size={20} /><span>尚未添加静态立绘</span></div>}
     </div> : <div className="visual-editor-panel video-editor-panel">
       <div className="visual-editor-heading"><span><strong>动态 WebM 动作库</strong><small>已上传的自然动作均衡轮换；同一动作也可以添加多段。</small></span>{clips.idle?.length && visual.type !== 'video' && <button className="ghost-button" onClick={() => addCompanionVideo('idle', clips.idle![0])}>启用动态形象</button>}</div>
+      <div className="webm-demo">
+        <div><strong>键盘演示 <kbd className="webm-key">Ctrl + Alt + W</kbd></strong>
+          <small>收起一隅窗口，只展示小鱼。按动作旁的键播放，同键轮换多段。</small>
+          <small>← → 逐段切换　空格重播　退格回待机　Esc 退出</small>
+          {demoNotice && <small role="status">{demoNotice}</small>}</div>
+        <button className="ghost-button" disabled={!clips.idle?.length || Boolean(busy) || !('__TAURI_INTERNALS__' in window)}
+          onClick={() => window.dispatchEvent(new Event(SHOWCASE_TOGGLE))}>{clips.idle?.length ? '开始演示' : '请先添加待机'}</button>
+      </div>
       <div className="companion-video-slots">{videoStates.map((item) => renderVideoSlot(item, item.id === 'idle'))}</div>
       <div className="companion-media-cleanup"><button className="ghost-button quiet" disabled={Boolean(busy)} onClick={() => void cleanupUnused()}><Trash2 size={13} />清理未使用文件</button></div>
     </div>}

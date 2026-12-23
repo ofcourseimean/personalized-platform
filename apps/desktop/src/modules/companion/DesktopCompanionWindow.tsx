@@ -1,3 +1,4 @@
+import { showcaseSelection } from './webmShowcase'
 import type { CompanionHeartRateInput } from '../heart-rate/companionHeartRate'
 import type { ListeningInput } from '../music-companion/listeningNotice'
 import { needsTaskConfirmation } from './feedback/taskFeedback'
@@ -21,6 +22,31 @@ export function DesktopCompanionWindow() {
   const [receivedSnapshot, setReceivedSnapshot] = useState(false)
   const [preview, setPreview] = useState<PreviewVideoRequest>()
   const sequence = useRef(0)
+  const previous = useRef<string | undefined>(undefined)
+  const showing = Boolean(snapshot.showcase)
+  useEffect(() => {
+    previous.current = undefined
+    setPreview(undefined)
+  }, [showing])
+  useEffect(() => {
+    const library = snapshot.showcase
+    if (!library) return
+    const play = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+      const assetId = showcaseSelection(library, event.code, previous.current)
+      if (!assetId && !['Escape', 'Backspace'].includes(event.code)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.repeat) return
+      if (event.code === 'Escape') void emitTo('main', 'companion:showcase-end')
+      else if (assetId) {
+        previous.current = assetId
+        setPreview({ assetId, instanceKey: `demo:${++sequence.current}:${assetId}` })
+      } else setPreview(undefined)
+    }
+    window.addEventListener('keydown', play, true)
+    return () => window.removeEventListener('keydown', play, true)
+  }, [snapshot.showcase])
   const listeningInput = useMemo<ListeningInput>(() => ({ playing: { current: false }, marker: { current: null } }), [])
   const heartInput = useMemo<CompanionHeartRateInput>(() => ({ sample: { current: null }, marker: { current: null } }), [])
   const [layout, setLayout] = useState<PixelLayout>({ scale: 1, pixelRatio: 1, ready: false })
@@ -65,6 +91,6 @@ export function DesktopCompanionWindow() {
     if (pose !== 'float') await emitTo('main', 'companion:pet-menu-action', { kind: 'side', value: pose })
     await emitTo('main', 'companion:moved')
   }} />{layoutError && <small className="pixel-pet-error" role="status">{layoutError}</small>}</>
-  return <>{heartRate}{listening}<DesktopWebMRenderer drag={drag} snapshot={snapshot} receivedSnapshot={receivedSnapshot} previewRequest={preview}
+  return <>{!showing && heartRate}{!showing && listening}<DesktopWebMRenderer drag={drag} snapshot={snapshot} receivedSnapshot={receivedSnapshot} previewRequest={preview}
     onPreviewEnd={(key) => setPreview((current) => current?.instanceKey === key ? undefined : current)} /></>
 }

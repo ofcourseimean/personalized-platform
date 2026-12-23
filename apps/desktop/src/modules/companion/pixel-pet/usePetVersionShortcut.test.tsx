@@ -45,7 +45,7 @@ describe('pixel version shortcut ownership', () => {
     expect(localStorage.getItem(PET_VERSION_STATUS)).toContain('请先启用像素半身')
     unmount(); await waitFor(() => expect(native.unregister).toHaveBeenCalled())
   })
-  it('never releases another app binding; retries only on explicit request', async () => {
+  it('never releases another app binding; supports an immediate manual retry', async () => {
     native.register.mockRejectedValueOnce(new Error('occupied'))
     const { unmount } = renderHook(() => usePetVersionShortcut('', '', ''))
     await waitFor(() => expect(localStorage.getItem(PET_VERSION_STATUS)).toContain('未能绑定'))
