@@ -4,7 +4,7 @@ import type { createPostWakeAudio } from './postWakeAudio'
 
 export function openVoiceRecognition(token: string, audio: ReturnType<typeof createPostWakeAudio>, callbacks: {
   active: () => boolean
-  ready: () => void
+  ready: (truncated: boolean) => void
   partial: (text: string) => void
   committed: (text: string) => void
   error: (message: string) => void
@@ -21,8 +21,9 @@ export function openVoiceRecognition(token: string, audio: ReturnType<typeof cre
   })
   connection.on(RealtimeEvents.SESSION_STARTED, () => {
     if (!callbacks.active()) return
+    const truncated = audio.discardTruncated()
     audio.attach((audioBase64) => connection.send({ audioBase64, sampleRate: 16_000 }))
-    callbacks.ready()
+    callbacks.ready(truncated)
   })
   connection.on(RealtimeEvents.PARTIAL_TRANSCRIPT, (event) => { if (callbacks.active()) callbacks.partial(event.text) })
   connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (event) => { if (callbacks.active()) callbacks.committed(event.text) })

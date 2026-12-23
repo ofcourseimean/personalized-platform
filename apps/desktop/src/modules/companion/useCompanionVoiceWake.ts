@@ -4,6 +4,7 @@ import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction }
 import { localVoice } from '../../infrastructure/localVoice'
 import type { LocalVoiceLease } from '../../infrastructure/localVoiceMonitor'
 import { createPostWakeAudio } from './postWakeAudio'
+import { createWakeInputFeedback } from './wakeInputFeedback'
 import { openVoiceRecognition } from './voiceRecognition'
 import { useMicrophoneRevision } from './useMicrophoneRevision'
 import type { createPlaybackEchoHistory } from './playbackEcho'
@@ -11,6 +12,7 @@ import type { CompanionDesktopSnapshot } from './companionDesktop'
 import { followUpWindowMs, hasBargeInSignal, isDuplicateUtterance, isLikelyPlaybackEcho, isMeaningfulVoiceUtterance, resolveVoiceCommand, type VoiceConversationPhase } from './voiceConversation'
 
 const INITIAL_LISTENING_WINDOW_MS = 15_000
+const CONNECTION_WINDOW_MS = 20_000
 const BARGE_IN_CONFIRM_MS = 500
 const MAX_SESSION_MS = 120_000
 
@@ -54,6 +56,9 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
     let reconnectTimer: number | undefined
     let closingCloud = false
     let audio: ReturnType<typeof createPostWakeAudio> | undefined
+    let inputFeedback: ReturnType<typeof createWakeInputFeedback> | undefined
+    let connectionTimer: number | undefined
+    let waitingForFirstTurn = false
     let sessionGeneration = 0
     let lastActivity = 0
     let localRetries = 0
@@ -75,6 +80,9 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
     }
 
     const endConversation = (hide = false) => {
+      window.clearTimeout(connectionTimer)
+      inputFeedback?.stop()
+      inputFeedback = undefined
       window.clearTimeout(followUpTimer.current)
       window.clearTimeout(sessionTimer.current)
       window.clearTimeout(reconnectTimer)
@@ -135,8 +143,10 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
           return
         }
         const windowMs = afterTurn ? followUpWindowMs(voice.conversationMode) : INITIAL_LISTENING_WINDOW_MS
-        if (afterTurn) playFollowUpCue()
-        setSpeechNote(afterTurn ? '还在听，' + Math.round(windowMs / 1000) + ' 秒内可以继续说。' : voice.wakeWord + '在听，请说出问题。')
+        if (afterTurn) {
+          playFollowUpCue()
+          setSpeechNote('还在听，' + Math.round(windowMs / 1000) + ' 秒内可以继续说。')
+        }
         followUpTimer.current = window.setTimeout(() => {
           if (agentBusy.current || speechBusy.current || Date.now() - lastActivity < windowMs) waitUntilIdle()
           else endConversation()
@@ -185,6 +195,8 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
         return
       }
       lastUtterance.current = { text, at: Date.now() }
+      waitingForFirstTurn = false
+      inputFeedback?.stop()
       const replacing = agentBusy.current || speechBusy.current || interruptionPending.current
       if (replacing) {
         phase.current = 'interrupted'
@@ -210,49 +222,64 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
         if (disposed || !armed.current || generation !== sessionGeneration) return
         const connection = openVoiceRecognition(token, handoff, {
           active: () => !disposed && armed.current && generation === sessionGeneration && cloudConnection.current === connection,
-          ready: () => { lastActivity = Date.now(); phase.current = 'listening'; setSpeechNote(`${voice.wakeWord}在听，请说出问题。`) },
+          ready: (truncated) => {
+            window.clearTimeout(connectionTimer)
+            lastActivity = Date.now()
+            phase.current = 'listening'
+            if (waitingForFirstTurn) {
+              inputFeedback?.ready(truncated)
+              scheduleConversationWindow()
+            } else setSpeechNote(truncated ? '重连期间语音不完整，请再说一遍。' : '已重新连接语音识别。')
+          },
           partial: (value) => {
-          const partial = value.trim()
-          if (!partial) return
-          if (!echo(partial)) lastActivity = Date.now()
-          phase.current = 'listening'
-          setVoiceActivity(true)
-          if (!speechBusy.current || echo(partial)) {
-            bargeInStartedAt.current = undefined
-            return
-          }
-          if (!hasBargeInSignal(partial)) return
-          if (interruptionPending.current) {
-            window.clearTimeout(bargeResumeTimer)
+            const partial = value.trim()
+            if (!partial) return
+            const playback = echo(partial)
+            if (!playback) {
+              lastActivity = Date.now()
+              inputFeedback?.stop()
+              if (!speechBusy.current) setSpeechNote(`正在识别 · ${partial.slice(-64)}`)
+            }
+            phase.current = 'listening'
+            setVoiceActivity(true)
+            if (!speechBusy.current || playback) {
+              bargeInStartedAt.current = undefined
+              return
+            }
+            if (!hasBargeInSignal(partial)) return
+            if (interruptionPending.current) {
+              window.clearTimeout(bargeResumeTimer)
+              bargeResumeTimer = window.setTimeout(resumeInterruptedSpeech, 8000)
+              return
+            }
+            const now = Date.now()
+            bargeInStartedAt.current ??= now
+            if (now - bargeInStartedAt.current < BARGE_IN_CONFIRM_MS || interruptionPending.current) return
+            interruptionPending.current = true
             bargeResumeTimer = window.setTimeout(resumeInterruptedSpeech, 8000)
-            return
-          }
-          const now = Date.now()
-          bargeInStartedAt.current ??= now
-          if (now - bargeInStartedAt.current < BARGE_IN_CONFIRM_MS || interruptionPending.current) return
-          interruptionPending.current = true
-          bargeResumeTimer = window.setTimeout(resumeInterruptedSpeech, 8000)
-          phase.current = 'interrupted'
-          setSpeechNote('确认你在继续说，已暂停朗读。')
-          void emitTo('main', 'companion:speech-pause', { paused: true })
-        },
-        committed: handleUtterance,
-        error: (message) => {
-          setVoiceActivity(false)
-          resumeInterruptedSpeech()
-          setSpeechNote(`语音聊天暂不可用：${message}`)
-          connection.close()
-        },
-        closed: () => {
-          setVoiceActivity(false)
-          resumeInterruptedSpeech()
-          if (cloudConnection.current === connection) cloudConnection.current = undefined
-          if (disposed || closingCloud) {
-            closingCloud = false
-            return
-          }
-          if (armed.current) retryConnection()
-        },
+            phase.current = 'interrupted'
+            setSpeechNote('确认你在继续说，已暂停朗读。')
+            void emitTo('main', 'companion:speech-pause', { paused: true })
+          },
+          committed: handleUtterance,
+          error: (message) => {
+            inputFeedback?.stop()
+            setVoiceActivity(false)
+            resumeInterruptedSpeech()
+            setSpeechNote(`语音聊天暂不可用：${message}`)
+            connection.close()
+          },
+          closed: () => {
+            inputFeedback?.stop()
+            setVoiceActivity(false)
+            resumeInterruptedSpeech()
+            if (cloudConnection.current === connection) cloudConnection.current = undefined
+            if (disposed || closingCloud) {
+              closingCloud = false
+              return
+            }
+            if (armed.current) retryConnection()
+          },
         }, voice.sttModel)
         cloudConnection.current = connection
       } catch (error) {
@@ -271,6 +298,8 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
       if (!localMonitor.current?.isActive()) return
       sessionGeneration++
       audio = createPostWakeAudio()
+      inputFeedback = createWakeInputFeedback(localMonitor.current.inputLabel, setSpeechNote)
+      waitingForFirstTurn = true
       localMonitor.current.handoff(audio.push)
       armed.current = true
       lastActivity = Date.now()
@@ -279,8 +308,14 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
       closingCloud = false
       void emitTo('main', 'companion:voice-show-request', {})
       void emitTo('main', 'companion:chat-open-request', { presentation: 'voice' })
-      setSpeechNote(`${voice.wakeWord}听到了，请继续说问题。`)
-      scheduleConversationWindow()
+      inputFeedback.connecting()
+      // Token lookup and socket negotiation have a separate bounded budget.
+      // Only a started recognition session can begin the first listening window.
+      connectionTimer = window.setTimeout(() => {
+        if (disposed || !armed.current) return
+        endConversation()
+        setSpeechNote('实时语音识别连接超时，请检查网络后重新唤醒。')
+      }, CONNECTION_WINDOW_MS)
       window.clearTimeout(sessionTimer.current)
       sessionTimer.current = window.setTimeout(enforceSessionLimit, MAX_SESSION_MS)
       void connectConversation()
@@ -307,7 +342,14 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
           localMonitor.current = undefined
           setSpeechNote(`本地唤醒暂不可用：${error instanceof Error ? error.message.replace(/^[A-Z_]+:/, '') : String(error)}`)
           if (++localRetries <= 3) localRetryTimer = window.setTimeout(() => void startLocalListening(), 2000 * localRetries)
-        },level=>{if(!disposed&&Date.now()-lastMeterAt>=200){lastMeterAt=Date.now();void emitTo('main','companion:local-voice-level',{level})}})
+        }, level => {
+          if (disposed) return
+          inputFeedback?.level(level)
+          if (Date.now() - lastMeterAt >= 200) {
+            lastMeterAt = Date.now()
+            void emitTo('main', 'companion:local-voice-level', { level })
+          }
+        })
         if (disposed || armed.current || !monitor.isActive()) {
           monitor.stop()
           return
@@ -333,6 +375,8 @@ export function useCompanionVoiceWake({ voice, agentBusy, speechBusy, spokenText
     return () => {
       window.removeEventListener('yiyu:voice-end', endRequested)
       disposed = true
+      window.clearTimeout(connectionTimer)
+      inputFeedback?.stop()
       window.clearTimeout(reconnectTimer)
       window.clearTimeout(localRetryTimer)
       window.clearTimeout(bargeResumeTimer)

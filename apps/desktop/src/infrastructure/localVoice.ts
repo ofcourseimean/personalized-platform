@@ -38,6 +38,7 @@ function publishInstallSnapshot(snapshot: LocalVoiceInstallSnapshot) {
 }
 
 interface PcmCapture {
+  inputLabel?: string
   stop: () => void
 }
 
@@ -77,6 +78,7 @@ export async function openPcmCapture(onSamples: (samples: number[]) => void): Pr
     await context.resume()
     let stopped = false
     return {
+      inputLabel: stream.getAudioTracks()[0]?.label,
       stop: () => {
         if (stopped) return
         stopped = true

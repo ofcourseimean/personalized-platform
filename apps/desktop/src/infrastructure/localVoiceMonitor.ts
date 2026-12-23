@@ -1,7 +1,7 @@
 import type { CompanionData } from '../domain/models'
 
 export interface LocalVoiceDetection { detected: boolean; speakerMatched: boolean; speakerScore?: number; reason?: 'speaker_audio_short' | 'speaker_mismatch' }
-interface Capture { stop: () => void }
+interface Capture { stop: () => void; readonly inputLabel?: string }
 export interface LocalVoiceLease extends Capture {
   isActive: () => boolean
   handoff: (consumer: (samples: number[]) => void) => void
@@ -32,7 +32,7 @@ export function createLocalVoiceMonitor(invoke: NativeInvoke, openCapture: (samp
     let consumer: ((samples: number[]) => void) | undefined
     const active = () => !stopped && current === lease
     const detecting = () => active() && !consumer
-    const lease: LocalVoiceLease = { isActive: active, handoff: (next) => {
+    const lease: LocalVoiceLease = { isActive: active, get inputLabel() { return capture?.inputLabel }, handoff: (next) => {
       if (!active()) return
       // Discard ALL standby samples. Only future samples, captured after the
       // caller has verified wake + speaker, may reach the cloud consumer.

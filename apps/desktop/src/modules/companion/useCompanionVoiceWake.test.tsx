@@ -11,6 +11,38 @@ const options = () => ({ voice: { ...emptyCompanionDesktopSnapshot.voice, wakeEn
 describe('voice session boundaries', () => {
   beforeEach(() => { vi.useFakeTimers(); mocks.detected = undefined; mocks.feed = undefined; mocks.callbacks = undefined; mocks.open.mockClear(); mocks.stop.mockClear(); mocks.close.mockClear(); mocks.emit.mockClear() })
   afterEach(() => vi.useRealTimers())
+  it('waits for the recognition service and previews speech without submitting a partial instruction', async () => {
+    const props = options()
+    const hook = renderHook(() => useCompanionVoiceWake(props))
+    await act(async () => {})
+    await act(async () => mocks.detected?.({ detected: true, speakerMatched: true }))
+    await act(async () => vi.advanceTimersByTime(16_000))
+    expect(mocks.close).not.toHaveBeenCalled()
+    expect(props.setSpeechNote).toHaveBeenLastCalledWith(expect.stringContaining('正在连接'))
+    act(() => mocks.callbacks?.ready())
+    await act(async () => vi.advanceTimersByTime(600))
+    expect(props.setSpeechNote).toHaveBeenLastCalledWith(expect.stringContaining('我在听'))
+    act(() => mocks.callbacks?.partial('今天的天气'))
+    await act(async () => vi.advanceTimersByTime(5000))
+    expect(props.setSpeechNote).toHaveBeenLastCalledWith('正在识别 · 今天的天气')
+    expect(mocks.emit.mock.calls.some(([, event]) => event === 'companion:chat-send')).toBe(false)
+    act(() => mocks.callbacks?.committed('今天的天气怎么样'))
+    expect(mocks.emit).toHaveBeenCalledWith('main', 'companion:chat-send', expect.objectContaining({ message: '今天的天气怎么样' }))
+    hook.unmount()
+  })
+  it('stops a hung handshake and ignores a late session start', async () => {
+    const props = options()
+    const hook = renderHook(() => useCompanionVoiceWake(props))
+    await act(async () => {})
+    await act(async () => mocks.detected?.({ detected: true, speakerMatched: true }))
+    const stale = mocks.callbacks
+    await act(async () => vi.advanceTimersByTime(20_001))
+    expect(mocks.close).toHaveBeenCalledOnce()
+    expect(mocks.stop).toHaveBeenCalledOnce()
+    act(() => stale?.committed('打开文件'))
+    expect(mocks.emit.mock.calls.some(([, event]) => event === 'companion:chat-send')).toBe(false)
+    hook.unmount()
+  })
   it('restarts settings without accepting a late wake from the old sensitivity',async()=>{
     const props=options(),hook=renderHook(({voice})=>useCompanionVoiceWake({...props,voice}),{initialProps:{voice:props.voice}})
     await act(async()=>{});const old=mocks.detected
