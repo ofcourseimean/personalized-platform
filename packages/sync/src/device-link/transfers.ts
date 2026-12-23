@@ -165,7 +165,7 @@ export class LinkTransfers {
       fileNoticePending: nativeReceipt ? undefined : 'verified',
     }))
     await this.removeParts(route, state.total)
-    if (updated) this.link.options.onIncomingEvent?.(updated)
+    if (updated) this.notifyVerified(updated)
     await this.flushNotices()
   }
 
@@ -203,6 +203,37 @@ export class LinkTransfers {
       } catch { /* The original local outcome remains durable for the next synchronization. */ }
     }
     void this.link.flushOutbox()
+  }
+
+  private notifyVerified(row: DeviceLinkRow, receipt?: { receivedBy: string }) {
+    try {
+      this.link.options.onIncomingEvent?.(row, receipt)
+    } catch { /* A presentation error must not block receipt delivery or cleanup. */ }
+  }
+
+  async acceptOutcome(row: DeviceLinkRow, from: string, state: 'verified' | 'cancelled' | 'rejected', text: string) {
+    const { route } = row
+    const { device } = this.link.options.config
+    const outgoing = route.from === device && route.to === from
+    const senderCancelled = state === 'cancelled' && route.to === device && route.from === from
+    if (row.payload.type !== 'file' || row.transfer === 'verified' || (!outgoing && !senderCancelled)) return
+    if (state !== 'verified') {
+      this.pause(route.id)
+      this.link.options.cancelNativeFile?.(row)
+    }
+    // Android and the foreground client can acknowledge the same file in separate envelopes.
+    let delivered = false
+    const updated = await this.link.update(route.id, current => {
+      if (current.transfer === 'verified') return current
+      delivered = state === 'verified'
+      return { ...current, transfer: state, answer: text, fileNoticePending: undefined }
+    })
+    if (!updated) return
+    if (delivered) {
+      const peer = this.link.getSnapshot().peers.find(p => p.id === from)?.identity
+      this.notifyVerified(updated, { receivedBy: peer?.name.trim() || '对方设备' })
+    }
+    await this.discardTemporary(updated)
   }
 
   async discardTemporary(row: DeviceLinkRow) {

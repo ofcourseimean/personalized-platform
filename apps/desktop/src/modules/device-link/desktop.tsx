@@ -4,6 +4,7 @@ import { useLibraryStore } from '../../state/useLibraryStore'
 import { isDeviceSyncActive, transport, useDeviceSync } from '../device-sync/runtime'
 import { DeviceLinkDesk } from './DeviceLinkDesk'
 import { desktopExecutor } from './desktopExecutor'
+import { desktopNoticeHandler } from './notice/incoming'
 import { useDeviceLink, useLinkView, type DeviceExecutor } from './runtime'
 import { loadDeviceLinkSettings, saveDeviceLinkSettings, type DeviceLinkLocalSettings } from './settings'
 
@@ -26,19 +27,12 @@ async function notifyDesktop(linkSource: string, title: string, body: string) {
 
 const executor: DeviceExecutor = {
   ...desktopExecutor,
-  onIncomingEvent(row) {
-    const settings = loadDeviceLinkSettings()
-    if (!settings.desktopNotifyOnMessage) return
-    if (row.payload.type === 'notification') {
-      void notifyDesktop(row.payload.app.trim() || '手机', row.payload.title.trim() || '新消息', row.payload.text)
-    } else if (row.payload.type === 'file' && row.savedPath) {
-      void notifyDesktop('跨端快传', '文件已保存', row.payload.name)
-    }
-  },
+  onIncomingEvent: desktopNoticeHandler(notifyDesktop),
 }
 
 function DesktopLinkSettings({ client }: Pick<ReturnType<typeof useDeviceLink>, 'client'>) {
   const { notificationTiming: timing } = useLinkView(client)
+  const computerEnabled = useLibraryStore(state => state.data.companion.computer.enabled)
   const [settings, setSettings] = useState<DeviceLinkLocalSettings>(() => loadDeviceLinkSettings())
   const [defaultDir, setDefaultDir] = useState('')
 
@@ -70,9 +64,12 @@ function DesktopLinkSettings({ client }: Pick<ReturnType<typeof useDeviceLink>, 
         <input type="checkbox" checked={settings.keepOnlineInTray} onChange={e => update({ keepOnlineInTray: e.target.checked })} />
       </label>
       <label>
-        <span>收到微信、QQ 消息或自动保存文件时，在屏幕顶部居中提醒</span>
+        <span>在桌面灵动岛显示微信、QQ 消息和文件收发回执</span>
         <input type="checkbox" checked={settings.desktopNotifyOnMessage} onChange={e => update({ desktopNotifyOnMessage: e.target.checked })} />
       </label>
+      {settings.desktopNotifyOnMessage && !computerEnabled && (
+        <small>电脑能力已关闭，灵动岛提醒暂停。可在「设置 → 网页与电脑 → 电脑操作」开启。</small>
+      )}
       {timing && (
         <small>
           最近收件 {new Date(timing.at).toLocaleTimeString()} · 电脑校验与入库 {timing.processingMs} 毫秒

@@ -356,15 +356,7 @@ export class DeviceLinkClient {
         }
         return
       }
-      if (row?.payload.type !== 'file' || row.transfer === 'verified' || ![row.route.to, row.route.from].includes(route.from)
-        || (row.route.to !== route.from && payload.state !== 'cancelled')) return
-      if (payload.state === 'cancelled' || payload.state === 'rejected') {
-        this.files.pause(payload.file)
-        this.options.cancelNativeFile?.(row)
-      }
-      const updated = await this.update(payload.file, current => current.transfer === 'verified' ? current :
-        { ...current, transfer: payload.state, answer: payload.text, fileNoticePending: undefined })
-      if (updated) await this.files.discardTemporary(updated)
+      if (row) await this.files.acceptOutcome(row, route.from, payload.state, payload.text)
     }
   }
 

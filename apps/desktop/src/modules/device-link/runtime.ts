@@ -4,6 +4,7 @@ import {
   LONG_POLL_WAIT,
   openLinkVault,
   type AutoExecuteTask,
+  type DeviceLinkOptions,
   type DeviceLinkRow,
   type DeviceLinkView,
   type DeviceTaskOutcome,
@@ -31,7 +32,7 @@ export type DeviceExecutor = {
   cancelNativeFile?(row: DeviceLinkRow): void
   openSaved?(path: string, revealInFolder?: boolean): Promise<void>
   replyNotification?(request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string): Promise<{ ok: boolean; note: string }>
-  onIncomingEvent?(row: DeviceLinkRow): void
+  onIncomingEvent?: DeviceLinkOptions['onIncomingEvent']
 }
 
 const empty: DeviceLinkView = { me: '', ready: false, online: false, rows: [], peers: [], error: '' }

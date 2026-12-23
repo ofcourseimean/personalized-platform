@@ -83,7 +83,8 @@ export type DeviceLinkOptions = {
   autoExecuteTask?: AutoExecuteTask
   cancelNativeTask?: (id: string, from: string) => void
   replyNotification?: (request: Extract<LinkPayload, { type: 'notify_reply' }>, from: string) => Promise<{ ok: boolean; note: string }>
-  onIncomingEvent?: (row: DeviceLinkRow) => void
+  /** A receipt accompanies an outgoing file only when its recipient confirms verification. */
+  onIncomingEvent?: (row: DeviceLinkRow, receipt?: { receivedBy: string }) => void
 }
 
 export type LinkOutbox = { packet: LinkEnvelope; fileSize?: number; taskAttempted?: boolean }
