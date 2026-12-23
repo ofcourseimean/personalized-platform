@@ -51,6 +51,15 @@ it('uses one short-lived token, sends one voice and accepts audio before the fin
   await result
   expect(socket.close).toHaveBeenCalled()
 })
+it.each(['invalid_token_type', { code: 'invalid_token_type' }])('reports a rejected dialogue token without disclosing provider details (%j)', async error => {
+  vi.stubGlobal('WebSocket', Socket)
+  const result = receiveDialogue({ ...request, signal: new AbortController().signal }, 'pcm_24000', vi.fn())
+  await vi.waitFor(() => expect(Socket.current?.onmessage).toBeTypeOf('function'))
+  Socket.current.emit({ error, message: 'private-request-data' })
+  await expect(result).rejects.toThrow(/^ElevenLabs 对话接口收到的临时令牌类型不匹配，请更新一隅桌面版。$/)
+  expect(Socket.current.close).toHaveBeenCalledOnce()
+})
+
 it('cancels queued audio and ignores late packets after interruption', async () => {
   vi.stubGlobal('WebSocket', Socket)
   const close = vi.fn(async () => {}), start = vi.fn()

@@ -12,7 +12,17 @@ export interface DialogueOptions {
   signal: AbortSignal
 }
 
-const invalid = () => new Error('ElevenLabs 语音流未完成，请检查模型权限和网络。')
+const invalid = () => new Error('ElevenLabs 返回的音频数据不完整或格式异常。')
+
+// Only expose known error categories. Provider messages can contain request details.
+function dialogueError(frame: { error: unknown; code?: string; status?: string }) {
+  const error = frame.error
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : error
+  if ([code, frame.code, frame.status].includes('invalid_token_type')) {
+    return new Error('ElevenLabs 对话接口收到的临时令牌类型不匹配，请更新一隅桌面版。')
+  }
+  return new Error('ElevenLabs 拒绝了这次语音合成请求。')
+}
 export async function receiveDialogue({ voice, model, text, signal }: DialogueOptions,
   format: 'pcm_24000' | 'mp3_44100_128', write: (chunk: Uint8Array<ArrayBuffer>) => void) {
   if (!usesDialogue(model) || !/^[\w-]{10,100}$/.test(voice) || !text.trim() || [...text].length > 5000)
@@ -42,11 +52,11 @@ export async function receiveDialogue({ voice, model, text, signal }: DialogueOp
     }
     const resetTimer = () => {
       clearTimeout(timer)
-      timer = setTimeout(() => finish(invalid()), 30000)
+      timer = setTimeout(() => finish(new Error('ElevenLabs 语音流等待超时，30 秒内未收到新的音频。')), 30000)
     }
     signal.addEventListener('abort', abort, { once: true })
     resetTimer()
-    socket.onerror = socket.onclose = () => finish(invalid())
+    socket.onerror = socket.onclose = () => finish(new Error('ElevenLabs 语音连接在合成完成前中断。'))
     socket.onopen = () => {
       try {
         socket.send(JSON.stringify({ voices: [voice], single_use_token: token }))
@@ -59,14 +69,18 @@ export async function receiveDialogue({ voice, model, text, signal }: DialogueOp
       try {
         if (typeof data !== 'string' || data.length > 12_000_000) throw invalid()
         const frame = JSON.parse(data)
-        if (frame.error) throw invalid()
+        if (frame.error) return finish(dialogueError(frame))
         if (frame.audio) {
           const chunk = Uint8Array.from(atob(frame.audio), c => c.charCodeAt(0))
           bytes += chunk.length
           if (bytes > 32_000_000) throw invalid()
-          if (chunk.length) { write(chunk); resetTimer() }
+          if (chunk.length) {
+            try { write(chunk) }
+            catch { return finish(new Error('已收到 ElevenLabs 音频，但本机处理音频失败。')) }
+            resetTimer()
+          }
         }
-        if (frame.is_final === true) finish(bytes ? undefined : invalid())
+        if (frame.is_final === true) finish(bytes ? undefined : new Error('ElevenLabs 语音流未完成，服务端未返回音频。'))
       } catch { finish(invalid()) }
     }
   })

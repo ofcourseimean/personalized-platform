@@ -423,7 +423,7 @@ pub async fn elevenlabs_realtime_scribe_token(
     app: AppHandle,
 ) -> Result<String, String> {
     require_main(&window)?;
-    voice_stream_token(app, "realtime_scribe").await
+    voice_stream_token(app, VoiceStream::RealtimeScribe).await
 }
 
 #[tauri::command]
@@ -432,10 +432,25 @@ pub async fn elevenlabs_dialogue_token(
     app: AppHandle,
 ) -> Result<String, String> {
     require_main(&window)?;
-    voice_stream_token(app, "tts_websocket").await
+    voice_stream_token(app, VoiceStream::TextToDialogue).await
 }
 
-async fn voice_stream_token(app: AppHandle, scope: &str) -> Result<String, String> {
+enum VoiceStream {
+    RealtimeScribe,
+    TextToDialogue,
+}
+
+impl VoiceStream {
+    fn token_url(self) -> &'static str {
+        match self {
+            Self::RealtimeScribe => "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe",
+            // /text-to-dialogue/stream-input rejects a TTS token even for a single voice.
+            Self::TextToDialogue => "https://api.elevenlabs.io/v1/single-use-token/ttd_websocket",
+        }
+    }
+}
+
+async fn voice_stream_token(app: AppHandle, stream: VoiceStream) -> Result<String, String> {
     let api_key = SecretRepository::from_app(&app)?
         .load("companion-voice-elevenlabs")?
         .ok_or_else(|| "VOICE_KEY_MISSING:请先保存 ElevenLabs API Key".to_string())?;
@@ -444,7 +459,7 @@ async fn voice_stream_token(app: AppHandle, scope: &str) -> Result<String, Strin
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|error| format!("VOICE_CLIENT_ERROR:{error}"))?
-        .post(format!("https://api.elevenlabs.io/v1/single-use-token/{scope}"))
+        .post(stream.token_url())
         .header("xi-api-key", api_key)
         .header(reqwest::header::CONTENT_LENGTH, 0)
         .body(Vec::new())
@@ -634,7 +649,13 @@ pub fn lock_all_vaults(window: WebviewWindow, app: AppHandle) -> Result<(), Stri
 
 #[cfg(test)]
 mod companion_scope_tests {
-    use super::{valid_asset_id, voice_error};
+    use super::{valid_asset_id, voice_error, VoiceStream};
+
+    #[test]
+    fn voice_tokens_match_the_target_websocket() {
+        assert!(VoiceStream::TextToDialogue.token_url().ends_with("/ttd_websocket"));
+        assert!(VoiceStream::RealtimeScribe.token_url().ends_with("/realtime_scribe"));
+    }
 
     #[test]
     fn accepts_only_repository_asset_identifiers() {
